@@ -1,0 +1,5 @@
+| memcpy/memmove of up to 32 bytes (C10), NEON memchr and memcmp (C11):
+| exact results, with and without NEON; prints times. Must print PASS.
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 8000K
+Run <UST$Dir>.scantest

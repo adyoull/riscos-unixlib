@@ -5,6 +5,7 @@ VERSION {
     that an entry is not generated for them in the PLT. */
 
     local:
+     __ul_neon*;
      __pthread_cancel_for_emutls;
      __pthread_emutls_needs;
      __addenv;

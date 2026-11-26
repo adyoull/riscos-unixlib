@@ -211,6 +211,11 @@ FirstTouch  (5.0.3.11, M3, B2) memcpy, memmove, memset, mempcpy and bcopy
             a fresh page; and bcopy copies the right way. Before rc8 it
             could die (an abort, or "Unixlib detected that ARMEABISupport
             could not handle an abort"). Must print PASS.
+Scan        (5.0.3.13, C10, C11) memcpy and memmove of up to 40 bytes at
+            every alignment and overlap, and memchr and memcmp of up to
+            600 bytes with the NEON loops and without them, give exactly
+            the right results. Prints the times of a 16-byte memcpy and
+            of 1000-byte memchr and memcmp. Must print PASS.
 Search      (5.0.3.11, C8) strstr, strrchr, strspn, strcspn, strpbrk
             and memmem give exactly the old results for every alignment
             and many near matches, then old and new are timed on a line

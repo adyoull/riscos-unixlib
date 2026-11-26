@@ -1013,7 +1013,9 @@ if ARM_EABI
 string_src += \
 	string/_memcpymove-v7l.s \
 	string/_memset-v7l.s \
-	string/_strlen-v7l.s
+	string/_strlen-v7l.s \
+	string/_neonscan-v7l.s \
+	string/neon.c
 else
 string_src += \
 	string/_memcpy.s \
