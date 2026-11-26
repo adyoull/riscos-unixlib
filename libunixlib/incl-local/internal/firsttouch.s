@@ -13,7 +13,9 @@
 @ OS 5.31, ARMEABISupport 1.08) a VSTM of 60 bytes to a fresh stack page
 @ works, NEON VST1/VLD1 of 16 bytes and memset (32 bytes at a time) work,
 @ and a VSTM or VLDM of 64 bytes, or memcpy of 64 bytes, kills the
-@ program.  A load from each page of the block first, here in ARM code,
+@ program.  So does a VST1 of 16 bytes that starts 3 bytes before a
+@ fresh page (5.0.3.13-rc2's first small-copy code, C10): one that runs
+@ from a page into a fresh one.  A load from each page of the block first, here in ARM code,
 @ maps it the ordinary way.  Only loads: nothing is written, so another
 @ thread's data is never at risk.  A page the block doesn't reach is
 @ never touched, so nothing can fault here that the copy itself wouldn't.

@@ -629,9 +629,72 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 95:
 .endm
 
+/* 2026 (C10): copies of up to 32 bytes, for memcpy and memmove.  The
+   general code below saves registers (PUSH and a VPUSH), works out
+   alignments and preloads before it copies anything: a 16-byte copy
+   took 27 ns on a Pi 4, against 4 ns for an in-line NEON load and
+   store.  Here every byte is loaded before any is stored, so the
+   blocks may overlap (memmove):
+     16-32 bytes: two 16-byte VLD1.8s (the first and last 16, which
+                  overlap when n < 32), then two VST1.8s;
+     8-15 bytes:  the same with 8-byte ones;
+     0-7 bytes:   a byte at a time, forwards or backwards, whichever
+                  is safe.
+   VLD1.8/VST1.8 work at any address, with alignment exceptions on or
+   off.  A VLD1/VST1 that runs from one page into a fresh one (a stack
+   page ARMEABISupport hasn't mapped yet) kills the program even at 16
+   bytes (5.0.3.13-rc2 on a Pi 4: a 16-byte copy to 0xFFD in a page), so
+   both blocks' first and last bytes are loaded from ARM code first, as
+   M3 does for longer copies.  Uses d0-d3, ip and a2-a4, all free for a
+   called function (AAPCS); a1 is returned unchanged.  */
+copy_small:
+        cmp     a3, #8
+        blo     3f
+        first_touch_ends a2
+        first_touch_ends a1
+        cmp     a3, #16
+        blo     2f
+        add     ip, a2, a3
+        vld1.8  {d0-d1}, [a2]
+        sub     ip, ip, #16
+        vld1.8  {d2-d3}, [ip]
+        add     ip, a1, a3
+        vst1.8  {d0-d1}, [a1]
+        sub     ip, ip, #16
+        vst1.8  {d2-d3}, [ip]
+        bx      lr
+2:      add     ip, a2, a3
+        vld1.8  {d0}, [a2]
+        sub     ip, ip, #8
+        vld1.8  {d1}, [ip]
+        add     ip, a1, a3
+        vst1.8  {d0}, [a1]
+        sub     ip, ip, #8
+        vst1.8  {d1}, [ip]
+        bx      lr
+3:      cmp     a3, #0
+        bxeq    lr
+        cmp     a2, a1
+        bhs     5f
+        add     ip, a2, a3      /* source below destination: backwards */
+        add     a4, a1, a3
+4:      ldrb    a2, [ip, #-1]!
+        subs    a3, a3, #1
+        strb    a2, [a4, #-1]!
+        bne     4b
+        bx      lr
+5:      mov     ip, a1          /* forwards */
+6:      ldrb    a4, [a2], #1
+        subs    a3, a3, #1
+        strb    a4, [ip], #1
+        bne     6b
+        bx      lr
+
 .set prefetch_distance, 2
 myfunc memcpy
-1000:   first_touch_copy
+1000:   cmp     a3, #32
+        bls     copy_small
+        first_touch_copy
 1001:   memcpy  0
 .endfunc
         DECLARE_FUNCTION memcpy
@@ -649,6 +712,8 @@ myfunc memcpy
 .set prefetch_distance, 2
 
 myfunc memmove
+        cmp     a3, #32
+        bls     copy_small
         first_touch_copy
         cmp     a2, a1
         bpl     1001b   /* pl works even over -1 - 0 and 0x7fffffff - 0x80000000 boundaries */
