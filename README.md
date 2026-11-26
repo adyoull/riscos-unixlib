@@ -127,7 +127,14 @@ module for RISC OS users (see its ReadMe).
 - `getenv("Name$Var")` reads RISC OS system variables.
 - `fsync()` before `close()` is fine now, and `fdatasync()` exists.
 - Files over 2GB: build with `-D_FILE_OFFSET_BITS=64` and use `fseeko`/
-  `ftello`; files can then be up to 4GB-1 (docs/LARGE-FILES.md).
+  `ftello`; files can then be up to 4GB-1 (docs/LARGE-FILES.md). Without
+  it `off_t` is 32 bits and everything past 2GB is out of reach (0 A.D.'s
+  3.26GB data archive was unreadable until it was built this way).
+- Clocks: `CLOCK_MONOTONIC` has about microsecond resolution (the HAL
+  counter; nanoseconds under RISC OS on Linux), and `clock_getres` says so
+  from 5.0.3.13. `CLOCK_REALTIME`, `gettimeofday` and `time` follow RISC
+  OS's clock, which moves in centiseconds. Time intervals with
+  `CLOCK_MONOTONIC`.
 - Thread priorities and real-time policies aren't supported:
   `sched_get_priority_min`/`max` return 0 and `pthread_setschedparam` refuses
   SCHED_FIFO/SCHED_RR with ENOTSUP.
