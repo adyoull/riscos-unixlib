@@ -383,6 +383,22 @@ doesn't do. That is long-standing behaviour, so it's left for a decision
   - A new check: each read's centisecond lies between `OS_ReadMonotonicTime` read just before it and just after it. 100000 reads, 0 early, 0 late, in four runs.
 - **`TimedWait` and `LockKeys` pass.**
 
+### T9. `clock_getres (CLOCK_MONOTONIC)` gives the clock's real resolution (`time/clk_getres.c`, `time/clk_gettime.c`) - commit `6e66ffe`
+
+**Problem.** Reported by 0 A.D. (`0AD/handoffs/2026-11-26-0ad-unixlib-clock-getres.md`). `clock_getres` said 10 ms for `CLOCK_MONOTONIC`, but since T6 the clock counts in microseconds (from the HAL counter) natively, and in nanoseconds on RISC OS on Linux. Programs that size their timing from it, as 0 A.D.'s timer does, took the clock as coarse.
+
+**Change.**
+- **A new internal `__ul_monotonic_res_ns`** in `clk_gettime.c` gives the resolution of what `clock_gettime` actually reads:
+  - 1 ns on RISC OS on Linux;
+  - natively, one tick of the HAL counter, rounded up (1000 ns on a Pi 4, where the counter's period is 10000 a centisecond);
+  - 10 ms when only the centisecond clock is there.
+- **`CLOCK_REALTIME` is unchanged at 10 ms:** it still comes from the centisecond clock.
+- **A start-up race fixed with it:** `hr_init` set its state to "no" while it was still asking, so a thread switch then could make another thread take the centisecond path once. It now sets the state only when it knows.
+
+**Verification.**
+- **Peer-reviewed.** The review asked for the tighter bound in the test and found the race.
+- **Pi test `Clock`:** a new check: `CLOCK_MONOTONIC`'s resolution is above 0 and at most 100 us natively (1 ns on Linux), and `CLOCK_REALTIME`'s is 10 ms. On the Pi 4: 1000 ns.
+
 ### A1. No `mmap` for large blocks on EABI (`stdlib/alloc.c`) - commit `98a9287`
 
 **Problem.** `malloc` served large requests with `mmap`. On EABI each mapping
@@ -1588,6 +1604,65 @@ Pi 4, native RISC OS 5.31 (ns, old -> new):
 **Verification.**
 - **Peer-reviewed.**
 - **Host test `tests/host/search`** compares it with the old one: every pair of alignments, strings of 0-40 bytes, `N` of 0-48, and the whole destination including bytes past `N`. It also tries an unterminated source whose `N` bytes end at an inaccessible page. 10.8 million checks in all, together with C8's.
+
+### C10. Copies of up to 32 bytes in a few instructions (`string/_memcpymove-v7l.s`) - commit `84ab22a`
+
+**Problem.** `memcpy` and `memmove` of a few bytes went through the general code. It saves registers (a PUSH and a VPUSH), works out alignments and preloads before copying anything. Emulator instructions: 74 for a 16-byte `memcpy`, 66 for 4 bytes, 52 for a 16-byte `memmove`. Small copies are most copies: struct assignments, GLib, the string and buffer code of every port.
+
+**Change.** A new `copy_small`, used by `memcpy` and `memmove` for N <= 32 (and so by `bcopy` and `mempcpy`):
+- **16-32 bytes:** the first and last 16 bytes with two `VLD1.8`s, then two `VST1.8`s. They overlap when N < 32.
+- **8-15 bytes:** the same with 8-byte ones.
+- **0-7 bytes:** a byte at a time, forwards or backwards, whichever is safe.
+- **Overlap (`memmove`):** every byte is loaded before any is stored, so the blocks may overlap.
+- **Alignment:** `VLD1.8`/`VST1.8` work at any address, with alignment exceptions on or off.
+- **First touch (M3):** both blocks' first and last bytes are loaded from ARM code first. rc2's first build left this out. On the Pi, `FirstTouch` died in SVC mode on a 16-byte copy to offset 0xFFD of a page, the store running into a stack page ARMEABISupport hadn't mapped yet.
+- **Registers:** d0-d3, ip and a2-a4, all free for a called function; `a1` is returned unchanged.
+- **Every processor RISC OS 5 runs EABI programs on has NEON**, as the existing copy loops already assume.
+
+**Performance.** Emulator instructions:
+
+| Case | Old | New |
+|---|---|---|
+| `memcpy` 16 bytes | 74 | 30 |
+| `memcpy` 4 bytes | 66 | 35 |
+| `memmove` 16 bytes | 52 | 30 |
+
+On the Pi 4 (Pi test `Scan`), a 16-byte `memcpy` takes 7 ns, against 39 ns with 5.0.3.13-rc1.
+
+**Verification.**
+- **Peer-reviewed twice** (the second time the first-touch fix).
+- **Emulator `tests/emu/memtouch_test.py`:** 14116 checks, 0 failed.
+- **Pi test `Scan` (new):** copies of 0-40 bytes at every alignment of both blocks and every overlap, compared with a byte loop.
+- **Pi test `FirstTouch`:** new cases of 8, 20 and 32 bytes, into a fresh page and running into one from the page before.
+
+### C11. `memchr` and `memcmp` on long blocks with NEON, when there is NEON (`string/memchr.c`, `memcmp.c`, new `string/_neonscan-v7l.s`, `string/neon.c`, `incl-local/internal/neon.h`) - commit `3a9c8b4`
+
+**Problem.** `memchr` and `memcmp` went a word at a time (C3, C5). On long blocks NEON can do 16 or 32 bytes per step.
+
+**Change.**
+- **Checking for NEON:** `VFPSupport_Features` at the first long call. The result is kept in `__ul_neon_state`, so the SWI runs once. With no NEON, or no VFPSupport, the word code is used as before.
+- **`memchr` (N >= 96):** bytes up to a 32-byte boundary, then 32-byte aligned blocks with `VCEQ`; the block that holds the byte is then searched a byte at a time.
+  - It reads nothing from a page past the one holding the match. An aligned block never crosses a page, and it goes a page at a time.
+  - So `memchr` may still be given an N larger than the object.
+- **`memcmp` (N >= 64):** 16-byte chunks of both blocks at any alignment, with `VEOR`. The chunk that differs, and the tail, are done by the old code, so the sign of the result is unchanged.
+- **First touch (M3):** before the NEON loop reads a stretch, a byte of each page in it is loaded from ARM code. For `memchr` a stretch is a page. For `memcmp` it runs to the nearer page boundary of the two blocks, rounded up to whole chunks, so no page is touched more than 15 bytes past what has been compared. rc2's first build had no touches. The review of the fix asked for the shorter `memcmp` stretches: the first version touched up to 4 KB ahead.
+- **Short calls cost no more:** the NEON parts are separate functions, reached by a tail call, so a short `memchr` or `memcmp` sets up no larger stack frame than before (the review of the fix found a 6-register push and a stack probe on every call).
+- **Unchanged:** short blocks; programs built for SCL; the results.
+
+**Performance.** Pi 4, Pi test `Scan`, against 5.0.3.13-rc1:
+
+| Case | rc1 | rc2 |
+|---|---|---|
+| `memchr`, 1000 bytes | 497 ns | 217 ns |
+| `memcmp`, 1000 bytes, different alignments | 1139 ns | 282 ns |
+
+Short calls are unchanged or a little faster (`Strings`: a short `memchr` 40 ns).
+
+**Verification.**
+- **Peer-reviewed twice.** The first review found the SCL build would have referred to the EABI-only code; it is now guarded. The second reviewed the first-touch fix.
+- **Emulator `tests/emu/neonscan_test.py` (new):** `memchr` and `memcmp` of 0-600 bytes at every alignment, with the byte or the difference at each place, with NEON and with `__ul_neon_state = -1`. 3108 checks, 0 failed.
+- **Pi test `Scan`:** the same cases on the Pi, with and without NEON.
+- **Pi test `FirstTouch`:** `memchr` and `memcmp` of 96 bytes to 9000 reading fresh pages, from a page's start and running into one, and a block of fresh pages compared with itself so the NEON loop reads every page.
 
 ### Q1. ARMEABISupport's fds with 1.05 and 1.07+: shared memory, shared files (`sys/mman-armeabi.c`, `unix/ul_close.c`, `ul_read.c`, `ul_write.c`, `ul_lseek.c`, `ul_isatty.c`, `ul_open.c`, `fstat.c`, `sync.c`, `truncate.c`, `fcntl.c`, `dup2.c`, `incl-local/internal/fd.h`, `swiparams.h`, `include/fcntl.h`, `swis.h`, `unixlib/buildoptions.h`, `signal/post.c`)
 
@@ -3043,6 +3118,17 @@ Outside `libunixlib/`, the repository has its own build and test kit:
 ---
 
 ## 8. Still to be done
+
+**ARMEABISupport: the first load from a fresh stack page gets 0 (Pi 4,
+RISC OS 5.31, ARMEABISupport 1.08, 2026-11-26).** Pi test `TouchRead`:
+when an LDRB, LDR or NEON lane load is the first touch of a thread stack
+page, it gets 0, but the page isn't cleared, so a second read finds the
+page's old contents (28-31 of 40 pages differed). Harmless for stack a
+program never wrote, but if pages given back with `madvise
+(MADV_DONTNEED)` behave the same, a program expecting zeros there could
+see 0 and then old data. To report to Lee Noar with the 60-byte limit
+(M3), and that a 16-byte NEON VST1 running from a page into a fresh one
+kills the program (C10).
 
 **Run on RISC OS (Pi 4, native 5.31, 2026-11-11):** VFPPoll and
 VFPPollThr (ARM) pass; VFPPollT and VFPPollTThr (Thumb) show the

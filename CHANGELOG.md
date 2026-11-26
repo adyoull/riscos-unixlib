@@ -5,6 +5,17 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc2 (2026-11-26, pre-release, tag v5.0.3.13-rc2)
+
+5.0.3.13-rc1 plus C10, C11 and T9. libtool `-version-info` 10:2:5. On the owner's Pi 4 (native RISC OS 5.31): `Scan`, `FirstTouch`, `Clock`, `Strings`, `Search` and `LockKeys` pass.
+
+- **Small copies are faster (C10).** `memcpy` and `memmove` of up to 32 bytes skip the general code: a 16-byte `memcpy` takes 7 ns instead of 39 on a Pi 4. Most copies are small (struct copies, GLib, string and buffer code), so every port gains a little.
+- **`memchr` and `memcmp` on long blocks use NEON when the processor has it (C11).** 1000-byte `memchr` 497 → 217 ns, `memcmp` 1139 → 282 ns. Without NEON, and for short blocks, the code is as before.
+- **`clock_getres (CLOCK_MONOTONIC)` gives the real resolution (T9).** 1000 ns on a Pi 4 (it said 10 ms). Reported by 0 A.D. `CLOCK_REALTIME` stays 10 ms.
+- **Found on the Pi while testing:** the first build of C10 killed `FirstTouch`. A 16-byte NEON store running from a page into a stack page ARMEABISupport hadn't mapped yet can't be completed. C10 and C11 now load a byte of each page from ARM code first, as M3 does.
+- **New Pi test `TouchRead` (information only):** the first load from a fresh stack page gets 0 from ARMEABISupport 1.08, though the page keeps its old contents. Noted for ARMEABISupport.
+- **README:** porting notes on `-D_FILE_OFFSET_BITS=64` for files over 2 GB, and on the clocks' resolution.
+
 ## 5.0.3.13-rc1 (2026-11-26, pre-release, tag v5.0.3.13-rc1)
 
 5.0.3.12 plus T8. libtool `-version-info` 10:2:5. On the owner's Pi 4 (native RISC OS 5.31), `Clock`, `TimedWait` and `LockKeys` pass.
