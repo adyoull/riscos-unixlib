@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..3f0b1c6 100644
+index e887b17..117147d 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,6 +622,7 @@ netlib_src = \
@@ -58,7 +58,18 @@ index e887b17..3f0b1c6 100644
  	stdlib/mkstemp.c \
  	stdlib/mrand48.c \
  	stdlib/msort.c \
-@@ -1070,6 +1077,8 @@ else
+@@ -1006,7 +1013,9 @@ if ARM_EABI
+ string_src += \
+ 	string/_memcpymove-v7l.s \
+ 	string/_memset-v7l.s \
+-	string/_strlen-v7l.s
++	string/_strlen-v7l.s \
++	string/_neonscan-v7l.s \
++	string/neon.c
+ else
+ string_src += \
+ 	string/_memcpy.s \
+@@ -1070,6 +1079,8 @@ else
  sys_src += \
  	sys/mman.c
  endif
@@ -67,7 +78,7 @@ index e887b17..3f0b1c6 100644
  endif
  sys_src += \
  	sys/errlist.c
-@@ -1220,6 +1229,7 @@ unix_src = \
+@@ -1220,6 +1231,7 @@ unix_src = \
  	unix/ul_select.c \
  	unix/ul_setenv.c \
  	unix/stat.c \
@@ -75,7 +86,7 @@ index e887b17..3f0b1c6 100644
  	unix/statfs.c \
  	unix/sync.c \
  	unix/sysconf.c \
-@@ -1469,6 +1479,7 @@ nobase_noinst_HEADERS = \
+@@ -1469,6 +1481,7 @@ nobase_noinst_HEADERS = \
  	incl-local/internal/sigstate.h \
  	incl-local/internal/swiparams.h \
  	incl-local/internal/symlinks.h \
@@ -83,7 +94,7 @@ index e887b17..3f0b1c6 100644
  	incl-local/internal/tty.h \
  	incl-local/internal/unix.h \
  	incl-local/locale.h \
-@@ -1499,7 +1510,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
+@@ -1499,7 +1512,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
  	$(stdio_src) $(stdlib_src) $(string_src) $(sys_src) \
  	$(termios_src) $(time_src) $(unistd_src) $(unix_src) $(wchar_src)
  
@@ -105,7 +116,7 @@ index e887b17..3f0b1c6 100644
  
  libm_la_SOURCES = libm-support/libm.c
  
-@@ -1553,7 +1577,7 @@ gcrt0.o: crt/gcrt0.s
+@@ -1553,7 +1579,7 @@ gcrt0.o: crt/gcrt0.s
  # SUL module ----------------
  
  # Build the SharedUnixLibrary module
@@ -114,7 +125,7 @@ index e887b17..3f0b1c6 100644
  
  sul.o: module/sul.s
  	$(CCASCOMPILE) -o sul.o -c `test -f 'module/sul.s' || echo '$(srcdir)/'`module/sul.s
-@@ -1564,6 +1588,14 @@ sul.o: module/sul.s
+@@ -1564,6 +1590,14 @@ sul.o: module/sul.s
  sul$(EXEEXT): sul.o
  	$(STRIP) -O binary -o sul$(EXEEXT) sul.o
  
@@ -718,10 +729,10 @@ index 776bd64..bc52b0d 100644
  /* Macro for checking file descriptor validity.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/firsttouch.s b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/firsttouch.s
 new file mode 100644
-index 0000000..f9e6e6a
+index 0000000..34d2995
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/firsttouch.s
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,49 @@
 +@ 2026 (M3): touch a block's pages from ARM code before a VFP or NEON
 +@ instruction that moves more than 60 bytes writes or reads it.
 +@
@@ -737,7 +748,9 @@ index 0000000..f9e6e6a
 +@ OS 5.31, ARMEABISupport 1.08) a VSTM of 60 bytes to a fresh stack page
 +@ works, NEON VST1/VLD1 of 16 bytes and memset (32 bytes at a time) work,
 +@ and a VSTM or VLDM of 64 bytes, or memcpy of 64 bytes, kills the
-+@ program.  A load from each page of the block first, here in ARM code,
++@ program.  So does a VST1 of 16 bytes that starts 3 bytes before a
++@ fresh page (5.0.3.13-rc2's first small-copy code, C10): one that runs
++@ from a page into a fresh one.  A load from each page of the block first, here in ARM code,
 +@ maps it the ordinary way.  Only loads: nothing is written, so another
 +@ thread's data is never at risk.  A page the block doesn't reach is
 +@ never touched, so nothing can fault here that the copy itself wouldn't.
@@ -769,6 +782,38 @@ index 0000000..f9e6e6a
 +	blo	91b
 +	pop	{v1, lr}
 +.endm
+diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/neon.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/neon.h
+new file mode 100644
+index 0000000..3eae302
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/neon.h
+@@ -0,0 +1,26 @@
++/* 2026 (C11): NEON loops for long blocks, used only when the processor
++   has NEON.  Copyright (c) 2026 UnixLib Developers.  */
++
++#ifndef __INTERNAL_NEON_H
++#define __INTERNAL_NEON_H
++
++#include <stddef.h>
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* string/neon.c */
++extern int __ul_neon_state;
++extern int __ul_neon_check (void);
++
++static inline int
++__ul_neon (void)
++{
++  int s = __ul_neon_state;
++  return s > 0 ? 1 : s < 0 ? 0 : __ul_neon_check ();
++}
++
++/* string/_neonscan-v7l.s */
++extern const void *__ul_neon_memchr32 (const void *, int, size_t);
++extern const void *__ul_neon_memcmp16 (const void *, const void *, size_t);
++#endif
++
++#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/os.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/os.h
 index deb5f8d..592552f 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/os.h
@@ -8586,7 +8631,7 @@ index 6860bb8..562c9ec 100644
  		if (c >= '0' && c <= '9')
  			c -= '0';
 diff --git a/gcc4/recipe/files/gcc/libunixlib/string/_memcpymove-v7l.s b/gcc4/recipe/files/gcc/libunixlib/string/_memcpymove-v7l.s
-index 2d07c3b..f9ec5e1 100644
+index 2d07c3b..6d24a17 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/string/_memcpymove-v7l.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/string/_memcpymove-v7l.s
 @@ -27,6 +27,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
@@ -8597,7 +8642,7 @@ index 2d07c3b..f9ec5e1 100644
  
  /* Prevent the stack from becoming executable */
  #if defined(__linux__) && defined(__ELF__)
-@@ -611,14 +612,29 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+@@ -611,14 +612,92 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   * a1 preserved
   */
  
@@ -8618,12 +8663,75 @@ index 2d07c3b..f9ec5e1 100644
 +95:
 +.endm
 +
++/* 2026 (C10): copies of up to 32 bytes, for memcpy and memmove.  The
++   general code below saves registers (PUSH and a VPUSH), works out
++   alignments and preloads before it copies anything: a 16-byte copy
++   took 27 ns on a Pi 4, against 4 ns for an in-line NEON load and
++   store.  Here every byte is loaded before any is stored, so the
++   blocks may overlap (memmove):
++     16-32 bytes: two 16-byte VLD1.8s (the first and last 16, which
++                  overlap when n < 32), then two VST1.8s;
++     8-15 bytes:  the same with 8-byte ones;
++     0-7 bytes:   a byte at a time, forwards or backwards, whichever
++                  is safe.
++   VLD1.8/VST1.8 work at any address, with alignment exceptions on or
++   off.  A VLD1/VST1 that runs from one page into a fresh one (a stack
++   page ARMEABISupport hasn't mapped yet) kills the program even at 16
++   bytes (5.0.3.13-rc2 on a Pi 4: a 16-byte copy to 0xFFD in a page), so
++   both blocks' first and last bytes are loaded from ARM code first, as
++   M3 does for longer copies.  Uses d0-d3, ip and a2-a4, all free for a
++   called function (AAPCS); a1 is returned unchanged.  */
++copy_small:
++        cmp     a3, #8
++        blo     3f
++        first_touch_ends a2
++        first_touch_ends a1
++        cmp     a3, #16
++        blo     2f
++        add     ip, a2, a3
++        vld1.8  {d0-d1}, [a2]
++        sub     ip, ip, #16
++        vld1.8  {d2-d3}, [ip]
++        add     ip, a1, a3
++        vst1.8  {d0-d1}, [a1]
++        sub     ip, ip, #16
++        vst1.8  {d2-d3}, [ip]
++        bx      lr
++2:      add     ip, a2, a3
++        vld1.8  {d0}, [a2]
++        sub     ip, ip, #8
++        vld1.8  {d1}, [ip]
++        add     ip, a1, a3
++        vst1.8  {d0}, [a1]
++        sub     ip, ip, #8
++        vst1.8  {d1}, [ip]
++        bx      lr
++3:      cmp     a3, #0
++        bxeq    lr
++        cmp     a2, a1
++        bhs     5f
++        add     ip, a2, a3      /* source below destination: backwards */
++        add     a4, a1, a3
++4:      ldrb    a2, [ip, #-1]!
++        subs    a3, a3, #1
++        strb    a2, [a4, #-1]!
++        bne     4b
++        bx      lr
++5:      mov     ip, a1          /* forwards */
++6:      ldrb    a4, [a2], #1
++        subs    a3, a3, #1
++        strb    a4, [ip], #1
++        bne     6b
++        bx      lr
++
  .set prefetch_distance, 2
 -        .global bcopy
 -bcopy:
  myfunc memcpy
 -1000:   memcpy  0
-+1000:   first_touch_copy
++1000:   cmp     a3, #32
++        bls     copy_small
++        first_touch_copy
 +1001:   memcpy  0
  .endfunc
          DECLARE_FUNCTION memcpy
@@ -8631,10 +8739,12 @@ index 2d07c3b..f9ec5e1 100644
  
  /*
   * void *memmove(void *s1, const void *s2, size_t n);
-@@ -633,12 +649,27 @@ myfunc memcpy
+@@ -633,12 +712,29 @@ myfunc memcpy
  .set prefetch_distance, 2
  
  myfunc memmove
++        cmp     a3, #32
++        bls     copy_small
 +        first_touch_copy
          cmp     a2, a1
 -        bpl     1000b   /* pl works even over -1 - 0 and 0x7fffffff - 0x80000000 boundaries */
@@ -8660,11 +8770,92 @@ index 2d07c3b..f9ec5e1 100644
  /*
   * void *mempcpy(void * restrict s1, const void * restrict s2, size_t n);
   * On entry:
+diff --git a/gcc4/recipe/files/gcc/libunixlib/string/_neonscan-v7l.s b/gcc4/recipe/files/gcc/libunixlib/string/_neonscan-v7l.s
+new file mode 100644
+index 0000000..49a514f
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/string/_neonscan-v7l.s
+@@ -0,0 +1,75 @@
++@ 2026 (C11): the NEON loops for memchr and memcmp on long blocks.
++@ Called from string/memchr.c and string/memcmp.c only when the
++@ processor has NEON (internal/neon.h); those keep their word-at-a-time
++@ code for short blocks and for processors without it.
++@ Copyright (c) 2026 UnixLib Developers.
++@
++@ The callers load a byte of each page from ARM code before these read
++@ it: a NEON load that is the first touch of a stack page ARMEABISupport
++@ hasn't mapped yet can kill the program (M3).  Only d0-d5
++@ (caller-saved), a1-a4 and ip are used.
++
++#include "internal/asm_dec.s"
++
++#if defined(__linux__) && defined(__ELF__)
++.section .note.GNU-stack,"",%progbits
++#endif
++
++	.text
++	.fpu	neon
++	.arch	armv7a
++	.object_arch armv4
++	.arm
++
++@ const void *__ul_neon_memchr32 (const void *p, int c, size_t blocks)
++@ P is 32-byte aligned.  Searches BLOCKS blocks of 32 bytes for the byte
++@ C and returns the address of the first block that holds it, or NULL.
++@ A block is read only after the one before it had no match, and a
++@ 32-byte aligned block never crosses a page, so nothing is read from a
++@ page past the one holding the match (memchr may be given an N larger
++@ than the object).
++	.global	__ul_neon_memchr32
++	NAME	__ul_neon_memchr32
++__ul_neon_memchr32:
++	cmp	a3, #0
++	beq	2f
++	vdup.8	q2, a2
++1:	vld1.8	{d0-d3}, [a1:256]
++	vceq.i8	q0, q0, q2
++	vceq.i8	q1, q1, q2
++	vorr	q0, q0, q1
++	vorr	d0, d0, d1
++	vmov	ip, a4, d0
++	orrs	ip, ip, a4
++	bxne	lr
++	add	a1, a1, #32
++	subs	a3, a3, #1
++	bne	1b
++2:	mov	a1, #0
++	bx	lr
++	DECLARE_FUNCTION __ul_neon_memchr32
++
++@ const void *__ul_neon_memcmp16 (const void *a, const void *b, size_t chunks)
++@ Compares CHUNKS chunks of 16 bytes at A and B (any alignment) and
++@ returns the address in A of the first chunk that differs, or
++@ A + 16 * CHUNKS if none does.
++	.global	__ul_neon_memcmp16
++	NAME	__ul_neon_memcmp16
++__ul_neon_memcmp16:
++	cmp	a3, #0
++	bxeq	lr
++1:	vld1.8	{d0-d1}, [a1]
++	vld1.8	{d2-d3}, [a2]
++	veor	q0, q0, q1
++	vorr	d0, d0, d1
++	vmov	ip, a4, d0
++	orrs	ip, ip, a4
++	bxne	lr
++	add	a1, a1, #16
++	add	a2, a2, #16
++	subs	a3, a3, #1
++	bne	1b
++	bx	lr
++	DECLARE_FUNCTION __ul_neon_memcmp16
++
++	.end
 diff --git a/gcc4/recipe/files/gcc/libunixlib/string/memchr.c b/gcc4/recipe/files/gcc/libunixlib/string/memchr.c
-index b6af555..dc0646f 100644
+index b6af555..5b268fe 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/string/memchr.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/string/memchr.c
-@@ -1,45 +1,48 @@
+@@ -1,45 +1,102 @@
  /* memchr ()
 - * Copyright (c) 2000-2007 UnixLib Developers
 + * Copyright (c) 2000-2008 UnixLib Developers
@@ -8674,32 +8865,27 @@ index b6af555..dc0646f 100644
   */
  
  #include <string.h>
++#include <stdint.h>
 +#include <internal/wordstr.h>
++#include <internal/neon.h>
  
- void *
- memchr (const void *s, int c_, size_t n)
+-void *
+-memchr (const void *s, int c_, size_t n)
++/* The word-at-a-time search (C5), for short blocks, processors without
++   NEON and the tail of long blocks.  */
++static inline __attribute__ ((always_inline)) void *
++memchr_words (const unsigned char *p, unsigned int c, size_t n)
  {
 -  unsigned char *_s = (unsigned char *)(int) s;
 -  char c = (char) c_;
-+  const unsigned char *p = s;
-+  unsigned int c = (unsigned char) c_;
- 
--  while (n & 0x07)
 +  while (n != 0 && !__UL_ALIGNED (p))
-     {
--      n--;
--      if (*_s++ == c)
--	{
--ret:
--	  return (void *) (--_s);
--	}
++    {
 +      if (*p == c)
 +	return (void *) p;
 +      p++, n--;
-     }
--  n >>= 3;
--  while (n)
-+
++    }
+ 
+-  while (n & 0x07)
 +  const __ul_word_t *w = (const __ul_word_t *) p;
 +  unsigned int pattern = c * __UL_ONES;
 +  /* Two words a time, then one.  The second word is only read once the
@@ -8710,43 +8896,103 @@ index b6af555..dc0646f 100644
      {
 -      n--;
 -      if (*_s++ == c)
--	goto ret;
--      if (*_s++ == c)
--	goto ret;
--      if (*_s++ == c)
--	goto ret;
--      if (*_s++ == c)
--	goto ret;
--      if (*_s++ == c)
--	goto ret;
--      if (*_s++ == c)
--	goto ret;
--      if (*_s++ == c)
--	goto ret;
--      if (*_s++ == c)
--	goto ret;
 +      if (__UL_HASZERO (w[0] ^ pattern))
 +	break;
 +      if (__UL_HASZERO (w[1] ^ pattern))
-+	{
+ 	{
+-ret:
+-	  return (void *) (--_s);
 +	  w++, n -= 4;
 +	  break;
-+	}
+ 	}
 +      w += 2, n -= 8;
      }
+-  n >>= 3;
+-  while (n)
 +  if (n >= 4 && !__UL_HASZERO (*w ^ pattern))
 +    w++, n -= 4;
- 
++
 +  for (p = (const unsigned char *) w; n != 0; p++, n--)
 +    if (*p == c)
 +      return (void *) p;
-   return NULL;
++  return NULL;
++}
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (C11): long blocks 32 bytes a time with NEON, once the start is
++   32-byte aligned; the rest as before.  Out of line, and reached by a
++   tail call, so that short calls set up no stack frame.  */
++static void * __attribute__ ((noinline))
++memchr_long (const unsigned char *p, unsigned int c, size_t n)
++{
++  if (__ul_neon ())
+     {
+-      n--;
+-      if (*_s++ == c)
+-	goto ret;
+-      if (*_s++ == c)
+-	goto ret;
+-      if (*_s++ == c)
+-	goto ret;
+-      if (*_s++ == c)
+-	goto ret;
+-      if (*_s++ == c)
+-	goto ret;
+-      if (*_s++ == c)
+-	goto ret;
+-      if (*_s++ == c)
+-	goto ret;
+-      if (*_s++ == c)
+-	goto ret;
++      while (((uintptr_t) p & 31) != 0)
++	{
++	  if (*p == c)
++	    return (void *) p;
++	  p++, n--;
++	}
++      /* A page at a time: a load from ARM code first maps a stack page
++	 ARMEABISupport hasn't mapped yet (M3), and no page past the one
++	 holding the match is touched.  */
++      const unsigned char *end = p + (n & ~(size_t) 31);
++      while (p != end)
++	{
++	  size_t len = 0x1000 - ((uintptr_t) p & 0xFFF);
++	  if (len > (size_t) (end - p))
++	    len = end - p;
++	  (void) *(volatile const unsigned char *) p;
++	  const unsigned char *b = __ul_neon_memchr32 (p, c, len / 32);
++	  if (b != NULL)
++	    {
++	      while (*b != c)
++		b++;
++	      return (void *) b;
++	    }
++	  p += len;
++	}
++      n &= 31;
+     }
++  return memchr_words (p, c, n);
++}
++#endif
+ 
+-  return NULL;
++void *
++memchr (const void *s, int c_, size_t n)
++{
++  const unsigned char *p = s;
++  unsigned int c = (unsigned char) c_;
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  if (n >= 96)
++    return memchr_long (p, c, n);
++#endif
++  return memchr_words (p, c, n);
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/string/memcmp.c b/gcc4/recipe/files/gcc/libunixlib/string/memcmp.c
-index f6b4fd6..1c1df80 100644
+index f6b4fd6..29e94a5 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/string/memcmp.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/string/memcmp.c
-@@ -1,57 +1,43 @@
+@@ -1,57 +1,97 @@
  /* memcmp (), bcmp ()
   * Copyright (c) 2000-2008 UnixLib Developers
 + *
@@ -8757,16 +9003,20 @@ index f6b4fd6..1c1df80 100644
  
  #include <string.h>
  #include <strings.h>
++#include <stdint.h>
 +#include <internal/wordstr.h>
++#include <internal/neon.h>
  
- int
- memcmp (const void *s1, const void *s2, size_t n)
+-int
+-memcmp (const void *s1, const void *s2, size_t n)
++/* The word-at-a-time compare (C5), for short blocks, processors without
++   NEON and the end of long blocks.  */
++static inline __attribute__ ((always_inline)) int
++memcmp_words (const unsigned char *p1, const unsigned char *p2, size_t n)
  {
 -  const unsigned char *_s1 = s1;
 -  const unsigned char *_s2 = s2;
-+  const unsigned char *p1 = s1;
-+  const unsigned char *p2 = s2;
- 
+-
 -  while (n & 0x07)
 +  if (__UL_SAMEALIGN (p1, p2))
      {
@@ -8792,7 +9042,23 @@ index f6b4fd6..1c1df80 100644
      }
 -  n >>= 3;
 -  while (n)
--    {
++
++  for (; n != 0; p1++, p2++, n--)
++    if (*p1 != *p2)
++      return *p1 - *p2;
++  return 0;
++}
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (C11): long blocks 16 bytes a time with NEON, at any alignment
++   of either; the chunk that differs, and the rest, as before.  Out of
++   line, and reached by a tail call, so that short calls set up no stack
++   frame.  */
++static int __attribute__ ((noinline))
++memcmp_long (const unsigned char *p1, const unsigned char *p2, size_t n)
++{
++  if (__ul_neon ())
+     {
 -      if (*_s1 != *_s2)
 -	goto differs;
 -      _s1++, _s2++;
@@ -8818,17 +9084,51 @@ index f6b4fd6..1c1df80 100644
 -	goto differs;
 -      _s1++, _s2++;
 -      n--;
--    }
--
++      /* A stretch at a time, up to the nearer page boundary of the two
++	 blocks rounded up to whole 16-byte chunks, after loads from ARM
++	 code of each block's first and last byte in it: a 16-byte NEON
++	 load running into a stack page ARMEABISupport hasn't mapped yet
++	 kills the program (M3).  So no page is touched more than 15
++	 bytes past what has been compared.  */
++      while (n >= 16)
++	{
++	  size_t len = 0x1000 - ((uintptr_t) p1 & 0xFFF);
++	  size_t len2 = 0x1000 - ((uintptr_t) p2 & 0xFFF);
++	  if (len > len2)
++	    len = len2;
++	  len = (len + 15) & ~(size_t) 15;
++	  if (len > n)
++	    len = n & ~(size_t) 15;
++	  (void) *(volatile const unsigned char *) p1;
++	  (void) *(volatile const unsigned char *) (p1 + len - 1);
++	  (void) *(volatile const unsigned char *) p2;
++	  (void) *(volatile const unsigned char *) (p2 + len - 1);
++	  size_t done = (const unsigned char *)
++	    __ul_neon_memcmp16 (p1, p2, len / 16) - p1;
++	  p1 += done, p2 += done, n -= done;
++	  if (done != len)
++	    break;
++	}
+     }
++  return memcmp_words (p1, p2, n);
++}
++#endif
+ 
 -  if (n == 0)
 -    return 0;
++int
++memcmp (const void *s1, const void *s2, size_t n)
++{
++  const unsigned char *p1 = s1;
++  const unsigned char *p2 = s2;
  
 -differs:
 -  return *_s1 - *_s2;
-+  for (; n != 0; p1++, p2++, n--)
-+    if (*p1 != *p2)
-+      return *p1 - *p2;
-+  return 0;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  if (n >= 64)
++    return memcmp_long (p1, p2, n);
++#endif
++  return memcmp_words (p1, p2, n);
  }
  strong_alias (memcmp, bcmp)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/string/memmem.c b/gcc4/recipe/files/gcc/libunixlib/string/memmem.c
@@ -8854,6 +9154,35 @@ index 5e3e98c..9c88119 100644
  
    return NULL;
  }
+diff --git a/gcc4/recipe/files/gcc/libunixlib/string/neon.c b/gcc4/recipe/files/gcc/libunixlib/string/neon.c
+new file mode 100644
+index 0000000..cbc8077
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/string/neon.c
+@@ -0,0 +1,23 @@
++/* 2026 (C11): does the processor have NEON?  Asked once, of VFPSupport.
++   Copyright (c) 2026 UnixLib Developers.  */
++
++#include <swis.h>
++#include <internal/neon.h>
++
++/* 0 not yet asked, 1 yes, -1 no.  */
++int __ul_neon_state;
++
++int
++__ul_neon_check (void)
++{
++  int mvfr0, mvfr1;
++
++  /* VFPSupport_Features 0: r1 = MVFR0, r2 = MVFR1.  MVFR1 bits 8-11 are
++     the Advanced SIMD loads and stores, bits 12-15 its integer
++     instructions (as sys/_syslib.s checks at start-up for a NEON
++     build).  */
++  if (_swix (VFPSupport_Features, _IN(0)|_OUTR(1,2), 0, &mvfr0, &mvfr1) != NULL
++      || (mvfr1 & 0xf00) == 0 || (mvfr1 & 0xf000) == 0)
++    return __ul_neon_state = -1, 0;
++  return __ul_neon_state = 1;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/string/strcasecmp_l.c b/gcc4/recipe/files/gcc/libunixlib/string/strcasecmp_l.c
 index 28de5e3..c390223 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/string/strcasecmp_l.c
@@ -11437,11 +11766,47 @@ index 9b84e27..bcb94e6 100644
      {
        if (s != NULL)
  	s[0] = '\0';
+diff --git a/gcc4/recipe/files/gcc/libunixlib/time/clk_getres.c b/gcc4/recipe/files/gcc/libunixlib/time/clk_getres.c
+index 822f613..b322956 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/time/clk_getres.c
++++ b/gcc4/recipe/files/gcc/libunixlib/time/clk_getres.c
+@@ -5,15 +5,29 @@
+ #include <errno.h>
+ #include <time.h>
+ 
++/* time/clk_gettime.c */
++extern long int __ul_monotonic_res_ns (void);
++
+ int
+ clock_getres (clockid_t clk_id, struct timespec *res)
+ {
+   switch (clk_id)
+     {
+       case CLOCK_MONOTONIC:
++	/* 2026 (T9): what clock_gettime really gives (T6): one tick of
++	   the HAL counter natively (1 us on a Pi), 1 ns under RISC OS on
++	   Linux, a centisecond only if neither is there.  It said a
++	   centisecond, and 0 A.D. used the answer as the size of a unit
++	   of tv_nsec.  */
++	if (res != NULL)
++	  {
++	    res->tv_sec = 0;
++	    res->tv_nsec = __ul_monotonic_res_ns ();
++	  }
++	break;
++
+       case CLOCK_REALTIME:
+-	/* Both the monotonic and realtime clocks have centisecond
+-	   resolution.  */
++	/* The time of day has centisecond resolution (OS_Word 14).  */
+ 	if (res != NULL)
+ 	  {
+ 	    res->tv_sec = 0;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c b/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
-index 9927105..6ac9142 100644
+index 9927105..10dae45 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
-@@ -8,6 +8,233 @@
+@@ -8,6 +8,253 @@
  #include <internal/os.h>
  #include <internal/local.h>
  
@@ -11551,16 +11916,17 @@ index 9927105..6ac9142 100644
 +  if (linux_now (&sec, &nsec))
 +    return hr_state = 2;
 +
-+  hr_state = -1;
++  /* (T9 review: hr_state is only set once the answer is known, so another
++     thread can't see a provisional -1.)  */
 +  if (_swix (OS_Hardware, _INR(8,9)|_OUT(0), 0, HAL_CounterRate, &rate) != NULL
 +      || _swix (OS_Hardware, _INR(8,9)|_OUT(0), 0, HAL_CounterPeriod, &period) != NULL)
-+    return hr_state;
++    return hr_state = -1;
 +
 +  /* The counter must reload once per centisecond.  */
 +  if (rate < 10000 || period == 0
 +      || period < rate / 100 - rate / 10000 - 1
 +      || period > rate / 100 + rate / 10000 + 1)
-+    return hr_state;
++    return hr_state = -1;
 +
 +  hr_period = period;
 +  hr_margin = period / 16;
@@ -11568,7 +11934,26 @@ index 9927105..6ac9142 100644
 +     counter's own period, so a whole period is exactly 1 cs). ticks is at
 +     most the period, so the product is at most 10^7 << 16, < 2^40.  */
 +  hr_scale = (10000000ull << 16) / period;
++  __asm__ volatile ("" ::: "memory");	/* the values before the state */
 +  return hr_state = 1;
++}
++
++/* 2026 (T9): CLOCK_MONOTONIC's resolution in nanoseconds, for
++   clock_getres: 1 under RISC OS on Linux, one HAL counter tick natively
++   (rounded up: 1000 for a 1 MHz counter), 10 ms in the centisecond
++   fallback.  */
++long int
++__ul_monotonic_res_ns (void)
++{
++  switch (hr_init ())
++    {
++    case 2:
++      return 1;
++    case 1:
++      return (long int) ((10000000u + hr_period - 1) / hr_period);
++    default:
++      return 10000000;
++    }
 +}
 +
 +/* The monotonic time as seconds and nanoseconds, never going backwards.  */
@@ -11675,7 +12060,7 @@ index 9927105..6ac9142 100644
  int
  clock_gettime (clockid_t clk_id, struct timespec *tp)
  {
-@@ -39,11 +266,10 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
+@@ -39,11 +286,10 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
  
        case CLOCK_MONOTONIC:
  	{
@@ -12900,19 +13285,21 @@ index 7f47f19..68f802f 100644
    __env_riscos ();
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..6dd0dbf 100644
+index 606421f..742b408 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,8 @@ VERSION {
+@@ -5,6 +5,10 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
++     __ul_neon*;
++     __ul_monotonic_res_ns;
 +     __pthread_cancel_for_emutls;
 +     __pthread_emutls_needs;
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +18,19 @@ VERSION {
+@@ -16,12 +20,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -12932,7 +13319,7 @@ index 606421f..6dd0dbf 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +135,11 @@ VERSION {
+@@ -126,6 +137,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -12944,7 +13331,7 @@ index 606421f..6dd0dbf 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +151,9 @@ VERSION {
+@@ -137,6 +153,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
