@@ -114,16 +114,17 @@ hr_init (void)
   if (linux_now (&sec, &nsec))
     return hr_state = 2;
 
-  hr_state = -1;
+  /* (T9 review: hr_state is only set once the answer is known, so another
+     thread can't see a provisional -1.)  */
   if (_swix (OS_Hardware, _INR(8,9)|_OUT(0), 0, HAL_CounterRate, &rate) != NULL
       || _swix (OS_Hardware, _INR(8,9)|_OUT(0), 0, HAL_CounterPeriod, &period) != NULL)
-    return hr_state;
+    return hr_state = -1;
 
   /* The counter must reload once per centisecond.  */
   if (rate < 10000 || period == 0
       || period < rate / 100 - rate / 10000 - 1
       || period > rate / 100 + rate / 10000 + 1)
-    return hr_state;
+    return hr_state = -1;
 
   hr_period = period;
   hr_margin = period / 16;
@@ -131,7 +132,26 @@ hr_init (void)
      counter's own period, so a whole period is exactly 1 cs). ticks is at
      most the period, so the product is at most 10^7 << 16, < 2^40.  */
   hr_scale = (10000000ull << 16) / period;
+  __asm__ volatile ("" ::: "memory");	/* the values before the state */
   return hr_state = 1;
+}
+
+/* 2026 (T9): CLOCK_MONOTONIC's resolution in nanoseconds, for
+   clock_getres: 1 under RISC OS on Linux, one HAL counter tick natively
+   (rounded up: 1000 for a 1 MHz counter), 10 ms in the centisecond
+   fallback.  */
+long int
+__ul_monotonic_res_ns (void)
+{
+  switch (hr_init ())
+    {
+    case 2:
+      return 1;
+    case 1:
+      return (long int) ((10000000u + hr_period - 1) / hr_period);
+    default:
+      return 10000000;
+    }
 }
 
 /* The monotonic time as seconds and nanoseconds, never going backwards.  */

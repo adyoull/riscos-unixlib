@@ -126,6 +126,20 @@ main (void)
     }
 
 
+  /* 6. (T9) clock_getres says what the clock gives: one HAL counter tick
+     natively (1 us on a Pi; the library accepts counters down to 10 kHz,
+     100 us), 1 ns under RISC OS on Linux; CLOCK_REALTIME a centisecond.  */
+  {
+    struct timespec rm = { 9, 9 }, rr = { 9, 9 };
+    int e1 = clock_getres (CLOCK_MONOTONIC, &rm);
+    int e2 = clock_getres (CLOCK_REALTIME, &rr);
+    CHECK (e1 == 0 && rm.tv_sec == 0 && rm.tv_nsec > 0
+	   && rm.tv_nsec <= (linux ? 1 : 100000),
+	   "clock_getres (CLOCK_MONOTONIC) %ld ns", (long) rm.tv_nsec);
+    CHECK (e2 == 0 && rr.tv_sec == 0 && rr.tv_nsec == 10000000,
+	   "clock_getres (CLOCK_REALTIME) %ld ns", (long) rr.tv_nsec);
+  }
+
   printf ("%s: %d failure%s\n", failures ? "FAILED" : "PASSED", failures,
 	  failures == 1 ? "" : "s");
   return failures != 0;
