@@ -1,5 +1,6 @@
 | memcpy, memset, memmove, mempcpy and bcopy into never-touched stack
-| pages and mmap pages, setjmp (M3), and bcopy's direction (B2). PASS.
+| pages and mmap pages, small copies running into one (C10), memchr and
+| memcmp reading them (C11), setjmp (M3), and bcopy's direction (B2). PASS.
 Set UST$Dir <Obey$Dir>
 WimpSlot -min 8000K
 Run <UST$Dir>.ftouchtest
