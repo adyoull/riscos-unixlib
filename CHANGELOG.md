@@ -5,6 +5,16 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc3 (2026-11-30, pre-release, tag v5.0.3.13-rc3)
+
+5.0.3.13-rc2 plus H4: headers only, the library is unchanged. libtool `-version-info` 10:2:5.
+
+- **`long double` maths functions are declared (H4).** The library has always had `fabsl`, `sqrtl`, `powl`, `csqrtl` and the rest (aliases of the `double` ones), but `<math.h>` and `<complex.h>` hid them. Eigen and other C99/C++ code can now call them. `HUGE_VALL` is defined.
+- **`WCHAR_MIN` and `WCHAR_MAX` are right:** 0 and 0xffffffff, since `wchar_t` is unsigned on ARM. They were -2^31 and 2^31-1, which broke Boost.
+- **`fileno` isn't a macro in C++**, so `::fileno (f)` compiles (spdlog).
+- **Reported by** the SolveSpace and CuraEngine ports. A port with its own `static long double fabsl` work-round must drop it (or define `NO_LONG_DOUBLE`).
+- On the owner's Pi 4 (native RISC OS 5.30), a C and a C++ test program built with the new headers pass.
+
 ## 5.0.3.13-rc2 (2026-11-26, pre-release, tag v5.0.3.13-rc2)
 
 5.0.3.13-rc1 plus C10, C11 and T9. libtool `-version-info` 10:2:5. On the owner's Pi 4 (native RISC OS 5.31): `Scan`, `FirstTouch`, `Clock`, `Strings`, `Search` and `LockKeys` pass.

@@ -680,6 +680,29 @@ only when nothing else defines it. New interface: libtool 10:0:5.
 **Verification.** Peer-reviewed. Host test `tests/host/mkdtemp` (8
 checks); Pi test `SockPair`.
 
+### H4. `long double` maths declared, `wchar_t`'s limits, `fileno` in C++ (`include/math.h`, `complex.h`, `stdint.h`, `bits/wchar.h`, `stdio.h`) - commit `660b2b1`
+
+**Problem.** Reported by the SolveSpace and CuraEngine ports (`CuraEngine/handoffs/2026-11-27-unixlib-header-gaps-from-solvespace-curaengine.md`), which worked round all three in a header of their own:
+- **Long double functions undeclared.** `fabsl`, `sqrtl` and the rest weren't declared, though the library defines every one as an alias of the `double` function (`long double` is `double` on this target). `features.h` defines `__NO_LONG_DOUBLE_MATH`, and that hid the declarations. Eigen 3.4 calls `fabsl`.
+- **`WCHAR_MIN` and `WCHAR_MAX` wrong.** They were -2^31 and 2^31-1, but GCC's `wchar_t` on ARM is `unsigned int`. Boost's `integer_traits<wchar_t>` failed to compile (a narrowing conversion).
+- **`fileno` a macro in C++.** `fileno (f)` was a function-like macro, so C++'s `::fileno (f)` didn't compile (spdlog).
+
+**Change.**
+- **math.h and complex.h:** the `l` declarations are made for programs. They stay hidden while building UnixLib itself (`NO_LONG_DOUBLE`, whose aliases are made from the `double` functions) and for SCL programs (libscl has none of them). `HUGE_VALL` is defined as `((long double) HUGE_VAL)`.
+- **stdint.h and bits/wchar.h:** `WCHAR_MIN`/`WCHAR_MAX` are the compiler's `__WCHAR_MIN__`/`__WCHAR_MAX__` (0 and 0xffffffff, `unsigned int`) when it gives them; otherwise the old values.
+- **stdio.h:** the `fileno` macro is for C only. In C++ the function is called: the same answer for a valid stream, and -1 (EINVAL) for an invalid one.
+- **The library is unchanged** (same objects); headers only.
+- **For ports:** a port that defines its own `static long double fabsl` (a common work-round) now gets "static declaration follows non-static". Remove the work-round, or define `NO_LONG_DOUBLE` for the old headers.
+- **Not changed:** libstdc++'s `std::fabsl` etc. stay undeclared (its `<cmath>` leaves them out while `__NO_LONG_DOUBLE_MATH` is defined); `::fabsl` and `std::fabs (long double)` both work.
+
+**Verification.**
+- **Peer-reviewed.** No defects. It added the SCL guard and the note to ports. It also confirmed:
+  - all 97 public `l` names are in the library;
+  - libstdc++'s `<cmath>`, `<complex>`, `<valarray>` and `<random>` compile from C++98 to C++20;
+  - GCC's `tgmath.h` works with `long double`.
+- **New `make check` item** (`tests/abi/h4.c`, `h4.cc`): fails with the old headers, passes with the new.
+- **Pi 4 (native RISC OS 5.30):** a C and a C++ program built with the new headers link, and give `fabsl`, `sqrtl`, `powl`, `cabsl`, `std::abs (complex<long double>)`, `::fileno` and the `wchar_t` limits right.
+
 ### M1. `rename()` and file types (`stdio/rename.c`)
 
 **Problem.** Reported by the GTK port (2026-11-03, RISC OS 5.31-6 test
@@ -3118,6 +3141,8 @@ Outside `libunixlib/`, the repository has its own build and test kit:
 ---
 
 ## 8. Still to be done
+
+**Wide-character stdio is declared but not defined (2026-11-30).** `fwide`, `wprintf`, `fwprintf`, `vfwprintf`, `vwprintf`, `vswprintf`, `wscanf`, `fwscanf`, `swscanf`, `vfwscanf`, `vswscanf`, `vwscanf`, `getwchar`, `putwchar`, `fgetws` and `fputws` are in `<wchar.h>` but not in the library, so a program using them fails to link (`swprintf` is there). Found while checking the CuraEngine report; not yet asked for by a port.
 
 **ARMEABISupport: the first load from a fresh stack page gets 0 (Pi 4,
 RISC OS 5.31, ARMEABISupport 1.08, 2026-11-26).** Pi test `TouchRead`:
