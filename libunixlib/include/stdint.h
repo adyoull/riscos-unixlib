@@ -171,9 +171,15 @@ typedef unsigned long int uintmax_t;
 
 /* Limits of `wchar_t'.  */
 #ifndef WCHAR_MIN
-/* These constants might also be defined in <wchar.h>.  */
-#define WCHAR_MIN	(-2147483647-1)
-#define WCHAR_MAX	(2147483647)
+/* These constants might also be defined in <wchar.h>.  2026 (H4): the
+   compiler's own limits when it gives them (unsigned on ARM).  */
+# if defined __WCHAR_MIN__ && defined __WCHAR_MAX__
+#  define WCHAR_MIN	__WCHAR_MIN__
+#  define WCHAR_MAX	__WCHAR_MAX__
+# else
+#  define WCHAR_MIN	(-2147483647-1)
+#  define WCHAR_MAX	(2147483647)
+# endif
 #endif
 
 /* Limits of `wint_t'.  */

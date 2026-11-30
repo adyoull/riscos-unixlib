@@ -86,4 +86,12 @@ else
   cat out/sysconf.log; fail=1
 fi
 
+# 9. H4: long double maths declared, wchar_t's limits, fileno in C++.
+if $P-gcc -std=gnu11 -Wall -Werror -isystem $I -c h4.c -o out/h4.o 2>out/h4.log &&
+   $P-g++ -std=gnu++17 -Wall -Werror -isystem $I -c h4.cc -o out/h4cc.o 2>>out/h4.log; then
+  echo "math.h long double, wchar_t limits, fileno: OK"
+else
+  cat out/h4.log; fail=1
+fi
+
 exit $fail

@@ -26,7 +26,16 @@
 #ifndef _BITS_WCHAR_H
 #define _BITS_WCHAR_H	1
 
-#define __WCHAR_MIN	(-2147483647 - 1)
-#define __WCHAR_MAX	(2147483647)
+/* 2026 (H4): the compiler's own limits when it gives them.  GCC's
+   wchar_t on ARM is unsigned int (0 to 0xffffffff), so the old signed
+   limits were wrong there: Boost's integer_traits<wchar_t> failed to
+   compile (a narrowing conversion of WCHAR_MIN).  */
+#if defined __WCHAR_MIN__ && defined __WCHAR_MAX__
+# define __WCHAR_MIN	__WCHAR_MIN__
+# define __WCHAR_MAX	__WCHAR_MAX__
+#else
+# define __WCHAR_MIN	(-2147483647 - 1)
+# define __WCHAR_MAX	(2147483647)
+#endif
 
 #endif	/* bits/wchar.h */

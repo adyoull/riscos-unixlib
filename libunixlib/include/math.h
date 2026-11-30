@@ -39,6 +39,9 @@ __BEGIN_DECLS
 # include <bits/huge_valf.h>
 #if !defined __NO_LONG_DOUBLE_MATH
 # include <bits/huge_vall.h>
+#elif !defined HUGE_VALL
+/* 2026 (H4): C99's HUGE_VALL; `long double' is `double' here.  */
+# define HUGE_VALL ((long double) HUGE_VAL)
 #endif
 
 /* Get machine-dependent NAN value (returned for some domain errors).  */
@@ -102,7 +105,17 @@ __BEGIN_DECLS
 # undef _Mdouble_END_NAMESPACE
 # undef	__MATH_PRECNAME
 
-# if (__STDC__ - 0 || __GNUC__ - 0) && !defined __NO_LONG_DOUBLE_MATH
+/* 2026 (H4): declared for programs even though `long double' is `double'
+   here (__NO_LONG_DOUBLE_MATH): the library has every one, as an alias of
+   the `double' function, and C99 and C++ code calls them (Eigen's
+   fabsl).  Not while building UnixLib itself (NO_LONG_DOUBLE), whose
+   aliases are made from the `double' functions, and not for SCL
+   programs (libscl has none of them).  A port that defines its own
+   `static long double fabsl' can define NO_LONG_DOUBLE for the old
+   behaviour.  */
+# if (__STDC__ - 0 || __GNUC__ - 0) \
+     && (!defined __NO_LONG_DOUBLE_MATH \
+	 || (!defined NO_LONG_DOUBLE && !defined __TARGET_SCL__))
 /* Include the file of declarations again, this time using `long double'
    instead of `double' and appending l to each function name.  */
 

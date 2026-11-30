@@ -795,7 +795,10 @@ extern const char *sys_errlist[];
 #ifdef __USE_POSIX
 /* Return the system file descriptor for stream.  */
 extern int fileno (FILE *__stream) __THROW;
-#  ifndef __TARGET_SCL__
+/* 2026 (H4): not a macro in C++, where code writes ::fileno (f) (spdlog).
+   The function gives the same answer for a valid stream, and -1 (EINVAL)
+   for an invalid one.  */
+#  if !defined __TARGET_SCL__ && !defined __cplusplus
 #    define fileno(f)	((f)->fd)
 #  endif
 #endif
