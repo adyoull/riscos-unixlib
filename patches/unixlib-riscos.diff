@@ -1979,6 +1979,45 @@ index 81bf3f8..3d262f6 100644
  
  __END_DECLS
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/bits/wchar.h b/gcc4/recipe/files/gcc/libunixlib/include/bits/wchar.h
+index c52cd65..7aa483e 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/bits/wchar.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/bits/wchar.h
+@@ -26,7 +26,16 @@
+ #ifndef _BITS_WCHAR_H
+ #define _BITS_WCHAR_H	1
+ 
+-#define __WCHAR_MIN	(-2147483647 - 1)
+-#define __WCHAR_MAX	(2147483647)
++/* 2026 (H4): the compiler's own limits when it gives them.  GCC's
++   wchar_t on ARM is unsigned int (0 to 0xffffffff), so the old signed
++   limits were wrong there: Boost's integer_traits<wchar_t> failed to
++   compile (a narrowing conversion of WCHAR_MIN).  */
++#if defined __WCHAR_MIN__ && defined __WCHAR_MAX__
++# define __WCHAR_MIN	__WCHAR_MIN__
++# define __WCHAR_MAX	__WCHAR_MAX__
++#else
++# define __WCHAR_MIN	(-2147483647 - 1)
++# define __WCHAR_MAX	(2147483647)
++#endif
+ 
+ #endif	/* bits/wchar.h */
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/complex.h b/gcc4/recipe/files/gcc/libunixlib/include/complex.h
+index 448b0ca..fea13d7 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/complex.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/complex.h
+@@ -84,7 +84,10 @@ __BEGIN_DECLS
+ 
+ /* And the long double versions.  It is non-critical to define them
+    here unconditionally since `long double' is required in ISO C99.  */
+-#if (__STDC__ - 0 || __GNUC__ - 0) && !defined __NO_LONG_DOUBLE_MATH
++/* 2026 (H4): declared for programs, as in <math.h>.  */
++#if (__STDC__ - 0 || __GNUC__ - 0) \
++    && (!defined __NO_LONG_DOUBLE_MATH \
++	|| (!defined NO_LONG_DOUBLE && !defined __TARGET_SCL__))
+ # ifndef _Mlong_double_
+ #  define _Mlong_double_	long double
+ # endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/fcntl.h b/gcc4/recipe/files/gcc/libunixlib/include/fcntl.h
 index 95403c9..babf3e1 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/fcntl.h
@@ -2010,6 +2049,39 @@ index 898d16e..ca57fdb 100644
  #define LLONG_MAX 0x7fffffffffffffffLL
  
  /* Maximum value that an unsigned long long int can hold.  */
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/math.h b/gcc4/recipe/files/gcc/libunixlib/include/math.h
+index 52312b1..aa5b711 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/math.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/math.h
+@@ -39,6 +39,9 @@ __BEGIN_DECLS
+ # include <bits/huge_valf.h>
+ #if !defined __NO_LONG_DOUBLE_MATH
+ # include <bits/huge_vall.h>
++#elif !defined HUGE_VALL
++/* 2026 (H4): C99's HUGE_VALL; `long double' is `double' here.  */
++# define HUGE_VALL ((long double) HUGE_VAL)
+ #endif
+ 
+ /* Get machine-dependent NAN value (returned for some domain errors).  */
+@@ -102,7 +105,17 @@ __BEGIN_DECLS
+ # undef _Mdouble_END_NAMESPACE
+ # undef	__MATH_PRECNAME
+ 
+-# if (__STDC__ - 0 || __GNUC__ - 0) && !defined __NO_LONG_DOUBLE_MATH
++/* 2026 (H4): declared for programs even though `long double' is `double'
++   here (__NO_LONG_DOUBLE_MATH): the library has every one, as an alias of
++   the `double' function, and C99 and C++ code calls them (Eigen's
++   fabsl).  Not while building UnixLib itself (NO_LONG_DOUBLE), whose
++   aliases are made from the `double' functions, and not for SCL
++   programs (libscl has none of them).  A port that defines its own
++   `static long double fabsl' can define NO_LONG_DOUBLE for the old
++   behaviour.  */
++# if (__STDC__ - 0 || __GNUC__ - 0) \
++     && (!defined __NO_LONG_DOUBLE_MATH \
++	 || (!defined NO_LONG_DOUBLE && !defined __TARGET_SCL__))
+ /* Include the file of declarations again, this time using `long double'
+    instead of `double' and appending l to each function name.  */
+ 
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/pthread.h b/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
 index 6879876..e4495fb 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
@@ -2100,6 +2172,45 @@ index 74baee8..842e6fe 100644
  extern sem_t *sem_open (const char *, int, ...) __THROW;
  __END_DECLS
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/stdint.h b/gcc4/recipe/files/gcc/libunixlib/include/stdint.h
+index c2174c5..aa9fb46 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/stdint.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/stdint.h
+@@ -171,9 +171,15 @@ typedef unsigned long int uintmax_t;
+ 
+ /* Limits of `wchar_t'.  */
+ #ifndef WCHAR_MIN
+-/* These constants might also be defined in <wchar.h>.  */
+-#define WCHAR_MIN	(-2147483647-1)
+-#define WCHAR_MAX	(2147483647)
++/* These constants might also be defined in <wchar.h>.  2026 (H4): the
++   compiler's own limits when it gives them (unsigned on ARM).  */
++# if defined __WCHAR_MIN__ && defined __WCHAR_MAX__
++#  define WCHAR_MIN	__WCHAR_MIN__
++#  define WCHAR_MAX	__WCHAR_MAX__
++# else
++#  define WCHAR_MIN	(-2147483647-1)
++#  define WCHAR_MAX	(2147483647)
++# endif
+ #endif
+ 
+ /* Limits of `wint_t'.  */
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/stdio.h b/gcc4/recipe/files/gcc/libunixlib/include/stdio.h
+index 0386fb1..e3a8769 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/stdio.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/stdio.h
+@@ -795,7 +795,10 @@ extern const char *sys_errlist[];
+ #ifdef __USE_POSIX
+ /* Return the system file descriptor for stream.  */
+ extern int fileno (FILE *__stream) __THROW;
+-#  ifndef __TARGET_SCL__
++/* 2026 (H4): not a macro in C++, where code writes ::fileno (f) (spdlog).
++   The function gives the same answer for a valid stream, and -1 (EINVAL)
++   for an invalid one.  */
++#  if !defined __TARGET_SCL__ && !defined __cplusplus
+ #    define fileno(f)	((f)->fd)
+ #  endif
+ #endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h b/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h
 index 4d0b744..11bb7ba 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h
