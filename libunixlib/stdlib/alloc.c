@@ -3941,6 +3941,14 @@ void *malloc_trim_unlocked (void *state, size_t pad)
 #endif
 }
 
+/* 2026 (P17): no trimming in free () from now on (once threads run on
+   other cores: agreed with MWC, so the heap's pages never go away under
+   them).  An explicit malloc_trim still trims.  With the hold taken.  */
+void __ul_malloc_no_trim (void *state)
+{
+  ((mstate) state)->trim_threshold = (CHUNK_SIZE_T)(-1);
+}
+
 
 /* Standard C malloc interface functions.  Note that we explicitly
    disable contexting switching rather than use a mutex here, because

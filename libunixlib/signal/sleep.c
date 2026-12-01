@@ -31,6 +31,7 @@
 #include <internal/unix.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <internal/mwc.h>
 
 /* #define DEBUG */
 #ifdef DEBUG
@@ -47,7 +48,11 @@ static void
 safe_yield (void)
 {
   if (__ul_global.pthread_system_running
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      && __pthread_held () == 0)	/* (P17: per thread) */
+#else
       && __ul_global.pthread_callevery_rma->pthread_worksemaphore == 0)
+#endif
     pthread_yield ();
 }
 
@@ -190,6 +195,12 @@ sleep (unsigned int seconds)
 {
   PTHREAD_SAFE_CANCELLATION
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): on another core, MWC_FutexWait with a deadline.  */
+  if (__ul_mwc_sleep_ns ((uint64_t) seconds * 1000000000u))
+    return 0;
+#endif
+
   return (unsigned int) (sleep_ticks ((uint64_t) seconds * CLOCKS_PER_SEC)
 			 / CLOCKS_PER_SEC);
 }
@@ -204,6 +215,11 @@ int usleep (useconds_t usec)
      overflow.  */
   if (usec >= 1000000)
     return __set_errno (EINVAL);
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (__ul_mwc_sleep_ns ((uint64_t) usec * 1000u))	/* (P17) */
+    return 0;
+#endif
 
   return (int) sleep_int ((usec + USECS_PER_CLOCK-1) / USECS_PER_CLOCK) * USECS_PER_CLOCK;
 }
@@ -225,6 +241,17 @@ int nanosleep (const struct timespec *req, struct timespec *rem)
      yielding to other threads when that's allowed.  If a sleep ends
      early without a signal, sleep again rather than spin.  */
   want = (uint64_t) req->tv_sec * 1000000000u + (uint64_t) req->tv_nsec;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (__ul_mwc_sleep_ns (want))	/* (P17: on another core) */
+    {
+      if (rem != NULL)
+	{
+	  rem->tv_sec = 0;
+	  rem->tv_nsec = 0;
+	}
+      return 0;
+    }
+#endif
   target = __ul_monotonic_ns () + want;
   for (;;)
     {

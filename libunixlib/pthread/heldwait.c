@@ -38,6 +38,7 @@
 #include <pthread.h>
 
 #include <internal/unix.h>
+#include <internal/mwc.h>
 
 int
 __pthread_held_wait (int cancel)
@@ -50,10 +51,18 @@ __pthread_held_wait (int cancel)
   /* In a signal handler the hold includes the handler's own, and other
      threads mustn't run while executing_signalhandler (a global) is set:
      treat it as nested.  */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (__ul_in_signal_handler ())	/* (P17: never on another core) */
+#else
   if (gbl->executing_signalhandler)
+#endif
     return 0;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  int held = __pthread_held ();	/* (P17: per thread) */
+#else
   int held = gbl->pthread_callevery_rma->pthread_worksemaphore;
+#endif
   if (held == 0)
     {
       if (cancel)

@@ -1,0 +1,9 @@
+| Threads on the other cores (P17, gate 5): asked-for threads run on
+| MWC's worker cores. Mutexes, conditions, semaphores, join, detach,
+| errno, __thread, malloc, files, the clock, from aux threads. Must
+| print PASS. Needs MWC loaded (without it, the same checks run on
+| this core).
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Run <UST$Dir>.mwcruntest

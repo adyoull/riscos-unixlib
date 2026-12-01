@@ -77,6 +77,67 @@ extern void __ul_mwc_free_stack (pthread_t thread);
    threads mustn't be the first to touch them.  */
 extern int __ul_commit_stack (void *handle);
 
+/* 2026 (P17): gate 5, aux threads running on the worker cores
+   (pthread/mwcrun.c).  */
+
+/* Set once the first aux thread is about to be made; then the hold
+   (__pthread_disable_ints, PTHREAD_UNSAFE) is also the big cross-core
+   lock.  */
+extern volatile int __ul_mwc_on;
+
+/* Before the first aux thread (core 0): 1 if aux threads can be made.  */
+extern int __ul_mwc_activate (void);
+/* Start THREAD on a worker: 0, EAGAIN, or -1 (make it an ordinary
+   thread instead; core 0 only).  */
+extern int __ul_mwc_start_thread (pthread_t thread);
+/* pthread_create without MWC, for the idle thread (pthread/create.c).  */
+extern int __pthread_create_core0 (pthread_t *thread,
+				   const pthread_attr_t *attr,
+				   void *(*start) (void *), void *arg);
+extern void __ul_mwc_pthread_exit (pthread_t self, void *status)
+  __attribute__ ((noreturn));
+extern int __ul_mwc_join (pthread_t tojoin, void **status);
+extern void __ul_mwc_main_waits (void) __attribute__ ((noreturn));
+extern void __ul_mwc_detach (pthread_t thread);
+extern void __ul_mwc_reap (void);
+
+/* Waits: make THREAD runnable (hold taken); wait until made runnable
+   (nothing held); a condition wait's deadline (hold taken).  */
+extern void __pthread_wake (pthread_t thread);
+extern void __pthread_block (void);
+extern void __pthread_cond_timeout (pthread_t thread);
+/* The calling thread's hold depth; whether it's in a signal handler.  */
+extern int __pthread_held (void);
+extern int __ul_in_signal_handler (void);
+
+/* The switcher: take the lock if free (1), and let go of it.  */
+extern int __ul_bkl_try_core0 (void);
+extern void __ul_bkl_untry_core0 (void);
+
+/* Time and sleeping on aux threads: 0 on core 0.  */
+#include <stdint.h>
+#include <time.h>
+extern int __ul_mwc_monotonic_ns (uint64_t *ns);
+extern int __ul_mwc_clock (clock_t *cs);
+extern int __ul_mwc_sleep_ns (uint64_t ns);
+
+/* exit (1) / _exit (2) and signals on aux threads, done by core 0.  */
+extern void __ul_mwc_exit_if_aux (int how, int status);
+extern int __ul_mwc_forward_signal (int sig);
+
+/* Exit, exec, vfork (core 0).  */
+extern void __ul_mwc_task_exit (void);
+extern void __ul_mwc_park (void);
+extern void __ul_mwc_resume (void);
+extern int __ul_mwc_parked (void);
+
+/* Test builds: a line in the file UnixLib$MWCTrace names, if set (core
+   0 only).  */
+extern void __ul_mwc_trace (const char *what, unsigned int a, unsigned int b);
+
+/* sysconf (_SC_NPROCESSORS_ONLN) with UnixLib$MWC=1: workers + 1, or 0.  */
+extern int __ul_mwc_processors (void);
+
 #endif
 
 #endif

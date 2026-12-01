@@ -86,6 +86,7 @@
 #ifdef PTHREAD_DEBUG_SEMS
 #include <internal/os.h>
 #endif
+#include <internal/mwc.h>
 
 /* 2026 (riscos-mesa): waiting threads block, as on a condition variable.
 
@@ -230,8 +231,13 @@ sem_can_switch (void)
   const struct ul_global *gbl = &__ul_global;
 
   return gbl->pthread_system_running
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+    && !__ul_in_signal_handler ()	/* (P17: per thread) */
+    && __pthread_held () == 0;	/* (P17: per thread) */
+#else
     && !gbl->executing_signalhandler
     && gbl->pthread_callevery_rma->pthread_worksemaphore == 0;
+#endif
 }
 
 /* Add N to the count, atomically even against a signal handler.  */
@@ -362,7 +368,11 @@ sem_wait_until (sem_t *sem, const struct timespec *abstime)
       self->state = STATE_COND_TIMED_WAIT;
       __pthread_enable_ints ();
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      __pthread_block ();	/* (P17: this thread may be on another core) */
+#else
       pthread_yield ();
+#endif
 
       __pthread_disable_ints ();
       sem_unqueue (sem, self);
@@ -424,7 +434,11 @@ sem_post (sem_t *sem)
   if (sem_check_validity (sem))
     return -1;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (__ul_in_signal_handler ())	/* (P17) */
+#else
   if (__ul_global.executing_signalhandler)
+#endif
     {
       /* In a signal handler: only the count (see the top of the file).  */
       sem_add (sem, 1);
@@ -441,7 +455,11 @@ sem_post (sem_t *sem)
     {
       sem_queue (sem)->waiting = blocked->nextwait;
       blocked->nextwait = NULL;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      __pthread_wake (blocked);
+#else
       blocked->state = STATE_RUNNING;
+#endif
     }
   __pthread_enable_ints ();
 

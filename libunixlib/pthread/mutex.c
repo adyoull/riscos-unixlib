@@ -6,6 +6,7 @@
 #include <pthread.h>
 
 #include <internal/unix.h>
+#include <internal/mwc.h>
 
 /* 2026 (P10): __pthread_disable_ints and __pthread_enable_ints
    (pthread/_ints.s) in line, for the fast paths below: the same
@@ -15,6 +16,14 @@
 static inline void
 hold_switching (void)
 {
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): with threads on other cores, the hold is the big lock.  */
+  if (__ul_mwc_on)
+    {
+      __pthread_disable_ints ();
+      return;
+    }
+#endif
   __atomic_fetch_add (&__ul_global.pthread_callevery_rma->pthread_worksemaphore,
 		      1, __ATOMIC_RELAXED);
   __asm__ volatile ("" ::: "memory");
@@ -23,6 +32,13 @@ hold_switching (void)
 static inline void
 release_switching (void)
 {
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (__ul_mwc_on)
+    {
+      __pthread_enable_ints ();
+      return;
+    }
+#endif
   __asm__ volatile ("" ::: "memory");
   __ul_global.pthread_callevery_rma->pthread_worksemaphore--;
 }

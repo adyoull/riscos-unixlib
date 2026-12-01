@@ -128,9 +128,54 @@ struct __pthread_thread
      Added at the end: nothing in assembler refers to them.  */
   void *mmap_stack;
   size_t mmap_len;
+
+  /* 2026 (P17): a thread running on another core under MWC (an "aux"
+     thread).  mwc_aux is set before it starts; mwc_handle and mwc_state
+     (MWC_ThreadInfo r8: MWC's state word for it, 3, 4 or 5 once it has
+     ended) once MWC_ThreadCreate has returned.  Aux threads are on
+     __ul_mwc_threads (mwc_next), never on __pthread_thread_list: this
+     core's switcher doesn't see them.  mwc_exited: it has been through
+     pthread_exit; mwc_zombie: detached and ended, for the reaper.
+     All changed with the big lock held.  Added at the end: nothing in
+     assembler refers to them.  */
+  int mwc_aux;
+  int mwc_handle;
+  volatile int *mwc_state;
+  struct __pthread_thread *mwc_next;
+  int mwc_exited;
+  int mwc_zombie;
 };
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__) \
+    && !defined(__UL_RAW_RUNNING_THREAD)
+/* 2026 (P17): library code reads "the running thread" through this, so a
+   thread on another core (MWC) finds itself: MWC puts its pointer in the
+   register __ul_mwc_tpreg names (0 TPIDRURO, 1 TPIDRURW).  On this core
+   the register reads 0 and the switcher's __pthread_running_thread is
+   used; with no MWC (-1) the register isn't read at all.  The few files
+   that set __pthread_running_thread define __UL_RAW_RUNNING_THREAD.  */
+extern int __ul_mwc_tpreg;
+
+static inline pthread_t
+__ul_running_thread (void)
+{
+  int reg = __ul_mwc_tpreg;
+  if (reg >= 0)
+    {
+      pthread_t t;
+      if (reg == 0)
+	__asm__ volatile ("mrc p15, 0, %0, c13, c0, 3" : "=r" (t));
+      else
+	__asm__ volatile ("mrc p15, 0, %0, c13, c0, 2" : "=r" (t));
+      if (t != NULL)
+	return t;
+    }
+  return __pthread_running_thread;
+}
+#  define __pthread_running_thread (__ul_running_thread ())
+#endif
 
 /* Print lots of general debugging info */
 /*#define PTHREAD_DEBUG*/
@@ -236,6 +281,11 @@ extern void __pthread_ticker_write_stats (void);
 extern const char __pthread_call_every_code[], __pthread_call_every_code_end[];
 
 extern pthread_t __pthread_thread_list; /* Linked list of all threads */
+
+/* 2026 (P17): the main thread's VFP context (pthread/pthinit.c).  */
+extern int __pthread_main_vfpcontext (void);
+extern void __pthread_main_vfp_gone (void);
+extern int __pthread_is_main_thread (pthread_t thread);
 
 /* Called once early in program initialisation */
 extern void __pthread_prog_init (void);

@@ -24,6 +24,9 @@
 #include <internal/unix.h>
 #include <internal/sigstate.h>
 #include <internal/swiparams.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/mwc.h>
+#endif
 #include <internal/machine-gmon.h>
 #include <pthread.h>
 
@@ -337,6 +340,10 @@ __unixinit (void)
 void
 exit (int status)
 {
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): on another core, core 0 ends the program.  */
+  __ul_mwc_exit_if_aux (1, status);
+#endif
   /* Execute atexit functions in the reverse order of their
      registration.
      Although this accesses globals, we don't want to disable threads
@@ -352,6 +359,9 @@ exit (int status)
 void
 _Exit (int status)
 {
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  __ul_mwc_exit_if_aux (2, status);	/* (P17) */
+#endif
   /* Close all open streams, write out buffered output data and
      delete tmpfile() temporary files.  */
   __stdioexit ();
@@ -373,6 +383,9 @@ _Exit (int status)
 void
 _exit (int status)
 {
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  __ul_mwc_exit_if_aux (2, status);	/* (P17) */
+#endif
   __exit_status (__W_EXITCODE (status & 0xff, 0));
 }
 
@@ -386,6 +399,17 @@ __exit_status (int return_code)
   struct ul_global *gbl = &__ul_global;
   struct __sul_process *sulproc = gbl->sulproc;
   int status;
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): threads on other cores: from one of them (a fatal error
+     there), core 0 ends the program; on core 0, stop them all before
+     anything they could use goes (MWC_TaskExit, before __env_riscos).
+     The exit status of a signal death isn't kept from an aux thread:
+     core 0 exits with the low bits.  */
+  __ul_mwc_exit_if_aux (2, WIFSIGNALED (return_code) ? 128 + WTERMSIG (return_code)
+			   : WEXITSTATUS (return_code));
+  __ul_mwc_task_exit ();
+#endif
 
 #ifndef __ARM_EABI__
   /* Disable profiling. If profiling was not enabled, then this function

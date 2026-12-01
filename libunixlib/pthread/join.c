@@ -9,6 +9,7 @@
 
 #include <internal/os.h>
 #include <internal/unix.h>
+#include <internal/mwc.h>
 
 /* Wait for the specified thread to finish, and read its exit value.  */
 int
@@ -52,6 +53,16 @@ pthread_join (pthread_t tojoin, void **status)
       return EINVAL;
     }
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): a thread on another core: wait for MWC's state word.  */
+  if (tojoin->mwc_aux)
+    {
+      tojoin->joined = thread;
+      __pthread_enable_ints ();
+      return __ul_mwc_join (tojoin, status);
+    }
+#endif
+
   switch (tojoin->state)
     {
       case STATE_UNALLOCED:
@@ -88,7 +99,11 @@ pthread_join (pthread_t tojoin, void **status)
         __pthread_enable_ints ();
 
 	/* Will not return until the other thread has exited.  */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+        __pthread_block ();	/* (P17: this thread may be on another core) */
+#else
         pthread_yield ();
+#endif
 
         if (status != NULL)
           *status = __pthread_running_thread->ret;

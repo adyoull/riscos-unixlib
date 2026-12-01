@@ -9,6 +9,7 @@
 #include <limits.h>
 
 #include <internal/os.h>
+#include <internal/mwc.h>
 
 /* Mark a mutex/rwlock as owned by the current thread */
 static void
@@ -54,7 +55,11 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
 #endif
       __pthread_enable_ints ();
       /* Yield until the mutex becomes available */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      __pthread_block ();	/* (P17: this thread may be on another core) */
+#else
       pthread_yield ();
+#endif
       __pthread_disable_ints ();
 
       if (mutex->owner == NULL)
@@ -232,7 +237,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
       if (write != NULL)
         {
           /* A writer was found, so give it a chance to run */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+          __pthread_wake (write);
+#else
           write->state = STATE_RUNNING;
+#endif
         }
       else
         {
@@ -241,7 +250,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
 
           while (thread)
             {
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+              __pthread_wake (thread);
+#else
               thread->state = STATE_RUNNING;
+#endif
               thread = thread->nextwait;
             }
         }

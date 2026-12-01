@@ -26,6 +26,13 @@ pthread_yield:
 
 	SUB	fp, ip, #4
 #endif
+#ifdef __ARM_EABI__
+	@ 2026 (P17): on another core (MWC), MWC_Yield instead: this
+	@ core's switcher only runs this core's threads.
+	BL	__ul_mwc_yield_if_aux
+	TEQ	a1, #0
+	LDMIANE	sp!, {fp, pc}
+#endif
 	PIC_LOAD a4
 
 	@ If the thread system isn't running then yielding is pointless

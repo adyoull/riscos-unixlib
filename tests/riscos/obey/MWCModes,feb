@@ -1,0 +1,19 @@
+| The other gate-5 cases, each its own run:
+|  exitmain: the main thread exits first; three "aux thread N done"
+|            lines, then the program ends.
+|  system:   system () while aux threads run. Must print PASS.
+|  sleep0:   usleep on this core while aux threads run. Must print PASS.
+|  auxexit:  an aux thread calls exit (3); the program ends at once.
+|  fault:    an aux thread reads its guard page: a line naming the
+|            thread and "data abort", then the program ends with a
+|            segmentation fault.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Run <UST$Dir>.mwcruntest exitmain
+Echo exitmain ended
+Run <UST$Dir>.mwcruntest system
+Run <UST$Dir>.mwcruntest sleep0
+Run <UST$Dir>.mwcruntest auxexit
+Echo auxexit ended
+Run <UST$Dir>.mwcruntest fault

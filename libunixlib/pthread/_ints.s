@@ -20,6 +20,16 @@
 __pthread_disable_ints:
 	PIC_LOAD a2
 
+#ifdef __ARM_EABI__
+	@ 2026 (P17): once a thread has run on another core (MWC), the
+	@ hold is also the big cross-core lock (pthread/mwcrun.c).
+	LDR	a1, .L0 + 4			@ =__ul_mwc_on
+ PICEQ "LDR	a1, [a2, a1]"
+	LDR	a1, [a1]
+	TEQ	a1, #0
+	BNE	__ul_bkl_disable_slow
+#endif
+
 	LDR	a1, .L0				@ =__ul_global
  PICEQ "LDR	a1, [a2, a1]"
 	LDR	ip, [a1, #GBL_PTH_CALLEVERY_RMA]
@@ -47,6 +57,9 @@ __pthread_disable_ints:
 	MOV	pc, lr
 .L0:
 	WORD	__ul_global
+#ifdef __ARM_EABI__
+	WORD	__ul_mwc_on
+#endif
 	DECLARE_FUNCTION __pthread_disable_ints
 
 @ Decrement the semaphore, thus enabling context switches if it reaches 0
@@ -54,6 +67,14 @@ __pthread_disable_ints:
 	NAME	__pthread_enable_ints
 __pthread_enable_ints:
 	PIC_LOAD a1
+
+#ifdef __ARM_EABI__
+	LDR	a2, .L1 + 4		@ =__ul_mwc_on (P17)
+ PICEQ "LDR	a2, [a1, a2]"
+	LDR	a2, [a2]
+	TEQ	a2, #0
+	BNE	__ul_bkl_enable_slow
+#endif
 
 	LDR	a2, .L1			@=__ul_global
  PICEQ "LDR	a2, [a1, a2]"
@@ -69,6 +90,9 @@ __pthread_enable_ints:
 	MOV	pc, lr
 .L1:
 	WORD	__ul_global
+#ifdef __ARM_EABI__
+	WORD	__ul_mwc_on
+#endif
 #if __UNIXLIB_PARANOID
 semazero:
 	.asciz	"__pthread_enable_ints called with semaphore already 0 or lower"
@@ -92,6 +116,24 @@ __pthread_protect_unsafe:
 
 	LDR	a4, .L2				@ =__ul_global
  PICEQ "LDR	a4, [a1, a4]"
+#ifdef __ARM_EABI__
+	@ 2026 (P17): with threads on other cores, the C slow path takes
+	@ the hold and the big lock, and says whether this is the
+	@ outermost hold (a1 = 1), whose caller's return is then diverted
+	@ as below.
+	LDR	a2, .L2 + 4			@ =__ul_mwc_on
+ PICEQ "LDR	a2, [a1, a2]"
+	LDR	a2, [a2]
+	TEQ	a2, #0
+	BEQ	2f
+	STMFD	sp!, {a4, lr}
+	BL	__ul_bkl_protect_slow
+	LDMFD	sp!, {a4, lr}
+	TEQ	a1, #0
+	MOVEQ	pc, lr
+	B	1f
+2:
+#endif
 	LDR	ip, [a4, #GBL_PTH_CALLEVERY_RMA]
 #ifdef __ARM_EABI__
 	ADD	a1, ip, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE
@@ -154,6 +196,9 @@ __pthread_protect_unsafe:
 	MOV	pc, lr
 .L2:
 	WORD	__ul_global
+#ifdef __ARM_EABI__
+	WORD	__ul_mwc_on
+#endif
 
 #if __UNIXLIB_PARANOID
 noframe:
@@ -182,6 +227,30 @@ __pthread_unprotect_unsafe:
 	MOV	a3, #0
 	STR	a3, [ip, #GBL_PTH_RETURN_ADDRESS]
 #endif
+#ifdef __ARM_EABI__
+	@ 2026 (P17): with threads on other cores, the C slow path lets go
+	@ of the hold and the big lock (the return address was read above,
+	@ while it was still this thread's).  a1 and a2 are the caller's
+	@ results; a3 is free.
+	LDR	a4, .L3 + 4		@ =__ul_mwc_on
+ PICEQ "LDR	a4, [a3, a4]"
+	LDR	a4, [a4]
+	TEQ	a4, #0
+	BEQ	2f
+	STMFD	sp!, {a1, a2, a3, lr}
+	BL	__ul_bkl_unprotect_slow
+	TEQ	a1, #0		@ 1: a core-0 thread that may yield (missed callback)
+	LDMFD	sp!, {a1, a2, a3, lr}
+	MOVEQ	pc, lr
+	LDR	ip, .L3			@=__ul_global
+ PICEQ "LDR	ip, [a3, ip]"
+	LDR	ip, [ip, #GBL_PTH_CALLEVERY_RMA]
+	LDR	a4, [ip, #PTHREAD_CALLEVERY_RMA_CALLBACK_SEMAPHORE]
+	CMP	a4, #0
+	MOVNE	pc, lr
+	B	3f
+2:
+#endif
 
 	@ Last use of ip as __ul_global before loading it as pthread_callevery_rma pointer
 	LDR	a4, [ip, #GBL_PTH_CALLBACK_MISSED]
@@ -208,11 +277,15 @@ __pthread_unprotect_unsafe:
 	@ A callback occured whilst ints were disabled, so yield to
 	@ avoid hogging the processor.  We need to protect a1 and a2 here
 	@ as these can contain the return data from a function.
+3:
 	STMFD	sp!, {a1, a2, lr}
 	BL	pthread_yield
 	LDMFD	sp!, {a1, a2, pc}
 .L3:
 	WORD	__ul_global
+#ifdef __ARM_EABI__
+	WORD	__ul_mwc_on
+#endif
 
 #if __UNIXLIB_PARANOID
 bad_semaphore:

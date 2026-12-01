@@ -65,6 +65,20 @@ setjmp:
 	@ Write __ul_global.pthread_worksemaphore
 	LDR	a3, [a3, #GBL_PTH_CALLEVERY_RMA]
 	LDR	a4, [a3, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE]
+#ifdef __ARM_EABI__
+	@ 2026 (P17): with threads on other cores, the calling thread's own
+	@ hold depth (on another core it isn't the switcher's semaphore).
+	LDR	a3, .L0 + 8		@ =__ul_mwc_on
+ PICEQ "LDR	a3, [ip, a3]"
+	LDR	a3, [a3]
+	TEQ	a3, #0
+	BEQ	0f
+	STMFD	sp!, {a1, a2, ip, lr}
+	BL	__pthread_held
+	MOV	a4, a1
+	LDMFD	sp!, {a1, a2, ip, lr}
+0:
+#endif
 	STR	a4, [a1], #4
 
 #ifndef __SOFTFP__
@@ -86,6 +100,9 @@ setjmp:
 .L0:
 	WORD	__pthread_running_thread
 	WORD	__ul_global
+#ifdef __ARM_EABI__
+	WORD	__ul_mwc_on
+#endif
 	DECLARE_FUNCTION setjmp
 
 	.global	longjmp
@@ -128,6 +145,19 @@ longjmp:
 	LDR	a1, .L0 + 4	@ a1 = __ul_global
  PICEQ "LDR	a1, [v4, a1]"
 
+#ifdef __ARM_EABI__
+	@ 2026 (P17): with threads on other cores, C puts the hold back
+	@ (and on another core leaves core 0's globals alone).
+	LDR	a2, .L0 + 8		@ =__ul_mwc_on
+ PICEQ "LDR	a2, [v4, a2]"
+	LDR	a2, [a2]
+	TEQ	a2, #0
+	BEQ	0f
+	LDMIA	v1!, {a1, a2}
+	BL	__ul_jmp_restore
+	B	1f
+0:
+#endif
 	@ Restore __ul_global.executing_signalhandler
 	LDR	lr, [v1], #4
 	STR	lr, [a1, #GBL_EXECUTING_SIGNALHANDLER]
@@ -136,6 +166,9 @@ longjmp:
 	LDR	lr, [v1], #4
 	LDR	a1, [a1, #GBL_PTH_CALLEVERY_RMA]
 	STR	lr, [a1, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE]
+#ifdef __ARM_EABI__
+1:
+#endif
 
 #ifndef __SOFTFP__
 	@ Restore floating point registers

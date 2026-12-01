@@ -18,6 +18,9 @@
    (T6, below: Linux's clock under RISC OS on Linux, and no divisions.)  */
 #include <stdint.h>
 #include <swis.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/mwc.h>
+#endif
 
 #ifndef __TARGET_SCL__
 #  include <pthread.h>
@@ -159,6 +162,19 @@ static void
 monotonic_now (unsigned int *sec_out, unsigned int *nsec_out)
 {
   unsigned int cs1, cs2, cnt = 0, sec, nsec;
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): on another core, the counter mapped to this clock when
+     the first such thread was made (no SWI, and none of the shared
+     state below).  */
+  uint64_t ns;
+  if (__ul_mwc_on && __ul_mwc_monotonic_ns (&ns))
+    {
+      *sec_out = (unsigned int) (ns / 1000000000u);
+      *nsec_out = (unsigned int) (ns % 1000000000u);
+      return;
+    }
+#endif
 
   switch (hr_init ())
     {

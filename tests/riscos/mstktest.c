@@ -6,6 +6,7 @@
    unless the Reporter module is loaded, MODIFICATIONS P16); a stack too
    big for memory gives EAGAIN, not an abort; 200 threads with 8 MB stacks
    one after another (1.6 GB if the stacks weren't given back).
+   From P17 (gate 5) an asked-for thread runs on a worker core.
    ARMEABISupport maps a thread stack a page at a time, by handling the
    abort when a page is first touched.  So reading 200 untouched pages deep
    in an ordinary thread's stack costs an abort each (microseconds), while
@@ -151,7 +152,8 @@ main (void)
 	     "stack read/write, guard page PROT_NONE (%d, %d)", p_lo, p_guard);
       release = 1;
       CHECK (pthread_join (t, &r) == 0 && r == (void *) 3, "the thread ran on and joined");
-      /* Its stack is given back when the scheduler cleans the thread up.  */
+      /* Its stack is given back once it has been joined (P17: it ran on
+	 another core; MWC 0.02 confirms unmapping then is safe).  */
       usleep (50000);
       CHECK (page_prot (lo) == -1, "the joined thread's stack is given back (%d)", page_prot (lo));
 

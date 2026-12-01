@@ -22,6 +22,9 @@
 #include <internal/os.h>
 #include <internal/unix.h>
 #include <internal/symlinks.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/mwc.h>
+#endif
 
 /* #define DEBUG 1 */
 #ifdef DEBUG
@@ -452,6 +455,12 @@ execve (const char *execname, char *const argv[], char *const envp[])
 
   sulproc->environ = newenviron;
   sulproc->environ_size = envlen;
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): stop every thread on another core first (MWC_TaskExit):
+     the new program takes over this application space.  */
+  __ul_mwc_task_exit ();
+#endif
 
   /* Force a malloc trim to reduce memory usage.  */
   malloc_trim_unlocked (gbl->malloc_state, 0);

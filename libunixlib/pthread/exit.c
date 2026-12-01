@@ -8,6 +8,7 @@
 
 #include <internal/os.h>
 #include <internal/unix.h>
+#include <internal/mwc.h>
 
 #ifdef PTHREAD_DEBUG
 #  define DEBUG
@@ -25,6 +26,12 @@ pthread_exit (void *status)
   /* If we aren't running the thread system then just exit */
   if (! gbl->pthread_system_running)
     exit ((int)status);
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): a thread on another core ends there (MWC_ThreadExit).  */
+  if (__pthread_running_thread->mwc_aux)
+    __ul_mwc_pthread_exit (__pthread_running_thread, status);
+#endif
 
   __pthread_disable_ints ();
 
@@ -51,7 +58,11 @@ pthread_exit (void *status)
     {
       thread = __pthread_running_thread->joined;
       thread->ret = status;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      __pthread_wake (thread);	/* (P17: it may be on another core) */
+#else
       thread->state = STATE_RUNNING;
+#endif
       __pthread_running_thread->joined = NULL;
 
       /* We have joined, so treat the thread as detached.  */
@@ -73,7 +84,12 @@ pthread_exit (void *status)
 
   gbl->pthread_num_running_threads--;
 
-  if (gbl->pthread_num_running_threads <= 1)
+  if (gbl->pthread_num_running_threads <= 1
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      /* (P17: the idle thread must keep running while MWC is in use.)  */
+      && !__ul_mwc_on
+#endif
+      )
     {
 #ifdef PTHREAD_DEBUG
       debug_printf ("-- pthread_exit: Last or penultimate thread exited, stopping interrupts\n");
@@ -81,6 +97,20 @@ pthread_exit (void *status)
       /* There is no need for the ticker if there is only one thread left.  */
       __pthread_stop_ticker ();
     }
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): the main thread leaving while threads on other cores run
+     on: it waits (still on its own stack) and ends the program once they
+     have all ended.  The program has to end on the main thread's stack:
+     on another thread's, SharedUnixLibrary's exit frees that stack under
+     it (found on the Pi with the idle thread ending the program).  */
+  if (gbl->pthread_num_running_threads > 0 && __ul_mwc_on
+      && __pthread_is_main_thread (thread))
+    {
+      __pthread_enable_ints ();
+      __ul_mwc_main_waits ();	/* doesn't return */
+    }
+#endif
 
   if (gbl->pthread_num_running_threads > 0)
     {

@@ -8,6 +8,7 @@
 
 #include <internal/os.h>
 #include <internal/unix.h>
+#include <internal/mwc.h>
 #include <pthread.h>
 
 #ifdef PTHREAD_DEBUG
@@ -177,7 +178,11 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
 
   __pthread_enable_ints ();
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  __pthread_block ();	/* (P17: this thread may be on another core) */
+#else
   pthread_yield ();
+#endif
   /* pthread_yield won't return until either the condition var has been signalled, or a timeout occured */
 
   /* 2026: timed out only if the scheduler took this thread off the list
@@ -210,8 +215,12 @@ pthread_cond_signal (pthread_cond_t *cond)
 #ifdef PTHREAD_DEBUG
       debug_printf ("-- pthread_cond_signal: Signalling thread %p, next waiting = %p\n", thread, thread->nextwait);
 #endif
-      thread->state = STATE_RUNNING;
       cond->waiting = thread->nextwait;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      __pthread_wake (thread);
+#else
+      thread->state = STATE_RUNNING;
+#endif
     }
 #ifdef PTHREAD_DEBUG
   else
@@ -237,8 +246,16 @@ int pthread_cond_broadcast(pthread_cond_t *cond)
   /* Set all threads waiting on the condition var to a runnable state */
   while (thread != NULL)
     {
+      /* (P17: read the next first: once woken, a thread on another core
+	 can't change its nextwait until it has the hold, which this
+	 thread has; kept in this order anyway.)  */
+      pthread_t next = thread->nextwait;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      __pthread_wake (thread);
+#else
       thread->state = STATE_RUNNING;
-      thread = thread->nextwait;
+#endif
+      thread = next;
     }
 
   cond->waiting = NULL;

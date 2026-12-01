@@ -231,13 +231,26 @@ MWCAsk      (5.0.3.13, P14) Asking for threads on other cores (MWC):
             it for its first run and puts back what was there at once),
             pthread_attr_setmwc_np beside detachstate, and looking for MWC
             (prints what MWC_Info says if MWC is loaded). Threads asked
-            for MWC still run here in 5.0.3.13. Must print PASS twice.
+            for MWC run on another core from 5.0.3.13-rc8 (P17). Must
+            print PASS twice.
 MWCStack    (5.0.3.13, P15) With MWC loaded, a thread asked for MWC gets
             its whole stack mapped when it is created; an ordinary one
             gets pages mapped as they are first touched. Times reading
             200 deep stack pages in each, and pthread_create. Such a
             thread's whole stack (1 MB by default) is in RAM. Must print
             PASS.
+MWCRun      (5.0.3.13-rc8, P17) Load MWC 0.02 or later first. Threads
+            asked for MWC run on the worker cores: identity, parallel
+            speed, mutexes, malloc, condition variables, timed waits and
+            sleeping, the clock, semaphores, errno/__thread/keys, files,
+            200 detached threads. Without MWC the same checks run on this
+            core. Must print PASS; please say the times.
+MWCModes    (5.0.3.13-rc8, P17) The other cases, one run each: the main
+            thread's pthread_exit (three "aux thread N done", then the
+            program ends), system () (must print PASS), usleep on this
+            core (sleep0, must print PASS), exit (3) from an aux thread,
+            and a fault: a line naming the thread on another core and
+            "data abort", then a segmentation fault.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport

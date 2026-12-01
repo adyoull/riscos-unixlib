@@ -125,6 +125,11 @@ pthread_suspend_thread(pthread_t thread)
 {
   if (!thread || thread == __pthread_running_thread)
     return EINVAL;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): not for a thread on another core (MWC runs it).  */
+  if (thread->mwc_aux)
+    return ENOTSUP;
+#endif
 
   thread->suspended = 1;
 
@@ -147,6 +152,11 @@ pthread_get_thread_registers(pthread_t thread, mcontext_t *buffer)
 {
   if (!thread || !buffer)
     return EINVAL;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): MWC keeps the registers of a thread on another core.  */
+  if (thread->saved_context == NULL)
+    return ENOTSUP;
+#endif
 
   memcpy (buffer->gregs, thread->saved_context->r, sizeof(gregset_t));
   /* FIXME: Do we need to copy the FP/VFP regs as well?  */

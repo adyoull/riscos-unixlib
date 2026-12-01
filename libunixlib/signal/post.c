@@ -18,6 +18,9 @@
 #include <internal/unix.h>
 #include <internal/sigstate.h>
 #include <internal/swiparams.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/mwc.h>
+#endif
 
 #include <ucontext.h>
 
@@ -885,6 +888,13 @@ post_pending:
 void
 __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
 {
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): signals aren't delivered on another core: core 0 raises
+     it (its handlers and default actions run there).  */
+  if (__ul_mwc_on && __ul_mwc_forward_signal (signo))
+    return;
+#endif
+
   PTHREAD_UNSAFE
 
 #ifdef DEBUG

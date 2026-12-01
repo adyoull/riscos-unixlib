@@ -2,6 +2,8 @@
    fcntl() etc. (linked from build/work/build/.libs/libunixlib.a) on fds
    that aren't UnixLib's, run in the Unicorn ARM emulator with
    ARMEABISupport faked, as 1.05 and as 1.08.  Not a RISC OS program.  */
+/* The test sets __pthread_running_thread itself (P17).  */
+#define __UL_RAW_RUNNING_THREAD 1
 #include <errno.h>
 #include <fcntl.h>
 #include <stddef.h>

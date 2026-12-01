@@ -11,6 +11,9 @@
 #include <internal/local.h>
 #include <internal/dev.h>
 #include <internal/swiparams.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/mwc.h>
+#endif
 #include <pthread.h>
 #include <string.h>
 
@@ -125,6 +128,13 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid, void *sp)
   /* Take a snapshot of DDEUtils_Prefix value.  */
   dde_prefix = __get_dde_prefix ();
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): the child runs in this application space: hold threads
+     on other cores off it (MWC_Park, with none of them holding the big
+     lock) until the parent is back.  */
+  __ul_mwc_park ();
+#endif
+
 #if __UNIXLIB_FEATURE_ITIMERS
   /* Stop any interval timers.  */
   __stop_itimers ();
@@ -155,6 +165,13 @@ __fork_post (pid_t pid, int isfork)
   __env_unixlib ();
 
   gbl->pthread_system_running = __saved_pthread_system_running;
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): back in the parent, after its handlers are back in
+     (MWC_Resume re-chains MWC's exit handler).  */
+  if (pid != 0)
+    __ul_mwc_resume ();
+#endif
 
   if (pid == 0)
     {

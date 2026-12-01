@@ -1,0 +1,1241 @@
+/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
+   Copyright (c) 2026 UnixLib Developers.
+
+   MWC's interface: Multicore/mwc/INTERFACE.md (level 1).  A thread a
+   program asks for (pthread_attr_setmwc_np, or UnixLib$MWC=1) is made
+   with MWC_ThreadCreate and runs on a worker core: an "aux" thread.
+   Threads on the program's own core ("core 0") are unchanged: UnixLib's
+   switcher still runs them.
+
+   - The big lock.  UnixLib's critical regions hold the switcher off
+     (__pthread_disable_ints, PTHREAD_UNSAFE), which on one core is mutual
+     exclusion.  Once aux threads exist (__ul_mwc_on), the same calls also
+     take one recursive cross-core lock (struct bkl below): aux threads
+     wait for it with MWC_FutexWait, core-0 threads spin (IRQs on, user
+     mode, so MWC's callbacks for aux threads' SWIs still run on core 0).
+     Core-0 threads share one owner token: while one holds it the switcher
+     is held off, so no other core-0 thread runs.
+
+   - Waits.  A blocked aux thread futex-waits on its own state word;
+     whoever makes it runnable wakes it (__pthread_wake).  A blocked
+     core-0 thread yields as before; an aux thread waking it sets its state
+     and the switcher runs it.  An idle core-0 thread keeps the switcher
+     from finding nothing to run while core-0 threads wait for aux threads
+     (and it is where core 0 notices faults, forwarded exits and signals).
+
+   - Time.  Aux threads read the generic timer (CNTVCT) themselves,
+     mapped to UnixLib's clocks once, on core 0, at the first aux thread.
+
+   - SWIs.  MWC runs ThreadExit, FutexWait, FutexWake and Yield on the
+     worker itself; any other SWI an aux thread calls runs on core 0.
+     They're called through OS_CallASWIR12 with the number from MWC_Info's
+     chunk, which needs MWC 0.02 or later (0.01 forwarded OS_CallASWIR12
+     wrongly, and hung the machine): with 0.01 MWC isn't used.  */
+
+#include <errno.h>
+#include <limits.h>
+#include <malloc.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <swis.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <internal/os.h>
+#include <internal/unix.h>
+#include <internal/mwc.h>
+#include <internal/identity.h>
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+
+#ifdef __thumb__
+#  error "MWC's worker SWIs must be called from ARM code"
+#endif
+
+/* The chunk the SVC numbers below are built for (INTERFACE.md).  */
+
+/* Offsets of the SWIs called through _swix (on core 0, or forwarded).  */
+#define MWC_ThreadCreate 1
+#define MWC_ThreadInfo   6
+#define MWC_ThreadFree   7
+#define MWC_Park         9
+#define MWC_Resume       10
+#define MWC_TaskExit     11
+#define MWC_SetFaultWord 13
+#define MWC_ReadCounter  14
+
+#define FUTEX_WOKEN    0
+#define FUTEX_DIFFERED 1
+#define FUTEX_CORE0    2
+#define FUTEX_TIMEDOUT 4
+
+volatile int __ul_mwc_on;
+
+/* The big lock.  owner: 0 free, BKL_CORE0 for this core's threads, or an
+   aux thread's pthread_t.  count: the owner's depth.  waiters: aux
+   threads in MWC_FutexWait on owner.  */
+#define BKL_CORE0 1u
+static struct
+{
+  volatile unsigned int owner;
+  volatile unsigned int count;	/* an aux owner's depth */
+  volatile unsigned int waiters;
+  /* Core 0: the switcher's semaphore when the lock was taken.  It's let go
+     of when the semaphore falls below that, whichever way the hold was
+     taken (some signal code raises the semaphore directly, in SVC mode,
+     where the lock isn't taken; review).  0: held by the switcher.  */
+  volatile int c0_depth;
+} bkl;
+
+/* Run-time state.  */
+static struct
+{
+  int failed;			/* activation failed: no aux threads */
+  pthread_t idle;		/* the core-0 idle thread */
+  uint32_t cnt0_lo, cnt0_hi;	/* the counter ... */
+  uint64_t mono0;		/* ... and __ul_monotonic_ns at the same time */
+  volatile int exit_req;	/* an aux thread called exit (1), _exit (2) */
+  volatile int exit_status;
+  volatile unsigned int fwd_sigs; /* signals raised on aux threads */
+  volatile int last_status;	/* the last thread's pthread_exit value */
+  volatile int parked;		/* in vfork: aux threads parked */
+  volatile int park_word;	/* futex word a parked-for-ever thread waits on */
+  volatile int main_waits;	/* the main thread waits to end the program */
+} rt;
+
+/* Aux threads (mwc_next), with the big lock held.  */
+static pthread_t aux_list;
+
+static void handle_faults (void);
+
+/* Test builds: with UnixLib$MWCTrace set to a file name, core 0 appends a
+   line there at each step that calls MWC (opened and closed each time, so
+   what was written survives a hang).  */
+static char trace_file[128];
+static int trace_state;		/* 0 not read, 1 off, 2 on */
+#define trace __ul_mwc_trace
+void __ul_mwc_trace (const char *what, unsigned int a, unsigned int b);
+
+void
+__ul_mwc_trace (const char *what, unsigned int a, unsigned int b)
+{
+  if (trace_state == 0)
+    {
+      int len = 0;
+      trace_state = 1;
+      if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$MWCTrace",
+		 trace_file, sizeof (trace_file) - 1, 0, 3, &len) == NULL
+	  && len > 0 && len < (int) sizeof (trace_file))
+	{
+	  trace_file[len] = '\0';
+	  trace_state = 2;
+	}
+    }
+  if (trace_state != 2 || __ul_mwc_thread () != NULL)
+    return;
+  char line[96];
+  int n = 0;
+  while (*what && n < 60)
+    line[n++] = *what++;
+  unsigned int v[2] = { a, b };
+  for (int k = 0; k < 2; k++)
+    {
+      line[n++] = ' ';
+      for (int i = 0; i < 8; i++)
+	line[n++] = "0123456789ABCDEF"[(v[k] >> (28 - 4 * i)) & 15];
+    }
+  line[n++] = '\n';
+  int fh = 0, ext = 0;
+  if (_swix (OS_Find, _INR(0,1) | _OUT(0), 0xCC, trace_file, &fh) != NULL
+      || fh == 0)
+    if (_swix (OS_Find, _INR(0,1) | _OUT(0), 0x8C, trace_file, &fh) != NULL
+	|| fh == 0)
+      return;
+  (void) _swix (OS_Args, _INR(0,1) | _OUT(2), 2, fh, &ext);
+  (void) _swix (OS_GBPB, _INR(0,4), 1, fh, line, n, ext);
+  (void) _swix (OS_Find, _INR(0,1), 0, fh);
+}
+
+/* MWC writes a faulting aux thread's handle here (MWC_SetFaultWord).  */
+static volatile int fault_word;
+
+/* -------------------------------------------------------------------- */
+/* MWC's worker SWIs (ThreadExit, FutexWait, FutexWake, Yield), through
+   OS_CallASWIR12 with the number in r12 (MWC 0.02 and later run these on
+   the worker; any chunk).  r1-r3 and ip are treated as corrupted (MWC
+   0.01's core-0 SWIs changed them).  -1 if V was set.  */
+#define MWC_NUM(off) ((int) (__ul_mwc.chunk + (off)) | (1 << 17))
+#define MWC_OFF_THREADEXIT 2
+#define MWC_OFF_FUTEXWAIT 3
+#define MWC_OFF_FUTEXWAKE 4
+#define MWC_OFF_YIELD 5
+
+static inline int
+futex_wait (volatile void *addr, int val, uint32_t lo, uint32_t hi)
+{
+  register int r0 __asm__ ("r0") = (int) addr;
+  register int r1 __asm__ ("r1") = val;
+  register uint32_t r2 __asm__ ("r2") = lo;
+  register uint32_t r3 __asm__ ("r3") = hi;
+  register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_FUTEXWAIT);
+  __asm__ volatile ("svc 0x20071\n\tmvnvs r0, #0"
+		    : "+r" (r0), "+r" (r1), "+r" (r2), "+r" (r3), "+r" (r12)
+		    :
+		    : "cc", "memory", "lr");
+  return r0;
+}
+
+static inline int
+futex_wake (volatile void *addr, int count)
+{
+  register int r0 __asm__ ("r0") = (int) addr;
+  register int r1 __asm__ ("r1") = count;
+  register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_FUTEXWAKE);
+  __asm__ volatile ("svc 0x20071\n\tmvnvs r0, #0"
+		    : "+r" (r0), "+r" (r1), "+r" (r12)
+		    :
+		    : "r2", "r3", "cc", "memory", "lr");
+  return r0;
+}
+
+static inline void
+mwc_yield (void)
+{
+  register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_YIELD);
+  __asm__ volatile ("svc 0x20071"
+		    : "+r" (r12)
+		    :
+		    : "r0", "r1", "r2", "r3", "cc", "memory", "lr");
+}
+
+static void __attribute__ ((noreturn))
+mwc_thread_exit (void)
+{
+  register int r0 __asm__ ("r0") = 0;
+  register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_THREADEXIT);
+  __asm__ volatile ("svc 0x20071" : : "r" (r0), "r" (r12) : "memory");
+  for (;;)
+    ;
+}
+
+/* Another MWC SWI, through _swix: on core 0, or forwarded there.  */
+#define MWC_SWI(off) ((int) (__ul_mwc.chunk + (off)) | (1 << 17))
+
+/* The counter, on a worker core (core 0 may not be allowed to read it:
+   MWC_ReadCounter there).  */
+static inline uint64_t
+read_counter (void)
+{
+  uint64_t v;
+  __asm__ volatile ("isb\n\tmrrc p15, 1, %Q0, %R0, c14" : "=r" (v));
+  return v;
+}
+
+/* On core 0, a SWI now and then while waiting for an aux thread: RISC OS
+   runs pending callbacks on the way out of a SWI, and MWC runs an aux
+   thread's SWIs on core 0 from a callback.  A core-0 loop that never
+   calls the OS would wait for ever for an aux thread that is waiting for
+   a SWI (found on the Pi: it hung the machine).  OS_ReadMonotonicTime is
+   about the cheapest.  */
+static inline unsigned int
+core0_let_callbacks_run (void)
+{
+  register unsigned int r0 __asm__ ("r0");
+  __asm__ volatile ("svc 0x20042" : "=r" (r0) : : "cc", "memory", "lr");
+  return r0;			/* the time in centiseconds */
+}
+
+/* A wait on core 0 that has gone on for more than 5 s is reported once on
+   the screen (OS_Write0, no locks): it would otherwise look like a hang
+   with no clue (gate 5 test builds).  */
+static void
+core0_report_wait (unsigned int *start, unsigned int now, const char *what,
+		   unsigned int detail)
+{
+  if (*start == 0)
+    *start = now | 4;		/* (never 0 or 2) */
+  else if (*start != 2 && (int) (now - (*start & ~4u)) > 500)
+    {
+      /* By hand: snprintf could take a hold (review).  */
+      char hex[12];
+      hex[0] = '&';
+      for (int i = 0; i < 8; i++)
+	hex[1 + i] = "0123456789ABCDEF"[(detail >> (28 - 4 * i)) & 15];
+      hex[9] = '\0';
+      __os_print ("\r\nUnixLib: core 0 still waiting for ");
+      __os_print (what);
+      __os_print (" ");
+      __os_print (hex);
+      __os_print ("\r\n");
+      *start = 2;
+    }
+}
+
+/* MWC's thread states 3 finished, 4 killed, 5 faulted; 6 and 7 (in a SWI
+   on core 0) are still alive (found on the Pi: a join took 6 as ended).  */
+#define MWC_ENDED(s) ((s) >= 3 && (s) <= 5)
+
+static inline pthread_t
+aux_self (void)
+{
+  return __ul_mwc_thread ();
+}
+
+
+
+static inline int
+in_usr_mode (void)
+{
+  unsigned int cpsr;
+  __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
+  return (cpsr & 0x9F) == 0x10;	/* USR with IRQs on (review) */
+}
+
+static inline volatile int *
+work_semaphore (void)
+{
+  return &__ul_global.pthread_callevery_rma->pthread_worksemaphore;
+}
+
+/* -------------------------------------------------------------------- */
+/* The big lock.  */
+
+static void
+bkl_release (void)
+{
+  bkl.count = 0;
+  __atomic_store_n (&bkl.owner, 0, __ATOMIC_SEQ_CST);
+  if (__atomic_load_n (&bkl.waiters, __ATOMIC_SEQ_CST) != 0)
+    (void) futex_wake (&bkl.owner, 1);
+}
+
+/* Whether the aux thread OWNER (a pthread_t) has stopped for good
+   (faulted or killed): then it will never let go.  Core 0 only.  */
+static int
+owner_dead (unsigned int owner)
+{
+  pthread_t t = (pthread_t) owner;
+  int state;
+  if (owner <= BKL_CORE0 || t->mwc_handle == 0)
+    return 0;
+  if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), t->mwc_handle,
+	     &state) != NULL)
+    return 0;
+  return state == 4 || state == 5;
+}
+
+/* Take the lock for core 0 (if it hasn't got it), at semaphore DEPTH.  */
+static void
+bkl_lock_core0 (int depth)
+{
+  if (bkl.owner == BKL_CORE0)
+    return;
+  unsigned int start = 0;
+  for (unsigned int spins = 1;; spins++)
+    {
+      unsigned int expected = 0;
+      if (__atomic_compare_exchange_n (&bkl.owner, &expected, BKL_CORE0, 0,
+				       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+	{
+	  bkl.c0_depth = depth;
+	  return;
+	}
+      /* An aux thread that faulted holding the lock never lets go: take
+	 it over, so the program can still report the fault and end
+	 (checked now and then: it's a SWI).  */
+      if ((spins & 0xFFF) == 0 && expected > BKL_CORE0
+	  && owner_dead (expected)
+	  && __atomic_compare_exchange_n (&bkl.owner, &expected, BKL_CORE0,
+					  0, __ATOMIC_ACQUIRE,
+					  __ATOMIC_RELAXED))
+	{
+	  bkl.c0_depth = depth;
+	  return;
+	}
+      if ((spins & 63) == 0)
+	{
+	  core0_report_wait (&start, core0_let_callbacks_run (),
+			     "the big lock", expected);
+	}
+      else
+	__asm__ volatile ("yield" ::: "memory");
+    }
+}
+
+/* The semaphore is about to become NEWSEM: let go of the lock if it was
+   taken deeper (before the semaphore changes: once it's 0 the switcher
+   can run another core-0 thread, which would find the lock "its own").  */
+static void
+bkl_core0_sem_falls (int newsem)
+{
+  if (bkl.owner == BKL_CORE0 && newsem < bkl.c0_depth)
+    bkl_release ();
+}
+
+static void
+bkl_lock_aux (pthread_t self)
+{
+  unsigned int me = (unsigned int) self;
+  if (bkl.owner == me)
+    {
+      bkl.count++;
+      return;
+    }
+  for (unsigned int spins = 0;; spins++)
+    {
+      unsigned int expected = 0;
+      if (__atomic_compare_exchange_n (&bkl.owner, &expected, me, 0,
+				       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+	{
+	  bkl.count = 1;
+	  return;
+	}
+      if (spins < 100)
+	{
+	  __asm__ volatile ("yield" ::: "memory");
+	  continue;
+	}
+      __atomic_fetch_add (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
+      unsigned int v = __atomic_load_n (&bkl.owner, __ATOMIC_SEQ_CST);
+      if (v != 0)
+	(void) futex_wait (&bkl.owner, (int) v, 0, 0);
+      __atomic_fetch_sub (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
+    }
+}
+
+static void
+bkl_unlock_aux (pthread_t self)
+{
+  if (bkl.owner != (unsigned int) self || bkl.count == 0)
+    return;
+  if (--bkl.count == 0)
+    bkl_release ();
+}
+
+/* From __pthread_disable_ints and friends (_ints.s) once __ul_mwc_on is
+   set.  On core 0 the switcher's semaphore is kept exactly as before; the
+   lock is taken only in user mode (in SVC mode, as in a signal's set-up,
+   spinning would stop MWC's callbacks, so there only the semaphore is
+   kept, as for the signal code that changes it directly).  */
+void
+__ul_bkl_disable_slow (void)
+{
+  pthread_t aux = aux_self ();
+  if (aux)
+    {
+      bkl_lock_aux (aux);
+      return;
+    }
+  int sem = __atomic_add_fetch (work_semaphore (), 1, __ATOMIC_RELAXED);
+  if (in_usr_mode ())
+    bkl_lock_core0 (sem);
+}
+
+void
+__ul_bkl_enable_slow (void)
+{
+  pthread_t aux = aux_self ();
+  if (aux)
+    {
+      bkl_unlock_aux (aux);
+      return;
+    }
+  int sem = *work_semaphore ();
+  bkl_core0_sem_falls (sem - 1);
+  __asm__ volatile ("" ::: "memory");
+  *work_semaphore () = sem - 1;
+}
+
+/* 1 if this is the outermost hold: _ints.s then diverts the caller's
+   return to __pthread_unprotect_unsafe.  */
+int
+__ul_bkl_protect_slow (void)
+{
+  pthread_t aux = aux_self ();
+  if (aux)
+    {
+      if (bkl.owner == (unsigned int) aux)
+	return 0;
+      bkl_lock_aux (aux);
+      return 1;
+    }
+  int zero = 0;
+  if (__atomic_compare_exchange_n (work_semaphore (), &zero, 1, 0,
+				   __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+    {
+      if (in_usr_mode ())
+	bkl_lock_core0 (1);
+      return 1;
+    }
+  /* Held already.  Usually with the lock too, and then nothing to do.
+     But signal code raises the semaphore without the lock (in SVC mode):
+     then this is the outermost hold that has the lock, so it takes its own
+     level of the semaphore, and its caller's return is diverted to let go
+     of both (review).  */
+  if (bkl.owner == BKL_CORE0 || !in_usr_mode ())
+    return 0;
+  int sem = __atomic_add_fetch (work_semaphore (), 1, __ATOMIC_RELAXED);
+  bkl_lock_core0 (sem);
+  return 1;
+}
+
+/* 1 if a core-0 thread missed a switch while held (_ints.s then
+   yields, as before).  */
+int
+__ul_bkl_unprotect_slow (void)
+{
+  pthread_t aux = aux_self ();
+  if (aux)
+    {
+      bkl_unlock_aux (aux);
+      return 0;
+    }
+  int sem = *work_semaphore ();
+  bkl_core0_sem_falls (sem - 1);
+  __asm__ volatile ("" ::: "memory");
+  *work_semaphore () = sem > 0 ? sem - 1 : 0;	/* (0 before: one level) */
+  return sem <= 1 && __ul_global.pthread_callback_missed != 0;
+}
+
+/* Whether the calling thread is in a signal handler: never on another
+   core (executing_signalhandler is core 0's; review).  */
+int
+__ul_in_signal_handler (void)
+{
+  if (__ul_mwc_on && aux_self ())
+    return 0;
+  return __ul_global.executing_signalhandler != 0;
+}
+
+/* How deep the calling thread's hold is (the switcher's semaphore on
+   core 0).  */
+int
+__pthread_held (void)
+{
+  pthread_t aux = __ul_mwc_on ? aux_self () : NULL;
+  if (aux)
+    return bkl.owner == (unsigned int) aux ? (int) bkl.count : 0;
+  return *work_semaphore ();
+}
+
+/* The switcher (core 0, semaphore 0, user mode): take the lock only if
+   it's free.  1 if taken, or if there are no aux threads.  */
+int
+__ul_bkl_try_core0 (void)
+{
+  if (!__ul_mwc_on)
+    return 1;
+  unsigned int expected = 0;
+  if (__atomic_compare_exchange_n (&bkl.owner, &expected, BKL_CORE0, 0,
+				   __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+    {
+      bkl.c0_depth = 0;		/* only __ul_bkl_untry_core0 lets go */
+      return 1;
+    }
+  return 0;
+}
+
+void
+__ul_bkl_untry_core0 (void)
+{
+  if (__ul_mwc_on && bkl.owner == BKL_CORE0)
+    bkl_release ();
+}
+
+/* After longjmp on core 0 put the semaphore back to 0: no hold is left,
+   so neither is the lock.  */
+void
+__ul_bkl_after_longjmp (void)
+{
+  if (__ul_mwc_on && !aux_self ())
+    bkl_core0_sem_falls (*work_semaphore ());
+}
+
+/* longjmp (_jmp.s) once __ul_mwc_on is set: SIG and HOLD are what
+   setjmp kept (executing_signalhandler, and __pthread_held ()).  On core
+   0 they go back as before, and the lock goes if no hold is left.  On
+   another core the hold is this thread's own: core 0's globals are left
+   alone, and any hold taken since setjmp is let go of.  */
+void
+__ul_jmp_restore (int sig, int hold)
+{
+  pthread_t aux = aux_self ();
+  if (aux)
+    {
+      if (bkl.owner == (unsigned int) aux && (int) bkl.count > hold)
+	{
+	  if (hold <= 0)
+	    bkl_release ();
+	  else
+	    bkl.count = hold;
+	}
+      return;
+    }
+  __ul_global.executing_signalhandler = sig;
+  bkl_core0_sem_falls (hold);	/* before the semaphore (review) */
+  *work_semaphore () = hold;
+}
+
+/* -------------------------------------------------------------------- */
+/* Time on aux threads.  */
+
+static uint64_t
+ticks_to_ns (uint64_t d)
+{
+  uint64_t f = __ul_mwc.freq;
+  return d / f * 1000000000ull + (d % f) * 1000000000ull / f;
+}
+
+static uint64_t
+ns_to_ticks (uint64_t ns)
+{
+  uint64_t f = __ul_mwc.freq;
+  return ns / 1000000000ull * f + (ns % 1000000000ull) * f / 1000000000ull;
+}
+
+/* The monotonic clock (as __ul_monotonic_ns gives it on core 0) on an
+   aux thread; 0 on core 0, for the normal way.  */
+int
+__ul_mwc_monotonic_ns (uint64_t *ns)
+{
+  if (!__ul_mwc_on || !aux_self ())
+    return 0;
+  uint64_t c0 = ((uint64_t) rt.cnt0_hi << 32) | rt.cnt0_lo;
+  uint64_t c = read_counter ();
+  *ns = rt.mono0 + ticks_to_ns (c > c0 ? c - c0 : 0);
+  return 1;
+}
+
+/* OS_ReadMonotonicTime (centiseconds, what clock () gives) on an aux
+   thread, from MWC_Info's anchor; 0 on core 0.  */
+int
+__ul_mwc_clock (clock_t *cs)
+{
+  if (!__ul_mwc_on || !aux_self ())
+    return 0;
+  uint64_t s = ((uint64_t) __ul_mwc.cnt_hi << 32) | __ul_mwc.cnt_lo;
+  uint64_t c = read_counter ();
+  uint64_t d = c > s ? c - s : 0;
+  *cs = (clock_t) (__ul_mwc.cs
+		   + (uint32_t) (d / __ul_mwc.freq * 100
+				 + (d % __ul_mwc.freq) * 100 / __ul_mwc.freq));
+  return 1;
+}
+
+/* The counter value at clock () value CS.  */
+static uint64_t
+clock_to_ticks (clock_t cs)
+{
+  uint64_t s = ((uint64_t) __ul_mwc.cnt_hi << 32) | __ul_mwc.cnt_lo;
+  /* +1: the switcher times a wait out once clock () is past condtimeout
+     (review).  */
+  int32_t d = (int32_t) ((uint32_t) cs + 1 - __ul_mwc.cs);
+  if (d <= 0)
+    return s;
+  return s + (uint64_t) (uint32_t) d / 100 * __ul_mwc.freq
+	 + (uint64_t) ((uint32_t) d % 100) * __ul_mwc.freq / 100;
+}
+
+/* Sleep NS nanoseconds on an aux thread (signals aren't delivered to aux
+   threads, so it isn't cut short).  0 on core 0.  */
+int
+__ul_mwc_sleep_ns (uint64_t ns)
+{
+  if (!__ul_mwc_on || !aux_self ())
+    return 0;
+  uint64_t deadline = read_counter () + ns_to_ticks (ns);
+  volatile int word = 0;
+  while (read_counter () < deadline)
+    if (futex_wait (&word, 0, (uint32_t) deadline,
+		    (uint32_t) (deadline >> 32)) == FUTEX_TIMEDOUT)
+      break;
+  return 1;
+}
+
+/* -------------------------------------------------------------------- */
+/* Waits.  */
+
+/* THREAD can run again (it waited for a mutex, condition, semaphore or
+   join).  With the hold taken.  */
+void
+__pthread_wake (pthread_t thread)
+{
+  /* Release: what the waker wrote before (a result, a join's ret) is
+     seen by the woken thread once it sees the state (review).  */
+  __atomic_store_n ((volatile int *) &thread->state, STATE_RUNNING,
+		    __ATOMIC_RELEASE);
+  if (thread->mwc_aux)
+    (void) futex_wake ((volatile void *) &thread->state, 1);
+}
+
+/* A condition (or semaphore) wait has reached its deadline: take THREAD
+   off the condition's list and let it run, with 'cond' cleared to say so
+   (pthread_cond_timedwait).  With the hold taken.  */
+void
+__pthread_cond_timeout (pthread_t thread)
+{
+  pthread_cond_t *cond = thread->cond;
+  thread->state = STATE_RUNNING;
+  if (cond != NULL)
+    {
+      if (cond->waiting == thread)
+	cond->waiting = thread->nextwait;
+      else
+	{
+	  pthread_t t = cond->waiting;
+	  while (t && t->nextwait && t->nextwait != thread)
+	    t = t->nextwait;
+	  if (t && t->nextwait)
+	    t->nextwait = t->nextwait->nextwait;
+	}
+    }
+  thread->cond = NULL;
+}
+
+/* Wait, with nothing held, until the calling thread's state (set to a
+   waiting state with the hold taken) is changed by whoever wakes it, or
+   for STATE_COND_TIMED_WAIT until condtimeout (a clock () value).  On
+   core 0, a yield: the switcher runs this thread again only once it's
+   runnable.  */
+void
+__pthread_block (void)
+{
+  pthread_t self = __ul_mwc_on ? aux_self () : NULL;
+  if (self == NULL)
+    {
+      pthread_yield ();
+      __atomic_thread_fence (__ATOMIC_ACQUIRE);
+      return;
+    }
+  int st = self->state;
+  uint64_t deadline = 0;
+  if (st == STATE_COND_TIMED_WAIT)
+    deadline = clock_to_ticks (self->condtimeout);
+  while (self->state == st && st != STATE_RUNNING)
+    {
+      int r = futex_wait ((volatile void *) &self->state, st,
+			  (uint32_t) deadline, (uint32_t) (deadline >> 32));
+      if (r == FUTEX_TIMEDOUT)
+	{
+	  __pthread_disable_ints ();
+	  if (self->state == st)
+	    __pthread_cond_timeout (self);
+	  __pthread_enable_ints ();
+	  return;
+	}
+      if (r < 0)
+	mwc_yield ();		/* shouldn't happen: don't spin hard */
+    }
+  __atomic_thread_fence (__ATOMIC_ACQUIRE);
+}
+
+/* pthread_yield on an aux thread: MWC_Yield (_yield.s).  1 if done.  */
+int
+__ul_mwc_yield_if_aux (void)
+{
+  if (!__ul_mwc_on || !aux_self ())
+    return 0;
+  mwc_yield ();
+  return 1;
+}
+
+/* -------------------------------------------------------------------- */
+/* Thread life.  */
+
+static void
+aux_unlink (pthread_t t)
+{
+  for (pthread_t *p = &aux_list; *p; p = &(*p)->mwc_next)
+    if (*p == t)
+      {
+	*p = t->mwc_next;
+	break;
+      }
+  t->mwc_next = NULL;
+}
+
+/* Give back an ended aux thread: MWC's record, its stack, its node.  */
+static void
+aux_free (pthread_t t)
+{
+  trace ("ThreadFree", (unsigned) t, t->mwc_handle);
+  if (t->mwc_handle)
+    (void) _swix (MWC_SWI (MWC_ThreadFree), _IN(0), t->mwc_handle);
+  trace ("ThreadFree done", (unsigned) t, 0);
+  t->mwc_handle = 0;
+  /* Unmapped once the thread has ended: the kernel's TLB maintenance
+     reaches every core (MWC, answering our review).  */
+  __ul_mwc_free_stack (t);
+  __pthread_disable_ints ();
+  aux_unlink (t);
+  t->magic = 0;
+  t->mwc_aux = 0;
+  free_unlocked (__ul_global.malloc_state, t);
+  __pthread_enable_ints ();
+}
+
+/* Free detached aux threads that have ended.  */
+void
+__ul_mwc_reap (void)
+{
+  if (!__ul_mwc_on)
+    return;
+  for (;;)
+    {
+      pthread_t found = NULL;
+      __pthread_disable_ints ();
+      for (pthread_t t = aux_list; t; t = t->mwc_next)
+	if (t->mwc_zombie && t->mwc_state != NULL && MWC_ENDED (*t->mwc_state)
+	    && (*t->mwc_state != 5 || t->mwc_exited == 2))
+	  {
+	    found = t;
+	    aux_unlink (t);
+	    break;
+	  }
+      __pthread_enable_ints ();
+      if (found == NULL)
+	return;
+      aux_free (found);
+    }
+}
+
+static void
+aux_entry (pthread_t self)
+{
+  pthread_exit (self->start_routine (self->arg));
+}
+
+/* Make THREAD (a node from __pthread_new_node, with stack_size, the
+   detach state, start_routine and arg set) an aux thread and start it.
+   0 started; EAGAIN no memory or MWC refused (from an aux thread); -1
+   from core 0 when an ordinary thread should be made instead (THREAD is
+   then untouched apart from its stack fields, which are cleared).  */
+int
+__ul_mwc_start_thread (pthread_t thread)
+{
+  pthread_t from_aux = aux_self ();
+  int made = __ul_mwc_new_stack (thread);
+  if (made <= 0)
+    return (made == 0 || from_aux) ? EAGAIN : -1;
+
+  thread->mwc_aux = 1;
+  thread->mwc_handle = 0;
+  thread->mwc_state = NULL;
+  thread->mwc_exited = 0;
+  thread->mwc_zombie = 0;
+
+  __pthread_disable_ints ();
+  thread->mwc_next = aux_list;
+  aux_list = thread;
+  __ul_global.pthread_num_running_threads++;
+  __pthread_enable_ints ();
+
+  int handle;
+  unsigned int sp = ((unsigned int) thread->mmap_stack + thread->mmap_len)
+		    & ~7u;
+  trace ("ThreadCreate", (unsigned) thread, sp);
+  if (_swix (MWC_SWI (MWC_ThreadCreate), _INR(0,4) | _OUT(0),
+	     (int) aux_entry, (int) thread, sp, 0, (int) thread,
+	     &handle) != NULL)
+    {
+      __pthread_disable_ints ();
+      aux_unlink (thread);
+      __ul_global.pthread_num_running_threads--;
+      __pthread_enable_ints ();
+      __ul_mwc_free_stack (thread);
+      thread->mwc_aux = 0;
+      return from_aux ? EAGAIN : -1;
+    }
+
+  volatile int *state = NULL;
+  trace ("ThreadCreate done", (unsigned) thread, handle);
+  (void) _swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(8), handle, &state);
+  trace ("ThreadInfo done", (unsigned) state, state ? *state : 0);
+  __pthread_disable_ints ();
+  thread->mwc_handle = handle;
+  thread->mwc_state = state;
+  __pthread_enable_ints ();
+  return 0;
+}
+
+/* pthread_exit on an aux thread.  */
+void
+__ul_mwc_pthread_exit (pthread_t self, void *status)
+{
+  __pthread_disable_ints ();
+  self->state = STATE_CLEANUP;
+  __pthread_enable_ints ();
+
+  __pthread_cleanup_callhandlers ();
+  __pthread_key_calldestructors ();
+  __pthread_exit ();
+
+  __pthread_disable_ints ();
+  self->ret = status;
+  self->mwc_exited = 1;
+  if (self->detachstate == PTHREAD_CREATE_DETACHED)
+    self->mwc_zombie = 1;
+  if (--__ul_global.pthread_num_running_threads == 0)
+    rt.last_status = (int) status;
+  __pthread_enable_ints ();
+
+  /* Just in case a hold was left (a longjmp out of one, say).  */
+  if (bkl.owner == (unsigned int) self)
+    bkl_release ();
+  mwc_thread_exit ();
+}
+
+/* pthread_join for an aux thread TOJOIN, already checked and marked as
+   joined by the caller.  */
+int
+__ul_mwc_join (pthread_t tojoin, void **status)
+{
+  pthread_t self = aux_self ();
+  volatile int *st = tojoin->mwc_state;
+  int v;
+  unsigned int start = 0;
+  trace ("join", (unsigned) tojoin, st ? *st : 0xFFFFFFFF);
+  if (st == NULL)		/* MWC_ThreadInfo failed when it was made */
+    return ESRCH;
+  while (!MWC_ENDED (v = *st))
+    {
+      if (self)
+	{
+	  /* MWC wakes waiters on the state word when the thread ends; a
+	     deadline as well, in case (review).  */
+	  uint64_t d = read_counter () + __ul_mwc.freq / 100;
+	  (void) futex_wait (st, v, (uint32_t) d, (uint32_t) (d >> 32));
+	}
+      else
+	{
+	  core0_report_wait (&start, core0_let_callbacks_run (),
+			     "an aux thread to end", (unsigned int) tojoin);
+	  pthread_yield ();
+	}
+    }
+  __atomic_thread_fence (__ATOMIC_ACQUIRE);
+  trace ("join: ended", (unsigned) tojoin, v);
+  if (status != NULL)
+    *status = v == 3 ? tojoin->ret : (v == 4 ? PTHREAD_CANCELED : NULL);
+  if (v == 5)
+    {
+      /* It faulted: leave it for the fault report (which ends the
+	 program); the reaper frees it after (review).  */
+      __pthread_disable_ints ();
+      tojoin->mwc_zombie = 1;
+      __pthread_enable_ints ();
+      if (!self)
+	handle_faults ();
+      return 0;
+    }
+  aux_free (tojoin);
+  return 0;
+}
+
+/* pthread_detach for an aux thread, with the hold taken.  */
+void
+__ul_mwc_detach (pthread_t thread)
+{
+  if (thread->mwc_exited)
+    thread->mwc_zombie = 1;
+}
+
+/* -------------------------------------------------------------------- */
+/* Exits and signals from aux threads, acted on by core 0.  */
+
+static void __attribute__ ((noreturn))
+park_for_ever (void)
+{
+  pthread_t self = aux_self ();
+  if (self && bkl.owner == (unsigned int) self)
+    bkl_release ();
+  for (;;)
+    (void) futex_wait (&rt.park_word, 0, 0, 0);
+}
+
+/* exit (HOW 1) or _exit (HOW 2) on an aux thread: core 0 does it (an aux
+   thread can't end the program), and this thread waits to be stopped
+   with the rest.  Returns on core 0.  */
+void
+__ul_mwc_exit_if_aux (int how, int status)
+{
+  if (!__ul_mwc_on || !aux_self ())
+    return;
+  rt.exit_status = status;
+  __atomic_store_n (&rt.exit_req, how, __ATOMIC_SEQ_CST);
+  park_for_ever ();
+}
+
+/* A signal raised on an aux thread is raised by core 0 (its handlers and
+   default actions run there).  1 if forwarded.  */
+int
+__ul_mwc_forward_signal (int sig)
+{
+  if (!__ul_mwc_on || !aux_self ())
+    return 0;
+  /* (0 means "deliver what's pending": nothing is, on an aux thread.)  */
+  if (sig > 0 && sig < 32)
+    __atomic_fetch_or (&rt.fwd_sigs, 1u << sig, __ATOMIC_SEQ_CST);
+  return 1;
+}
+
+static const char *
+fault_name (int kind)
+{
+  switch (kind)
+    {
+    case 1: return "undefined instruction";
+    case 3: return "prefetch abort";
+    case 4: return "data abort";
+    case 6: return "SWI from Thumb code";
+    default: return "fault";
+    }
+}
+
+/* Faulted aux threads: say which, then raise the signal for the first on
+   this (core-0) thread; by default that ends the program.  */
+static void
+handle_faults (void)
+{
+  int sig = 0;
+  char buf[160];
+
+  fault_word = 0;
+  __pthread_disable_ints ();
+  for (pthread_t t = aux_list; t; t = t->mwc_next)
+    {
+      int state, kind, fsr, far, pc;
+      if (t->mwc_handle == 0 || t->mwc_exited == 2
+	  || _swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0) | _OUTR(2,5),
+		    t->mwc_handle, &state, &kind, &fsr, &far, &pc) != NULL
+	  || state != 5)
+	continue;
+      t->mwc_exited = 2;	/* reported once */
+      if (t->detachstate == PTHREAD_CREATE_DETACHED)
+	t->mwc_zombie = 1;
+      snprintf (buf, sizeof (buf),
+		"\r\nThread %p (%s) on another core: %s at &%08X"
+		" (address &%08X, FSR &%X)\r\n",
+		(void *) t, t->name, fault_name (kind), pc, far, fsr);
+      __os_print (buf);
+      trace ("fault: pc, address", pc, far);
+      trace ("fault: kind, FSR", kind, fsr);
+      trace ("fault: thread", (unsigned int) t, 0);
+      if (sig == 0)
+	sig = (kind == 1 || kind == 6) ? SIGILL : SIGSEGV;
+    }
+  __pthread_enable_ints ();
+  if (sig)
+    raise (sig);
+}
+
+/* What the idle thread (and others on core 0) look at.  */
+static void
+poll_aux (void)
+{
+  if (fault_word)
+    handle_faults ();
+  if (rt.fwd_sigs)
+    {
+      unsigned int s = __atomic_exchange_n (&rt.fwd_sigs, 0,
+					     __ATOMIC_SEQ_CST);
+      for (int sig = 1; sig < 32; sig++)
+	if (s & (1u << sig))
+	  raise (sig);
+    }
+  __atomic_thread_fence (__ATOMIC_ACQUIRE);
+  if (rt.exit_req == 1)
+    exit (rt.exit_status);
+  if (rt.exit_req == 2)
+    _exit (rt.exit_status);
+  /* Every thread has ended (the main thread with pthread_exit, then the
+     aux threads): end the program, as the last thread's pthread_exit
+     does on one core.  */
+  if (__ul_global.pthread_num_running_threads == 0 && !rt.main_waits)
+    {
+      trace ("idle: every thread has ended", rt.last_status, 0);
+      exit (rt.last_status);
+    }
+  __ul_mwc_reap ();
+}
+
+/* pthread_exit on the main thread while aux threads run (exit.c): wait
+   for them, then end the program from here, on the main thread's stack.  */
+void
+__ul_mwc_main_waits (void)
+{
+  rt.main_waits = 1;
+  pthread_setcancelstate (PTHREAD_CANCEL_DISABLE, NULL);
+  while (__ul_global.pthread_num_running_threads > 0)
+    {
+      core0_let_callbacks_run ();
+      pthread_yield ();
+    }
+  __atomic_thread_fence (__ATOMIC_ACQUIRE);
+  trace ("main: every thread has ended", rt.last_status, 0);
+  exit (rt.last_status);
+}
+
+static void *
+idle_main (void *arg)
+{
+  (void) arg;
+  pthread_setcancelstate (PTHREAD_CANCEL_DISABLE, NULL);
+  for (;;)
+    {
+      poll_aux ();
+      core0_let_callbacks_run ();
+      pthread_yield ();
+    }
+  return NULL;
+}
+
+/* -------------------------------------------------------------------- */
+/* Start, park, end.  */
+
+extern uint64_t __ul_monotonic_ns (void);
+extern void __ul_malloc_no_trim (void *state);
+
+/* Before the first aux thread (core 0, nothing held): 1 if aux threads
+   can be made.  */
+int
+__ul_mwc_activate (void)
+{
+  if (__ul_mwc_on)
+    return 1;
+  if (rt.failed || rt.parked || aux_self ())
+    return 0;
+  /* MWC 0.02 or later: 0.01 forwards OS_CallASWIR12 wrongly (it hung
+     the machine), and that's how UnixLib calls MWC's worker SWIs.  */
+  if (__ul_mwc.version < 2 || __ul_mwc.freq == 0)
+    {
+      rt.failed = 1;
+      return 0;
+    }
+
+  /* The clock: the counter and UnixLib's monotonic time together.  */
+  uint32_t lo, hi;
+  trace ("activate", __ul_mwc.chunk, __ul_mwc.reg);
+  if (_swix (MWC_SWI (MWC_ReadCounter), _OUTR(0,1), &lo, &hi) != NULL)
+    {
+      rt.failed = 1;
+      return 0;
+    }
+  rt.mono0 = __ul_monotonic_ns ();
+  rt.cnt0_lo = lo;
+  rt.cnt0_hi = hi;
+
+  /* The idle thread: an ordinary core-0 thread, not counted as running
+     (so the program still ends when its own threads have).  */
+  pthread_attr_t attr;
+  pthread_attr_init (&attr);
+  pthread_attr_setdetachstate (&attr, PTHREAD_CREATE_DETACHED);
+  pthread_attr_setstacksize (&attr, 64 * 1024);
+  pthread_attr_setmwc_np (&attr, 0);
+  if (__pthread_create_core0 (&rt.idle, &attr, idle_main, NULL) != 0)
+    {
+      rt.failed = 1;
+      return 0;
+    }
+  __pthread_disable_ints ();
+  __ul_global.pthread_num_running_threads--;
+  strcpy (rt.idle->name, "MWC idle");
+  __pthread_enable_ints ();
+
+  trace ("idle made; SetFaultWord", (unsigned) rt.idle, (unsigned) &fault_word);
+  (void) _swix (MWC_SWI (MWC_SetFaultWord), _IN(0), &fault_word);
+
+  /* No heap trimming while aux threads exist (agreed with MWC).  */
+  __pthread_disable_ints ();
+  __ul_malloc_no_trim (__ul_global.malloc_state);
+  __pthread_enable_ints ();
+
+  __ul_mwc_tpreg = __ul_mwc.reg;
+  __atomic_thread_fence (__ATOMIC_SEQ_CST);
+
+  /* Turn the lock on with this thread holding it, so the hold it takes
+     here is let go of through the slow path.  */
+  __pthread_disable_ints ();
+  bkl.owner = BKL_CORE0;
+  bkl.c0_depth = *work_semaphore ();
+  __atomic_store_n (&__ul_mwc_on, 1, __ATOMIC_SEQ_CST);
+  __pthread_enable_ints ();
+  trace ("activated", bkl.owner, *work_semaphore ());
+  return 1;
+}
+
+/* At exit and before exec (core 0): stop and forget every aux thread,
+   then drop the lock (nothing else can hold it now).  */
+void
+__ul_mwc_task_exit (void)
+{
+  if (!__ul_mwc_on || rt.parked || aux_self ())
+    return;
+  trace ("TaskExit", (unsigned) aux_list, bkl.owner);
+  (void) _swix (MWC_SWI (MWC_TaskExit), 0);
+  trace ("TaskExit done", 0, 0);
+  /* Their records are gone: anything still holding a pthread_t sees a
+     killed thread (review), and MWC isn't used again.  */
+  static volatile int killed = 4;
+  for (pthread_t t = aux_list; t; t = t->mwc_next)
+    {
+      t->mwc_state = &killed;
+      t->mwc_handle = 0;
+    }
+  rt.failed = 1;
+  __atomic_store_n (&__ul_mwc_on, 0, __ATOMIC_SEQ_CST);
+  bkl.count = 0;
+  bkl.owner = 0;
+}
+
+/* Around vfork: park the aux threads (none holding the lock), and resume
+   them in the parent afterwards.  The child sees rt.parked and neither
+   makes aux threads nor ends the parent's.  */
+void
+__ul_mwc_park (void)
+{
+  if (!__ul_mwc_on || rt.parked)
+    return;
+  __pthread_disable_ints ();
+  trace ("Park", 0, 0);
+  (void) _swix (MWC_SWI (MWC_Park), 0);
+  trace ("Park done", 0, 0);
+  rt.parked = 1;
+  __pthread_enable_ints ();
+}
+
+void
+__ul_mwc_resume (void)
+{
+  if (!rt.parked)
+    return;
+  rt.parked = 0;
+  if (__ul_mwc_on)
+    (void) _swix (MWC_SWI (MWC_Resume), 0);
+}
+
+int
+__ul_mwc_parked (void)
+{
+  return rt.parked;
+}
+
+/* sysconf (_SC_NPROCESSORS_ONLN) with UnixLib$MWC=1 and MWC usable: the
+   worker cores plus this one.  0 otherwise.  */
+int
+__ul_mwc_processors (void)
+{
+  if (!__ul_mwc_read_env ())
+    return 0;
+  if (!__ul_mwc.asked)
+    __ul_mwc_detect ("MWC_Info");
+  if (!__ul_mwc.present || __ul_mwc.version < 2 || rt.failed)
+    return 0;
+  return (int) __ul_mwc.workers + 1;
+}
+
+#endif

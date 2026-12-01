@@ -72,6 +72,14 @@ __pthread_new_node (pthread_t node)
   node->key_cache = NULL;
   node->mmap_stack = NULL;
   node->mmap_len = 0;
+  /* 2026 (P17, review): not a thread on another core (malloc leaves
+     whatever was there).  */
+  node->mwc_aux = 0;
+  node->mwc_handle = 0;
+  node->mwc_state = NULL;
+  node->mwc_next = NULL;
+  node->mwc_exited = 0;
+  node->mwc_zombie = 0;
   node->cleanupfns = NULL;
   node->state = STATE_RUNNING;
   /* 2026: these were left uninitialised, so pthread_getschedparam

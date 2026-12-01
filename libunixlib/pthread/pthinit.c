@@ -2,6 +2,9 @@
    Written by Martin Piper and Alex Waugh.
    Copyright (c) 2002-2008, 2010, 2015, 2019 UnixLib Developers.  */
 
+/* 2026 (P17): this file sets __pthread_running_thread.  */
+#define __UL_RAW_RUNNING_THREAD 1
+
 #include <stdlib.h>
 #include <pthread.h>
 #include <malloc.h>
@@ -25,10 +28,51 @@ static int main_vfpcontext;
    must be inactive before its memory is reused).  Not "no context" (0):
    the C code that still runs after this is built for VFP and may use it.
    sul_exit switches it off at the very end.  */
+/* 2026 (P17): the main thread's context, and a note that the scheduler
+   has destroyed it (the main thread called pthread_exit and was cleaned
+   up).  */
+static int main_vfp_gone;
+
+int
+__pthread_main_vfpcontext (void)
+{
+#if !defined(__SOFTFP__) && defined(__VFP_FP__)
+  return main_vfpcontext;
+#else
+  return 0;
+#endif
+}
+
+int
+__pthread_is_main_thread (pthread_t thread)
+{
+  return thread == &mainthread;
+}
+
+void
+__pthread_main_vfp_gone (void)
+{
+  main_vfp_gone = 1;
+}
+
 void
 __pthread_vfp_main_context (void)
 {
 #if !defined(__SOFTFP__) && defined(__VFP_FP__)
+  /* 2026 (P17): if the main thread has gone, a new context outside the
+     heap instead (static: application space, which lasts until the end).  */
+  static double exit_ctx[160];
+  if (main_vfp_gone)
+    {
+      int size, ctx;
+      if (_swix (VFPSupport_CheckContext, _INR (0, 1) | _OUT (0), 0x3,
+		 __ul_global.vfp_regcount, &size) == NULL
+	  && size <= (int) sizeof (exit_ctx)
+	  && _swix (VFPSupport_CreateContext, _INR (0, 3) | _OUT (0), 0x3,
+		    __ul_global.vfp_regcount, exit_ctx, 0, &ctx) == NULL)
+	_swix (VFPSupport_ChangeContext, _INR (0, 1), ctx, 0);
+      return;
+    }
   if (main_vfpcontext != 0)
     _swix (VFPSupport_ChangeContext, _INR (0, 1), main_vfpcontext, 0);
 #endif

@@ -10,6 +10,9 @@
 #include <time.h>
 
 #include <internal/unix.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/mwc.h>
+#endif
 #include <swis.h>
 
 /* 2026 (C7): the processor count: 1, since a program's threads all run
@@ -22,6 +25,14 @@ processors (void)
   char buf[16];
   int saved = errno;
   long int n = 1;
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): with UnixLib$MWC=1 every new thread runs on a worker
+     core, so the workers count too (UnixLib$Processors still wins).  */
+  int mwc = __ul_mwc_processors ();
+  if (mwc > 1)
+    n = mwc;
+#endif
 
   if (__getenv_from_os ("UnixLib$Processors", buf, sizeof (buf), NULL))
     {

@@ -1,0 +1,643 @@
+/* mwcruntest: threads on the other cores (5.0.3.13, P17, gate 5).
+   With MWC loaded, threads asked for MWC run on the worker cores ("aux"
+   threads).  This checks what they do through UnixLib: they really run
+   on a worker, in parallel; mutexes, condition variables, semaphores,
+   join, detach, errno, __thread and keys, malloc, stdio and files, the
+   clock and sleeping, from aux threads and between them and this core.
+   Without MWC everything runs here and the same checks still pass (the
+   speed-up check is skipped).  Must print PASS.
+
+   Other modes, each its own run (see the Obey file):
+     exitmain  the main thread calls pthread_exit while aux threads run;
+               the program must end when they do ("all threads done").
+     auxexit   an aux thread calls exit (3): the program ends at once.
+     fault     an aux thread reads its stack's guard page: a message
+               naming it, then the program ends with SIGSEGV.
+     system    system () while aux threads run: they are held off it and
+               go on afterwards.  */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+/* incl-local/internal/mwc.h (keep in step) */
+struct __ul_mwc
+{
+  int asked, present, env_read, env;
+  unsigned int version, workers, freq, cnt_lo, cnt_hi, cs;
+  int reg;
+  unsigned int chunk, level;
+};
+extern struct __ul_mwc __ul_mwc;
+extern int __ul_mwc_detect (const char *info_name);
+extern volatile int __ul_mwc_on;
+
+static int fails, checks;
+static pthread_mutex_t print_lock = PTHREAD_MUTEX_INITIALIZER;
+#define CHECK(c, ...) do { checks++; if (!(c)) { pthread_mutex_lock (&print_lock); if (fails++ < 20) { printf ("WRONG: " __VA_ARGS__); putchar ('\n'); } pthread_mutex_unlock (&print_lock); } } while (0)
+
+static int mwc;			/* MWC present and usable */
+static int stage, last_stage = 99;	/* "mwcruntest N": stages 1..N only */
+extern void __ul_mwc_trace (const char *, unsigned int, unsigned int);
+#define STAGE(name) do { if (++stage > last_stage) goto done; printf ("-- %d: %s\n", stage, name); __ul_mwc_trace ("test stage " name, stage, 0); } while (0)
+static pthread_attr_t aux_attr;
+
+static long long
+now_ns (void)
+{
+  struct timespec ts;
+  clock_gettime (CLOCK_MONOTONIC, &ts);
+  return ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+/* The thread pointer MWC put in TPIDRURO (0 on this core).  */
+static void *
+tp (void)
+{
+  void *t;
+  __asm__ volatile ("mrc p15, 0, %0, c13, c0, 3" : "=r" (t));
+  return t;
+}
+
+static int
+make (pthread_t *t, void *(*fn) (void *), void *arg)
+{
+  return pthread_create (t, &aux_attr, fn, arg);
+}
+
+/* ---- identity and parallel speed ------------------------------------ */
+
+static void *
+whoami (void *arg)
+{
+  (void) arg;
+  return tp () == (void *) pthread_self () ? (void *) 1 : (void *) 2;
+}
+
+static volatile unsigned int sink;
+
+static void *
+spin (void *arg)
+{
+  unsigned int n = (unsigned int) arg, x = 12345;
+  for (unsigned int i = 0; i < n; i++)
+    x = x * 1103515245u + 12345u;
+  sink = x;
+  return NULL;
+}
+
+/* ---- mutex ----------------------------------------------------------- */
+
+#define INCS 20000
+static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+static volatile long counter;
+
+static void *
+incr (void *arg)
+{
+  (void) arg;
+  for (int i = 0; i < INCS; i++)
+    {
+      pthread_mutex_lock (&m);
+      counter++;
+      pthread_mutex_unlock (&m);
+    }
+  return NULL;
+}
+
+/* ---- malloc ---------------------------------------------------------- */
+
+static void *
+heap (void *arg)
+{
+  unsigned int seed = (unsigned int) arg;
+  void *blk[64] = { 0 };
+  size_t len[64] = { 0 };
+  int bad = 0;
+  for (int i = 0; i < 20000; i++)
+    {
+      seed = seed * 1103515245u + 12345u;
+      int k = (seed >> 8) & 63;
+      if (blk[k])
+	{
+	  unsigned char *p = blk[k];
+	  for (size_t j = 0; j < len[k]; j += 61)
+	    if (p[j] != (unsigned char) k)
+	      bad++;
+	  free (blk[k]);
+	  blk[k] = NULL;
+	}
+      else
+	{
+	  len[k] = 1 + ((seed >> 16) & 4095);
+	  blk[k] = malloc (len[k]);
+	  if (blk[k] == NULL)
+	    bad++;
+	  else
+	    memset (blk[k], k, len[k]);
+	}
+    }
+  for (int k = 0; k < 64; k++)
+    free (blk[k]);
+  return (void *) bad;
+}
+
+/* ---- condition variable: a queue ------------------------------------- */
+
+#define ITEMS 3000
+static pthread_mutex_t qm = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t qnot_empty = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t qnot_full = PTHREAD_COND_INITIALIZER;
+static int queue[8], qhead, qcount, produced_done;
+
+static void *
+producer (void *arg)
+{
+  (void) arg;
+  for (int i = 1; i <= ITEMS; i++)
+    {
+      pthread_mutex_lock (&qm);
+      while (qcount == 8)
+	pthread_cond_wait (&qnot_full, &qm);
+      queue[(qhead + qcount++) & 7] = i;
+      pthread_cond_signal (&qnot_empty);
+      pthread_mutex_unlock (&qm);
+    }
+  pthread_mutex_lock (&qm);
+  produced_done = 1;
+  pthread_cond_broadcast (&qnot_empty);
+  pthread_mutex_unlock (&qm);
+  return NULL;
+}
+
+static void *
+consumer (void *arg)
+{
+  (void) arg;
+  long sum = 0;
+  for (;;)
+    {
+      pthread_mutex_lock (&qm);
+      while (qcount == 0 && !produced_done)
+	pthread_cond_wait (&qnot_empty, &qm);
+      if (qcount == 0)
+	{
+	  pthread_mutex_unlock (&qm);
+	  break;
+	}
+      sum += queue[qhead];
+      qhead = (qhead + 1) & 7;
+      qcount--;
+      pthread_cond_signal (&qnot_full);
+      pthread_mutex_unlock (&qm);
+    }
+  return (void *) sum;
+}
+
+/* ---- timed waits and the clock -------------------------------------- */
+
+static void *
+timed (void *arg)
+{
+  (void) arg;
+  pthread_mutex_t tm = PTHREAD_MUTEX_INITIALIZER;
+  pthread_cond_t tc = PTHREAD_COND_INITIALIZER;
+  struct timespec ts;
+  clock_gettime (CLOCK_REALTIME, &ts);
+  ts.tv_nsec += 50000000;
+  if (ts.tv_nsec >= 1000000000)
+    {
+      ts.tv_nsec -= 1000000000;
+      ts.tv_sec++;
+    }
+  long long t0 = now_ns ();
+  pthread_mutex_lock (&tm);
+  int e = pthread_cond_timedwait (&tc, &tm, &ts);
+  pthread_mutex_unlock (&tm);
+  long long waited = now_ns () - t0;
+  CHECK (e == ETIMEDOUT, "aux timed wait: ETIMEDOUT (%d)", e);
+  CHECK (waited > 30000000 && waited < 200000000, "aux timed wait of 50 ms took %lld us", waited / 1000);
+
+  t0 = now_ns ();
+  struct timespec ten = { 0, 10000000 };
+  nanosleep (&ten, NULL);
+  long long slept = now_ns () - t0;
+  CHECK (slept >= 9500000 && slept < 40000000, "aux nanosleep 10 ms took %lld us", slept / 1000);
+  t0 = now_ns ();
+  usleep (5000);
+  slept = now_ns () - t0;
+  CHECK (slept >= 4500000 && slept < 30000000, "aux usleep 5 ms took %lld us", slept / 1000);
+  return (void *) (int) (slept / 1000);
+}
+
+static volatile long long aux_clock;
+static void *
+read_clock (void *arg)
+{
+  (void) arg;
+  aux_clock = now_ns ();
+  return NULL;
+}
+
+/* ---- semaphores ------------------------------------------------------ */
+
+static sem_t ping, pong;
+#define ROUNDS 2000
+static void *
+ponger (void *arg)
+{
+  (void) arg;
+  for (int i = 0; i < ROUNDS; i++)
+    {
+      sem_wait (&ping);
+      sem_post (&pong);
+    }
+  return NULL;
+}
+
+/* ---- errno, __thread, keys ------------------------------------------- */
+
+static __thread int tls_val;
+static pthread_key_t key;
+static volatile int errno_go;
+
+static void *
+errno_thread (void *arg)
+{
+  int mine = (int) arg, bad = 0;
+  tls_val = mine;
+  pthread_setspecific (key, (void *) mine);
+  while (!errno_go)
+    sched_yield ();
+  for (int i = 0; i < 20000; i++)
+    {
+      errno = mine;
+      if (i % 97 == 0)
+	sched_yield ();
+      if (errno != mine || tls_val != mine
+	  || pthread_getspecific (key) != (void *) mine)
+	bad++;
+    }
+  /* A failing call sets this thread's errno.  */
+  errno = 0;
+  if (close (-1) != -1 || errno != EBADF)
+    bad += 1000;
+  return (void *) bad;
+}
+
+/* ---- stdio and files from aux threads -------------------------------- */
+
+static void *
+files (void *arg)
+{
+  int n = (int) arg, bad = 0;
+  char name[64], buf[64];
+  snprintf (name, sizeof name, "/tmp/mwcrun%d", n);
+  FILE *f = fopen (name, "w");
+  if (!f)
+    return (void *) 100;
+  for (int i = 0; i < 200; i++)
+    fprintf (f, "line %d of %d\n", i, n);
+  fclose (f);
+  f = fopen (name, "r");
+  if (!f)
+    return (void *) 101;
+  for (int i = 0; i < 200; i++)
+    {
+      char want[64];
+      snprintf (want, sizeof want, "line %d of %d\n", i, n);
+      if (!fgets (buf, sizeof buf, f) || strcmp (buf, want) != 0)
+	bad++;
+    }
+  fclose (f);
+  remove (name);
+  return (void *) bad;
+}
+
+/* ---- detached threads ------------------------------------------------ */
+
+static volatile int detached_ran;
+static void *
+detached (void *arg)
+{
+  (void) arg;
+  __atomic_fetch_add (&detached_ran, 1, __ATOMIC_SEQ_CST);
+  return NULL;
+}
+
+/* ---- the other modes ------------------------------------------------- */
+
+static void *
+slow_worker (void *arg)
+{
+  usleep ((int) arg * 1000);
+  printf ("aux thread %d done\n", (int) arg);
+  return NULL;
+}
+
+static void *
+exits (void *arg)
+{
+  (void) arg;
+  usleep (20000);
+  printf ("aux thread calls exit (3)\n");
+  exit (3);
+}
+
+static void *
+faults (void *arg)
+{
+  (void) arg;
+  pthread_attr_t a;
+  pthread_getattr_np (pthread_self (), &a);
+  printf ("aux thread reads its guard page at %p\n", (char *) a.stackaddr - 4096);
+  volatile char c = *((volatile char *) a.stackaddr - 4096);
+  (void) c;
+  printf ("WRONG: still running after the fault\n");
+  return NULL;
+}
+
+static volatile unsigned int ticks;
+static volatile int stop;
+static void *
+ticker (void *arg)
+{
+  (void) arg;
+  while (!stop)
+    ticks++;
+  return NULL;
+}
+
+static void *
+yielder (void *arg)
+{
+  (void) arg;
+  while (!stop)
+    {
+      sched_yield ();
+      __atomic_fetch_add (&ticks, 1, __ATOMIC_RELAXED);
+    }
+  return NULL;
+}
+
+int
+main (int argc, char **argv)
+{
+  const char *mode = argc > 1 ? argv[1] : "";
+  if (mode[0] >= '0' && mode[0] <= '9')
+    last_stage = atoi (mode);
+  setvbuf (stdout, NULL, _IOLBF, 0);
+
+  mwc = __ul_mwc_detect ("MWC_Info");
+  printf ("MWC %s", mwc ? "present" : "not present: every thread runs on this core");
+  if (mwc)
+    printf (": version %u, %u worker cores, counter %u Hz, chunk &%X, level %u",
+	    __ul_mwc.version, __ul_mwc.workers, __ul_mwc.freq, __ul_mwc.chunk, __ul_mwc.level);
+  printf ("\n");
+
+  pthread_attr_init (&aux_attr);
+  pthread_attr_setmwc_np (&aux_attr, 1);
+  pthread_attr_setstacksize (&aux_attr, 256 * 1024);
+
+  pthread_t t[8];
+  void *r;
+
+  if (strcmp (mode, "exitmain") == 0)
+    {
+      for (int i = 0; i < 3; i++)
+	make (&t[i], slow_worker, (void *) (100 * (i + 1)));
+      printf ("main thread: pthread_exit\n");
+      pthread_exit (NULL);
+    }
+  if (strcmp (mode, "auxexit") == 0)
+    {
+      make (&t[0], exits, NULL);
+      for (;;)
+	sched_yield ();
+    }
+  if (strcmp (mode, "fault") == 0)
+    {
+      make (&t[0], faults, NULL);
+      pthread_join (t[0], NULL);
+      printf ("WRONG: joined a thread that faulted\n");
+      return 1;
+    }
+  if (strcmp (mode, "yield") == 0 || strcmp (mode, "spin") == 0)
+    {
+      /* N aux threads calling sched_yield (MWC_Yield) in a loop, or just
+	 spinning, for 2 s while this core waits by reading the clock.  */
+      int n = argc > 2 ? atoi (argv[2]) : 3;
+      stop = 0;
+      for (int i = 0; i < n; i++)
+	make (&t[i], mode[0] == 'y' ? yielder : ticker, NULL);
+      long long until = now_ns () + 2000000000LL;
+      int k = 0;
+      while (now_ns () < until)
+	if ((++k & 1023) == 0)
+	  __ul_mwc_trace ("main waiting", k, ticks);
+      stop = 1;
+      for (int i = 0; i < n; i++)
+	pthread_join (t[i], NULL);
+      printf ("%s with %d aux threads: %u loops\nPASS\n", mode, n, ticks);
+      return 0;
+    }
+  if (strcmp (mode, "sleep0") == 0)
+    {
+      /* usleep on this core (SIGALRM, outside the desktop) while aux
+	 threads run and take the big lock.  */
+      stop = 0;
+      pthread_key_create (&key, NULL);	/* before the threads use it */
+      errno_go = 1;
+      for (int i = 0; i < 3; i++)
+	make (&t[i], errno_thread, (void *) (i + 1));
+      for (int i = 0; i < 20; i++)
+	{
+	  __ul_mwc_trace ("sleep0 usleep", i, 0);
+	  usleep (10000);
+	}
+      for (int i = 0; i < 3; i++)
+	pthread_join (t[i], NULL);
+      printf ("sleep0: 20 sleeps of 10 ms on this core with aux threads running\nPASS\n");
+      return 0;
+    }
+  if (strcmp (mode, "system") == 0)
+    {
+      stop = 0;
+      for (int i = 0; i < 2; i++)
+	make (&t[i], ticker, NULL);
+      usleep (100000);
+      unsigned int before = ticks;
+      int s = system ("Echo system () runs while aux threads are parked");
+      unsigned int mid = ticks;
+      usleep (100000);
+      unsigned int after = ticks;
+      stop = 1;
+      for (int i = 0; i < 2; i++)
+	pthread_join (t[i], NULL);
+      printf ("system () returned %d; ticks before %u, after system %u, 0.1 s later %u\n", s, before, mid, after);
+      CHECK (s == 0, "system () returned 0 (%d)", s);
+      CHECK (before > 0 && after > mid, "aux threads ran before and after system ()");
+      printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+      return fails != 0;
+    }
+
+  STAGE ("identity");
+  /* Identity: an aux thread finds itself.  */
+  CHECK (make (&t[0], whoami, NULL) == 0 && pthread_join (t[0], &r) == 0, "whoami made and joined");
+  if (mwc)
+    CHECK (r == (void *) 1, "aux thread: TPIDRURO is its pthread_t (%d)", (int) r);
+  CHECK (__ul_mwc_on == (mwc ? 1 : 0), "aux threads in use: %d", __ul_mwc_on);
+
+  STAGE ("parallel");
+  /* Speed: 3 threads at once against one after another.  */
+  unsigned int n = 40000000;
+  long long t0 = now_ns ();
+  for (int i = 0; i < 3; i++)
+    spin ((void *) n);
+  long long serial = now_ns () - t0;
+  t0 = now_ns ();
+  int nt = mwc && __ul_mwc.workers < 3 ? (int) __ul_mwc.workers : 3;
+  for (int i = 0; i < nt; i++)
+    make (&t[i], spin, (void *) n);
+  for (int i = 0; i < nt; i++)
+    pthread_join (t[i], NULL);
+  long long par = now_ns () - t0;
+  printf ("%d spins: %lld ms on this core one after another, %lld ms in %d aux threads (x%lld.%02lld)\n",
+	  nt, serial * nt / 3 / 1000000, par / 1000000, nt,
+	  (serial * nt / 3) / (par ? par : 1), ((serial * nt / 3) * 100 / (par ? par : 1)) % 100);
+  if (mwc && nt >= 2)
+    CHECK (par < serial * nt / 3 * 2 / 3,
+	   "aux threads run in parallel (%lld ms against %lld ms)", par / 1000000, serial * nt / 3 / 1000000);
+
+  STAGE ("mutex");
+  /* Mutex: 4 aux threads and this one.  */
+  counter = 0;
+  t0 = now_ns ();
+  for (int i = 0; i < 4; i++)
+    make (&t[i], incr, NULL);
+  incr (NULL);
+  for (int i = 0; i < 4; i++)
+    pthread_join (t[i], NULL);
+  printf ("mutex: %d increments by 5 threads in %lld ms\n", 5 * INCS, (now_ns () - t0) / 1000000);
+  CHECK (counter == 5 * INCS, "mutex counter %ld, not %d", counter, 5 * INCS);
+
+  STAGE ("malloc");
+  /* malloc from 4 aux threads at once.  */
+  t0 = now_ns ();
+  for (int i = 0; i < 4; i++)
+    make (&t[i], heap, (void *) (i * 77 + 1));
+  int heap_bad = (int) heap ((void *) 999);
+  for (int i = 0; i < 4; i++)
+    {
+      pthread_join (t[i], &r);
+      heap_bad += (int) r;
+    }
+  printf ("malloc/free: 100000 operations by 5 threads in %lld ms\n", (now_ns () - t0) / 1000000);
+  CHECK (heap_bad == 0, "malloc: %d blocks wrong", heap_bad);
+
+  STAGE ("condition");
+  /* Condition variables: an aux producer, an aux and a core-0 consumer.  */
+  qhead = qcount = produced_done = 0;
+  make (&t[0], producer, NULL);
+  make (&t[1], consumer, NULL);
+  long sum = (long) consumer (NULL);
+  pthread_join (t[0], NULL);
+  pthread_join (t[1], &r);
+  sum += (long) r;
+  CHECK (sum == (long) ITEMS * (ITEMS + 1) / 2, "queue: sum %ld, not %ld", sum, (long) ITEMS * (ITEMS + 1) / 2);
+
+  STAGE ("timed waits");
+  /* Timed waits and sleeping on an aux thread.  */
+  make (&t[0], timed, NULL);
+  pthread_join (t[0], NULL);
+
+  STAGE ("clock");
+  /* The clock: an aux thread's monotonic time against this core's.  */
+  long long before = now_ns ();
+  make (&t[0], read_clock, NULL);
+  pthread_join (t[0], NULL);
+  long long after = now_ns ();
+  printf ("clock: this core %lld, aux thread %lld, this core %lld (ns)\n", before, aux_clock, after);
+  CHECK (aux_clock >= before - 2000000 && aux_clock <= after + 2000000,
+	 "aux clock %lld outside %lld..%lld", aux_clock, before, after);
+
+  STAGE ("semaphores");
+  /* Semaphores between this core and an aux thread.  */
+  sem_init (&ping, 0, 0);
+  sem_init (&pong, 0, 0);
+  t0 = now_ns ();
+  make (&t[0], ponger, NULL);
+  for (int i = 0; i < ROUNDS; i++)
+    {
+      sem_post (&ping);
+      sem_wait (&pong);
+    }
+  pthread_join (t[0], NULL);
+  printf ("semaphores: %d round trips with an aux thread, %lld us each\n", ROUNDS, (now_ns () - t0) / 1000 / ROUNDS);
+  CHECK (1, "semaphore ping-pong finished");
+
+  STAGE ("errno");
+  /* errno, __thread and keys in 3 aux threads and this one.  */
+  pthread_key_create (&key, NULL);
+  errno_go = 0;
+  for (int i = 0; i < 3; i++)
+    make (&t[i], errno_thread, (void *) (i + 1));
+  {
+    long long until = now_ns () + 10000000;	/* not usleep: see "sleep0" */
+    while (now_ns () < until)
+      sched_yield ();
+  }
+  errno_go = 1;
+  int ebad = (int) errno_thread ((void *) 77);
+  for (int i = 0; i < 3; i++)
+    {
+      pthread_join (t[i], &r);
+      ebad += (int) r;
+    }
+  CHECK (ebad == 0, "errno/__thread/keys: %d wrong", ebad);
+
+  STAGE ("files");
+  /* stdio and files from 3 aux threads at once.  */
+  for (int i = 0; i < 3; i++)
+    make (&t[i], files, (void *) i);
+  int fbad = 0;
+  for (int i = 0; i < 3; i++)
+    {
+      pthread_join (t[i], &r);
+      fbad += (int) r;
+    }
+  CHECK (fbad == 0, "files from aux threads: %d wrong", fbad);
+
+  STAGE ("detached");
+  /* 200 detached aux threads (MWC has room for 63 at once: the ended
+     ones must be given back).  */
+  pthread_attr_t da = aux_attr;
+  pthread_attr_setdetachstate (&da, PTHREAD_CREATE_DETACHED);
+  int dmade = 0;
+  for (int i = 0; i < 200; i++)
+    {
+      pthread_t d;
+      if (pthread_create (&d, &da, detached, NULL) == 0)
+	dmade++;
+      if (i % 20 == 19)
+	usleep (20000);
+    }
+  for (int i = 0; i < 100 && detached_ran < dmade; i++)
+    usleep (10000);
+  CHECK (dmade == 200 && detached_ran == 200, "detached: %d made, %d ran", dmade, detached_ran);
+
+  STAGE ("sysconf");
+  /* sysconf.  */
+  printf ("sysconf (_SC_NPROCESSORS_ONLN): %ld\n", sysconf (_SC_NPROCESSORS_ONLN));
+ done:
+
+  printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+  __ul_mwc_trace ("test returns", checks, fails);
+  return fails != 0;
+}
