@@ -1477,3 +1477,26 @@ __ul_mwc_processors (void)
 }
 
 #endif
+
+/* P21 (UpCall 6, SVC mode, the program paged in): whether THREAD is the
+   core-0 idle thread; whether an aux thread is in a SWI forwarded to core
+   0 (MWC states 6 and 7), which could be the one making the UpCall.  */
+int
+__ul_mwc_is_idle (pthread_t thread)
+{
+  return __ul_mwc_on && thread == rt.idle;
+}
+
+int
+__ul_mwc_forwarding (void)
+{
+  if (!__ul_mwc_on)
+    return 0;
+  for (pthread_t t = aux_list; t; t = t->mwc_next)
+    {
+      volatile int *st = t->mwc_state;
+      if (st != NULL && (*st == 6 || *st == 7))
+	return 1;
+    }
+  return 0;
+}

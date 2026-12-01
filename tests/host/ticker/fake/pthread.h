@@ -31,6 +31,8 @@ extern void __pthread_ticker_recheck (void);
 extern void __pthread_ticker_fini (void);
 extern int __pthread_ticker_owner (void);
 extern void __pthread_ticker_write_stats (void);
+extern void __ul_upcall6_on (void);
+extern void __ul_upcall6_off (void);
 extern void __pthread_start_ticker (void);
 extern void __pthread_stop_ticker (void);
 #endif

@@ -172,6 +172,10 @@ __pthread_context_switch (void)
 	 scheduled anyway; the test now checks 'suspended' too.  */
       if (__pthread_running_thread->suspended)
 	continue;
+      /* 2026 (P21): a thread left out for a GPU wait (UpCall 6) runs again
+	 by itself: like a timed wait, it's no deadlock.  */
+      if (__pthread_running_thread->upcall_word != NULL)
+	iter = 0;
 
       if (__pthread_running_thread->state == STATE_COND_TIMED_WAIT)
         {
@@ -219,7 +223,8 @@ __pthread_context_switch (void)
 
     }
   while (__pthread_running_thread->state < STATE_RUNNING
-	 || __pthread_running_thread->suspended);
+	 || __pthread_running_thread->suspended
+	 || __ul_upcall6_waiting (__pthread_running_thread));
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   if (locked)

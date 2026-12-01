@@ -81,6 +81,8 @@ __pthread_new_node (pthread_t node)
   node->mwc_exited = 0;
   node->mwc_zombie = 0;
   node->mwc_deadline = 0;
+  node->upcall_word = NULL;
+  node->upcall_until = 0;
   node->cleanupfns = NULL;
   node->state = STATE_RUNNING;
   /* 2026: these were left uninitialised, so pthread_getschedparam

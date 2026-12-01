@@ -232,6 +232,7 @@ __pthread_start_ticker (void)
   busy++;
   set_filters (b, current_task ());
   ticker_on (b);
+  __ul_upcall6_on ();		/* (P21) */
   if (first_start_handle == -1)
     first_start_handle = filters_for;
   starts++;
@@ -248,6 +249,7 @@ __pthread_stop_ticker (void)
     return;
 
   busy++;
+  __ul_upcall6_off ();		/* (P21) */
   set_filters (b, 0);
   ticker_off (b);
   busy--;

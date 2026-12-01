@@ -137,6 +137,10 @@ extern uint64_t __ul_mwc_deadline_ticks (clockid_t clock_id,
 					 const struct timespec *abstime);
 extern int __ul_mwc_timed_out (pthread_t thread);
 
+/* P21: for the UpCall 6 handler (pthread/upcall6.c).  */
+extern int __ul_mwc_is_idle (pthread_t thread);
+extern int __ul_mwc_forwarding (void);
+
 /* exit (1) / _exit (2) and signals on aux threads, done by core 0.  */
 extern void __ul_mwc_exit_if_aux (int how, int status);
 extern int __ul_mwc_forward_signal (int sig);

@@ -682,10 +682,12 @@ pthread_src = \
 	pthread/sem.c \
 	pthread/testcancel.c \
 	pthread/ticker.c \
+	pthread/upcall6.c \
 	pthread/_context.s \
 	pthread/_exit.s \
 	pthread/_ints.s \
-	pthread/_yield.s
+	pthread/_yield.s \
+	pthread/_upcall6.s
 endif
 
 if UNIXLIB_BUILDING_SCL

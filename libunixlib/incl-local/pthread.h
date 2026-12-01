@@ -151,6 +151,13 @@ struct __pthread_thread
      every other wait that sets condtimeout.  Added at the end: nothing in
      assembler refers to it.  */
   unsigned long long mwc_deadline;
+
+  /* 2026 (P21): set by the UpCall 6 handler (pthread/upcall6.c) when this
+     core-0 thread left a GPU wait so other threads could run: the
+     switcher doesn't run it again until *upcall_word is non-zero or
+     clock () passes upcall_until.  NULL otherwise.  Added at the end.  */
+  volatile unsigned int *upcall_word;
+  clock_t upcall_until;
 };
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */
@@ -282,6 +289,13 @@ extern void __pthread_ticker_recheck (void);
 extern void __pthread_ticker_fini (void);
 extern int __pthread_ticker_owner (void);
 extern void __pthread_ticker_write_stats (void);
+
+/* pthread/upcall6.c (2026, P21): UpCall 6 for GPU waits.  */
+extern int __ul_upcall6_waiting (pthread_t __t);
+extern void __ul_upcall6_on (void);
+extern void __ul_upcall6_off (void);
+extern void __ul_upcall6_counts (unsigned int *__calls,
+				 unsigned int *__claims);
 
 /* The ticker routines in _context.s (internal/ticker.s), copied into
    ticker_code at start-up when SharedUnixLibrary can't run them.  */

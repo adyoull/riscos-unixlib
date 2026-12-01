@@ -44,6 +44,12 @@ __pthread_ticker_call (void *block, const void *routine)
   log_call (CALL, in);
 }
 
+/* P21's UpCall 6 handler goes on and off with the ticker: not tested here
+   (the Pi test UpCall6 does).  */
+static int upcall6_ons, upcall6_offs;
+void __ul_upcall6_on (void) { upcall6_ons++; }
+void __ul_upcall6_off (void) { upcall6_offs++; }
+
 /* Fake RISC OS state.  */
 static int have_mod, desktop, handle, version, fail_pre, fail_post;
 static char *env_stats;

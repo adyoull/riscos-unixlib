@@ -17,6 +17,7 @@ VERSION {
      __ul_self;
      __ul_mwc_*;
      __ul_bkl_*;
+     __ul_upcall6_*;
      __ul_jmp_restore;
      __ul_in_signal_handler;
      __ul_malloc_no_trim;
