@@ -1318,6 +1318,53 @@ times out only once resumed. **Verification.** Peer-reviewed. Pi test
 - **Pi 4, native RISC OS 5.31:** `LockKeys` passes (151 checks), including 4 threads' own `__thread` counters and a new thread's counter starting at 0.
 - **Startup order:** `__unixinit` (and with it `__pthread_prog_init`) runs before constructors, so `__thread` in a constructor works.
 
+### P13. `errno` through `__errno_location ()`; the thread-identity helper (`include/errno.h`, new `stdlib/errno_location.c`, `stdlib/errno.c`, new `incl-local/internal/identity.h`, `pthread/self.c`, `include/unixlib/buildoptions.h`, `vscript`) - commit `8347d05`
+
+**Problem.** Preparation for MWC (MultiWorkerCores, the Multicore project), which will run some of a program's threads truly in parallel on the Pi's other cores. The interface is frozen at level 1: `Multicore/mwc/INTERFACE.md`, agreed in `UnixLib/handoffs/2026-11-30-unixlib-mwc-gate5-interface-reply.md` and the replies that followed. Two things in UnixLib assumed one core:
+- **`errno` was one global variable** (`extern int errno`), which the thread switcher saves and restores per thread. Threads running at the same time on different cores would share it.
+- **"Which thread am I"** was always the global `__pthread_running_thread`, which only core 0's switcher keeps.
+
+**Change.** Single-core behaviour is unchanged.
+- **`<errno.h>`:** `errno` is `(*__errno_location ())`, as in glibc; `extern int errno` is still declared.
+  - **On the program's own core** `__errno_location` returns the global `errno`, which the switcher still saves and restores per thread. So programs and libraries built with older headers (the toolchain's `libstdc++.a`, existing ports) use the global directly and keep working.
+  - **On another core** (MWC) it returns the thread's own `thread_errno`.
+  - SCL builds and the `__UNIXLIB_ERRNO_THREADED` option are unchanged; `__errno_location` is declared there too.
+- **`__ul_self ()`** (`pthread_self` uses it): the thread pointer from the register MWC names (`MWC_Info` r6), or `__pthread_running_thread` when that register reads 0, as it always does on the program's own core.
+  - The register: TPIDRURO natively; TPIDRURW under RISC OS on Linux, where Linux owns TPIDRURO.
+  - `__ul_mwc_tpreg` is -1 until MWC is found, and then neither register is read. Nothing sets it yet.
+- **Its own file:** `__errno_location` is in its own object, so a program that defines `int errno` itself still links statically. The review found that it didn't when they shared `errno.o`.
+- **New interface:** libtool 11:0:6.
+- **Not yet:** UnixLib's assembler `__set_errno` (`elf-macros.s`, `_signal.s`), and the error buffer that `__set_errno`/`__ul_seterr` write through `__pthread_running_thread`, still use core 0's globals. That is right on core 0, and is for the MWC work proper (gate 5).
+
+**Source compatibility.** As with glibc, a few constructs that worked with the old `#define errno errno` no longer compile:
+- `int errno = 0;`;
+- a file-scope `int *p = &errno;`;
+- a struct member called `errno`;
+- `::errno` in C++.
+
+`extern int errno;`, `&errno`, `errno++`, `#undef errno` (which gives the global) and `<cerrno>`/`std::errc` all still work.
+
+**Verification.**
+- **Peer-reviewed.** It found the static-link defect (now fixed), and asked for:
+  - the declaration in the threaded build option;
+  - the libtool bump;
+  - the `buildoptions.h` comment (it said GCC's maths builtins rely on `errno` being a variable; they don't);
+  - stronger tests.
+- **`make check` item 10:**
+  - `errno` compiles to a call to `__errno_location`;
+  - the library exports `__errno_location` and still the global `errno`;
+  - a program defining `int errno` links statically.
+- **Pi 4 (native RISC OS, ARMEABISupport 1.08): new test `ErrnoLoc`** (`errnotest.c`), 22 checks, PASS:
+  - a failing `open` sets ENOENT, seen by the macro and by the old global;
+  - `__errno_location` is the global;
+  - two preempted threads keep their own `errno` through 40 switches each;
+  - `pthread_self` in each thread is the id `pthread_create` gave;
+  - TPIDRURO and TPIDRURW both read 0 in user mode on core 0;
+  - with each register selected, the results are the same;
+  - with TPIDRURW set to the main thread (as MWC would), `__errno_location` is that thread's own `thread_errno` and `pthread_self` is unchanged;
+  - a call costs under 10 ns.
+- **Also pass:** `LockKeys`, `Clock`, `Strings`, `FirstTouch`, `Scan` and `Preempt`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
@@ -3071,13 +3118,14 @@ file:
 ### V1. Version number (`configure.ac`, `doc/UnixLib/Help`) - commits `d0bff5c`, `de2f01e`, `f9a1d48`, and the 5.0.3, 5.0.3.1, 5.0.3.2, 5.0.3.3, 5.0.3.4, 5.0.3.5, 5.0.3.6, 5.0.3.7, 5.0.3.8, 5.0.3.9, 5.0.3.10, 5.0.3.11, 5.0.3.12 and 5.0.3.13 release commits
 
 `AC_INIT` and the Help file say **5.0.3.13**. Releases continue UnixLib's own
-numbering from GCCSDK's 5.0. The libtool `-version-info` is `10:2:5`:
+numbering from GCCSDK's 5.0. The libtool `-version-info` is `11:0:6`:
 interfaces have been added (6:0:1 for 5.0.3.1; `getservbyname_r` and
 friends for 5.0.3.2, 7:0:2; P6's thread attribute functions for 5.0.3.4,
 8:0:3; 5.0.3.5 to 5.0.3.7 changed code only, 8:3:3;
 `__pthread_vfp_reclaim` for 5.0.3.8, 9:0:4; 5.0.3.9 and 5.0.3.10 changed
 code only, 9:1:4 and 9:2:4; `mkdtemp` for 5.0.3.11, 10:0:5; 5.0.3.12
-and 5.0.3.13 changed code only, 10:1:5 and 10:2:5) and none
+and 5.0.3.13-rc1 to rc3 changed code only, 10:1:5 and 10:2:5;
+`__errno_location` for 5.0.3.13-rc4, 11:0:6) and none
 removed, so the shared library's major
 version stays 5.
 

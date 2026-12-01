@@ -5,6 +5,17 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc4 (2026-12-01, pre-release, tag v5.0.3.13-rc4)
+
+5.0.3.13-rc3 plus P13. libtool `-version-info` 11:0:6 (a new interface). On the owner's Pi 4 (native RISC OS, ARMEABISupport 1.08): `ErrnoLoc` (new), `LockKeys`, `Clock`, `Strings`, `FirstTouch`, `Scan` and `Preempt` pass.
+
+- **`errno` goes through `__errno_location ()`, as in glibc (P13).**
+  - **Why:** preparation for MWC, which will run threads on the Pi's other cores. Nothing changes on a single core: it is still the one global `errno`, saved and restored per thread by the switcher.
+  - **Compatibility:** programs and libraries built with older headers keep working (they use the global).
+  - **Source changes, as with glibc:** `int errno = 0;`, a file-scope `&errno` initializer, a struct member called `errno` and `::errno` no longer compile; `extern int errno;` and `#undef errno` still do.
+- **`pthread_self` goes through a new identity helper**, ready for MWC's per-thread register. It's unchanged until MWC is found.
+- New `make check` item and Pi test `ErrnoLoc`.
+
 ## 5.0.3.13-rc3 (2026-11-30, pre-release, tag v5.0.3.13-rc3)
 
 5.0.3.13-rc2 plus H4: headers only, the library is unchanged. libtool `-version-info` 10:2:5.
