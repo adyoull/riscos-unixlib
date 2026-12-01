@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..117147d 100644
+index e887b17..e68eafc 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,6 +622,7 @@ netlib_src = \
@@ -50,7 +50,15 @@ index e887b17..117147d 100644
  	sound/DRender.s
  endif
  
-@@ -956,6 +962,7 @@ stdlib_src = \
+@@ -949,6 +955,7 @@ stdlib_src = \
+ 	stdlib/drand48.c \
+ 	stdlib/erand48.c \
+ 	stdlib/errno.c \
++	stdlib/errno_location.c \
+ 	stdlib/jrand48.c \
+ 	stdlib/labs.c \
+ 	stdlib/lcong48.c \
+@@ -956,6 +963,7 @@ stdlib_src = \
  	stdlib/ldiv.c \
  	stdlib/lldiv.c \
  	stdlib/lrand48.c \
@@ -58,7 +66,7 @@ index e887b17..117147d 100644
  	stdlib/mkstemp.c \
  	stdlib/mrand48.c \
  	stdlib/msort.c \
-@@ -1006,7 +1013,9 @@ if ARM_EABI
+@@ -1006,7 +1014,9 @@ if ARM_EABI
  string_src += \
  	string/_memcpymove-v7l.s \
  	string/_memset-v7l.s \
@@ -69,7 +77,7 @@ index e887b17..117147d 100644
  else
  string_src += \
  	string/_memcpy.s \
-@@ -1070,6 +1079,8 @@ else
+@@ -1070,6 +1080,8 @@ else
  sys_src += \
  	sys/mman.c
  endif
@@ -78,7 +86,7 @@ index e887b17..117147d 100644
  endif
  sys_src += \
  	sys/errlist.c
-@@ -1220,6 +1231,7 @@ unix_src = \
+@@ -1220,6 +1232,7 @@ unix_src = \
  	unix/ul_select.c \
  	unix/ul_setenv.c \
  	unix/stat.c \
@@ -86,7 +94,7 @@ index e887b17..117147d 100644
  	unix/statfs.c \
  	unix/sync.c \
  	unix/sysconf.c \
-@@ -1469,6 +1481,7 @@ nobase_noinst_HEADERS = \
+@@ -1469,6 +1482,7 @@ nobase_noinst_HEADERS = \
  	incl-local/internal/sigstate.h \
  	incl-local/internal/swiparams.h \
  	incl-local/internal/symlinks.h \
@@ -94,7 +102,7 @@ index e887b17..117147d 100644
  	incl-local/internal/tty.h \
  	incl-local/internal/unix.h \
  	incl-local/locale.h \
-@@ -1499,7 +1512,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
+@@ -1499,7 +1513,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
  	$(stdio_src) $(stdlib_src) $(string_src) $(sys_src) \
  	$(termios_src) $(time_src) $(unistd_src) $(unix_src) $(wchar_src)
  
@@ -112,11 +120,11 @@ index e887b17..117147d 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 10:2:5 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 11:0:6 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
-@@ -1553,7 +1579,7 @@ gcrt0.o: crt/gcrt0.s
+@@ -1553,7 +1580,7 @@ gcrt0.o: crt/gcrt0.s
  # SUL module ----------------
  
  # Build the SharedUnixLibrary module
@@ -125,7 +133,7 @@ index e887b17..117147d 100644
  
  sul.o: module/sul.s
  	$(CCASCOMPILE) -o sul.o -c `test -f 'module/sul.s' || echo '$(srcdir)/'`module/sul.s
-@@ -1564,6 +1590,14 @@ sul.o: module/sul.s
+@@ -1564,6 +1591,14 @@ sul.o: module/sul.s
  sul$(EXEEXT): sul.o
  	$(STRIP) -O binary -o sul$(EXEEXT) sul.o
  
@@ -782,6 +790,49 @@ index 0000000..34d2995
 +	blo	91b
 +	pop	{v1, lr}
 +.endm
+diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/identity.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/identity.h
+new file mode 100644
+index 0000000..f9d077a
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/identity.h
+@@ -0,0 +1,37 @@
++/* 2026 (P13): which thread is running, for threads that may run on
++   another core (MWC).  Copyright (c) 2026 UnixLib Developers.  */
++
++#ifndef __INTERNAL_IDENTITY_H
++#define __INTERNAL_IDENTITY_H
++
++#include <pthread.h>
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* stdlib/errno.c */
++extern int __ul_mwc_tpreg;
++extern pthread_t __ul_self (void);
++
++/* The thread pointer MWC set for a thread on another core, or NULL for
++   a thread on the program's own core (the register reads 0 there) or
++   when there's no MWC (the register isn't read at all).  */
++static inline pthread_t
++__ul_mwc_thread (void)
++{
++  int reg = __ul_mwc_tpreg;
++  pthread_t t;
++
++  if (reg < 0)
++    return NULL;
++  if (reg == 0)
++    __asm__ volatile ("mrc p15, 0, %0, c13, c0, 3" : "=r" (t));	/* TPIDRURO */
++  else
++    __asm__ volatile ("mrc p15, 0, %0, c13, c0, 2" : "=r" (t));	/* TPIDRURW */
++  return t;
++}
++#  define __ul_self_or_running() __ul_self ()
++#else
++#  define __ul_self() __pthread_running_thread
++#  define __ul_self_or_running() __pthread_running_thread
++#endif
++
++#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/neon.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/neon.h
 new file mode 100644
 index 0000000..3eae302
@@ -2018,6 +2069,34 @@ index 448b0ca..fea13d7 100644
  # ifndef _Mlong_double_
  #  define _Mlong_double_	long double
  # endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/errno.h b/gcc4/recipe/files/gcc/libunixlib/include/errno.h
+index c4ad90d..53a7a6e 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/errno.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/errno.h
+@@ -201,11 +201,22 @@ __BEGIN_DECLS
+ #    include <pthread.h>
+ #  endif
+ 
++extern int *__errno_location (void) __THROW __attribute__ ((__const__));
+ #  define errno (__pthread_running_thread->thread_errno)
+-#else
++#elif defined __TARGET_SCL__
+ /* Build options specify that errno should be global and not per-thread.  */
+ extern int errno;
+ #  define errno errno
++#else
++/* 2026 (P13): errno is reached through __errno_location (), as in glibc.
++   For the program's own threads on the core it starts on, that is the
++   global errno below, which the thread switcher saves and restores for
++   each thread, as before; programs built with older headers use that
++   global directly and keep working.  A thread run on another core (by
++   MWC) gets its own.  */
++extern int errno;
++extern int *__errno_location (void) __THROW __attribute__ ((__const__));
++#  define errno (*__errno_location ())
+ #endif
+ #define __errno errno
+ 
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/fcntl.h b/gcc4/recipe/files/gcc/libunixlib/include/fcntl.h
 index 95403c9..babf3e1 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/fcntl.h
@@ -2511,10 +2590,25 @@ index be382ba..19137f5 100644
  /* Return the number of bytes in a page.  This is the system's page size,
     which is not necessarily the same as the hardware page size.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/unixlib/buildoptions.h b/gcc4/recipe/files/gcc/libunixlib/include/unixlib/buildoptions.h
-index b53e525..a2d5c1d 100644
+index b53e525..827eb13 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/unixlib/buildoptions.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/unixlib/buildoptions.h
-@@ -61,7 +61,7 @@
+@@ -18,9 +18,11 @@
+ #endif
+ 
+ /* Set to 1 if we want 'errno' to be per-thread rather than a global
+-   variable.  It is currently inadvisable to set this option as many
+-   applications rely on 'errno' being a real variable rather than a
+-   macro.  GCC's builtin math functions also rely on this.  */
++   variable.  Leave at 0.  2026 (P13): with 0, <errno.h> makes errno
++   (*__errno_location ()), as glibc does; that is the global errno on the
++   program's own core (saved and restored per thread by the switcher, so
++   programs built with older headers keep working), and a thread's own
++   errno on another core (MWC).  */
+ #define __UNIXLIB_ERRNO_THREADED	0
+ 
+ /* Set to 1 if we want to support symlinks.  */
+@@ -61,7 +63,7 @@
  
  #endif /* __UNIXLIB_CHUNKED_STACK */
  
@@ -4695,6 +4789,29 @@ index f6fa1f3..641632c 100644
      return EINVAL;
  
    thread->__policy = policy;
+diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/self.c b/gcc4/recipe/files/gcc/libunixlib/pthread/self.c
+index 5119f7e..1d61de3 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/pthread/self.c
++++ b/gcc4/recipe/files/gcc/libunixlib/pthread/self.c
+@@ -1,11 +1,15 @@
+ /* Written by Martin Piper and Alex Waugh.
+-   Copyright (c) 2002, 2003, 2004, 2005, 2006 UnixLib Developers.  */
++   Copyright (c) 2002, 2003, 2004, 2005, 2006, 2026 UnixLib Developers.  */
+ 
+ #include <pthread.h>
+ 
+-/* Return the thread id of the currently running thread */
++#include <internal/identity.h>
++
++/* Return the thread id of the currently running thread.  2026 (P13):
++   through __ul_self (), so a thread on another core (MWC) gets its own;
++   the same as before on the program's own core.  */
+ pthread_t
+ pthread_self (void)
+ {
+-  return __pthread_running_thread;
++  return __ul_self ();
+ }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c b/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
 index 68da1bb..1a682ad 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
@@ -8587,6 +8704,80 @@ index 79e92bd..5b53d27 100644
 +  atexit (__run_fini_array);
 +}
 +#endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/errno.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/errno.c
+index c11defb..81681f9 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/stdlib/errno.c
++++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/errno.c
+@@ -3,7 +3,15 @@
+ 
+ #include <errno.h>
+ 
++#undef errno
++
+ #if !__UNIXLIB_ERRNO_THREADED
++/* The program's errno for every thread on the core it starts on: the
++   thread switcher saves it in the thread's thread_errno when it switches
++   the thread out, and puts it back when it switches the thread in.
++   Programs built with headers before 5.0.3.13 read and write it
++   directly.  2026 (P13): alone in this file, so a program that defines
++   its own 'int errno' still links statically (the library's
++   __errno_location, in errno_location.c, then returns the program's).  */
+ int errno;
+ #endif
+-
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/errno_location.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/errno_location.c
+new file mode 100644
+index 0000000..c987ea3
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/errno_location.c
+@@ -0,0 +1,47 @@
++/* __errno_location () and the identity helper (2026, P13).
++   Copyright (c) 2026 UnixLib Developers.  */
++
++#include <errno.h>
++#include <pthread.h>
++
++#include <internal/identity.h>
++
++#undef errno
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* Which register MWC puts a thread's __pthread_thread pointer in
++   (MWC_Info r6: 0 TPIDRURO, 1 TPIDRURW), or -1 when no thread runs on
++   another core.  Until MWC is found it stays -1, and nothing reads either
++   register: under RISC OS on Linux, Linux keeps its own pointer in
++   TPIDRURO.  Must be set (with a barrier) before any thread runs on
++   another core.  */
++int __ul_mwc_tpreg = -1;
++
++/* The calling thread's pthread_t: from MWC's register on another core,
++   or __pthread_running_thread on the program's own core (where the
++   register reads 0).  */
++pthread_t
++__ul_self (void)
++{
++  pthread_t t = __ul_mwc_thread ();
++  return t ? t : __pthread_running_thread;
++}
++#endif
++
++/* Where errno is for the calling thread: the global errno on the
++   program's own core (the switcher saves and restores it per thread), a
++   thread's own thread_errno on another core.  */
++int *
++__errno_location (void)
++{
++#if __UNIXLIB_ERRNO_THREADED
++  return &__ul_self_or_running ()->thread_errno;
++#else
++#  if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  pthread_t t = __ul_mwc_thread ();
++  if (t)
++    return &t->thread_errno;
++#  endif
++  return &errno;
++#endif
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/mkdtemp.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/mkdtemp.c
 new file mode 100644
 index 0000000..291723d
@@ -13396,21 +13587,23 @@ index 7f47f19..68f802f 100644
    __env_riscos ();
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..742b408 100644
+index 606421f..99cfef7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,10 @@ VERSION {
+@@ -5,6 +5,12 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
 +     __ul_neon*;
 +     __ul_monotonic_res_ns;
++     __ul_mwc_tpreg;
++     __ul_self;
 +     __pthread_cancel_for_emutls;
 +     __pthread_emutls_needs;
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +20,19 @@ VERSION {
+@@ -16,12 +22,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -13430,7 +13623,7 @@ index 606421f..742b408 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +137,11 @@ VERSION {
+@@ -126,6 +139,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -13442,7 +13635,7 @@ index 606421f..742b408 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +153,9 @@ VERSION {
+@@ -137,6 +155,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
