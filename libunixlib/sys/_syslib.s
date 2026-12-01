@@ -121,12 +121,32 @@ __main:
 
 	@ __ul_global.unixlib_cli = pointer to command line
 	STR	a1, [ip, #GBL_UNIXLIB_CLI]
+	MOV	a4, a1
 	@ __ul_memory.appspace_himem = permitted RAM limit
 	STR	a2, [fp, #MEM_APPSPACE_HIMEM]
 
 	LDMIA	a3, {a1, a2}			@ Get time
 	STR	a1, [ip, #GBL_TIME_LOW]		@ __ul_global.time (low word)
 	STR	a2, [ip, #GBL_TIME_HIGH]	@ __ul_global.time (high word)
+
+	@ 2026: copy the command line now, and use the copy.  OS_GetEnv's
+	@ string is the OS's, and can change before __unixinit reads it
+	@ (another task's command, while this one is in a TaskWindow):
+	@ seen as "Cannot open @ for I/O redirection" (Multicore, with
+	@ FFmpeg run from an Obey file in a TaskWindow).  Up to a control
+	@ character, at most 1023 characters.
+	LDR	a1, .Lcli_copy			@ =__ul_cli_copy
+ PICEQ "LDR	a1, [v4, a1]"
+	STR	a1, [ip, #GBL_UNIXLIB_CLI]
+	MOV	a2, #1024
+0:	SUBS	a2, a2, #1
+	BEQ	1f
+	LDRB	a3, [a4], #1
+	CMP	a3, #' '
+	STRBHS	a3, [a1], #1
+	BHS	0b
+1:	MOV	a3, #0
+	STRB	a3, [a1]
 
 	@ RISC OS for Linux runs RISC OS in a Linux user-mode process, and
 	@ does privileged operations (mode changes, SPSR, the USR register
@@ -763,6 +783,8 @@ no_init_array:
 #ifndef PIC
 	WORD	_DYNAMIC		@ offset 36 (weak: 0 in a static program)
 #endif
+.Lcli_copy:
+	WORD	__ul_cli_copy
 
 no_main_routine:
 	.asciz	"There is no main function"
@@ -1594,6 +1616,12 @@ __calling_environment:
 crt1_data:
 	.space	4
 	DECLARE_OBJECT crt1_data
+
+	@ 2026: the command line, copied at start-up (see __main).
+	.global	__ul_cli_copy
+__ul_cli_copy:
+	.space	1024
+	DECLARE_OBJECT __ul_cli_copy
 
 	.data
 	.balign 4

@@ -6,6 +6,7 @@ VERSION {
 
     local:
      __ul_neon*;
+     __ul_cli_copy;
      __ul_monotonic_res_ns;
      __ul_mwc_tpreg;
      __ul_mwc;
