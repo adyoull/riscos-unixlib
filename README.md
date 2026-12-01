@@ -144,10 +144,14 @@ module for RISC OS users (see its ReadMe).
 - Wide characters: `wchar_t` is 32-bit unsigned; `wprintf`, `fwprintf`,
   `swscanf`, `fgetws`/`fputws` and the other wide stdio functions are
   declared but not in the library (`swprintf` is).
-- Threads on other cores (MWC, from 5.0.3.13): give the program a fixed
+- Threads on other cores (MWC 0.02 or later, from 5.0.3.13-rc8): ask with
+  `pthread_attr_setmwc_np (&attr, 1)` for a thread, or set `UnixLib$MWC`
+  to 1 for every thread the program makes. Give the program a fixed
   WimpSlot and reserve its heap up front, so its memory rarely changes
   size; give worker threads a modest stack with `pthread_attr_setstacksize`
-  (it's in RAM for the thread's life; 1 MB by default).
+  (it's in RAM for the thread's life; 1 MB by default). Such threads get
+  no signals (one they raise goes to the program's own core), can't be
+  cancelled asynchronously, and must call SWIs from ARM code, X forms.
 - Thread priorities and real-time policies aren't supported:
   `sched_get_priority_min`/`max` return 0 and `pthread_setschedparam` refuses
   SCHED_FIFO/SCHED_RR with ENOTSUP.

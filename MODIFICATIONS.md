@@ -1467,6 +1467,72 @@ UnixLib's thread stacks come from `ARMEABISupport_StackOp`, which maps only the 
   - 200 threads with 8 MB stacks are made and given back in turn.
 - **Also pass:** `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch`.
 
+### P17. Gate 5: threads asked for MWC run on the other cores (new `pthread/mwcrun.c`; `pthread/_ints.s`, `_yield.s`, `create.c`, `exit.c`, `join.c`, `detach.c`, `lock.c`, `cond.c`, `sem.c`, `mutex.c`, `context.c`, `pthinit.c`, `newnode.c`, `np.c`, `heldwait.c`, `testcancel.c`; `sys/_jmp.s`, `sys/exec.c`, `sys/vfork.c`; `unix/unix.c`, `unix/sysconf.c`; `signal/post.c`, `signal/sleep.c`; `time/clock.c`, `time/clk_gettime.c`; `stdlib/alloc.c`; `incl-local/pthread.h`, `incl-local/internal/mwc.h`; `vscript`) - commit `abbf8fd`
+
+**Problem.** P13–P16 prepared for threads on the Pi's other cores under Multicore's MWC module (`Multicore/mwc/INTERFACE.md`, level 1), but every thread still ran on the program's own core.
+
+**Change.** A thread asked for MWC (`pthread_attr_setmwc_np`, or `UnixLib$MWC=1`), with MWC 0.02 or later loaded, is made with `MWC_ThreadCreate` on its `mmap` stack (P16). It runs on a worker core: an "aux" thread. Threads on the program's own core ("core 0") are scheduled as before.
+- **The big lock.** UnixLib's critical regions hold thread switching off (`__pthread_disable_ints`, `PTHREAD_UNSAFE`). Once the first aux thread is made (`__ul_mwc_on`), the same calls also take one recursive cross-core lock, so all of UnixLib's ~300 lock sites stay correct.
+  - Aux threads wait for it with `MWC_FutexWait`.
+  - Core-0 threads spin in user mode, with IRQs on and a SWI now and then, so MWC's callback can run an aux thread's SWI meanwhile. They share one owner token: while one holds it, the switcher is held off.
+  - On core 0 the lock is let go of when the switcher's semaphore falls below the depth at which it was taken. Signal code that raises the semaphore directly (in SVC mode, where the lock isn't taken) is covered by `PTHREAD_UNSAFE` then taking its own level (review).
+  - `setjmp`/`longjmp` keep an aux thread's own hold depth and leave core 0's globals alone.
+- **Identity.** Library code reads the running thread through `__pthread_running_thread`, now a macro: TPIDRURO on an aux thread, the switcher's variable on core 0 (the files that set it define `__UL_RAW_RUNNING_THREAD`). So `errno`, keys, `__thread`, cancellation and the error buffer are per thread on aux threads too.
+- **Waits.**
+  - A blocked aux thread futex-waits on its own `state` word, and whoever makes it runnable wakes it (`__pthread_wake`, `__pthread_block`). This covers mutexes, condition variables, semaphores and join.
+  - Timed waits use MWC deadlines in counter ticks.
+  - A core-0 waiter yields as before.
+- **The idle thread.** A hidden core-0 thread keeps the switcher from running out of threads while core-0 threads wait for aux threads. It is also where core 0:
+  - reports faults (`MWC_SetFaultWord`): a line naming the thread, the fault, pc and address, then SIGSEGV or SIGILL;
+  - acts on `exit`/`_exit` and signals raised on aux threads (forwarded: neither can run there);
+  - frees ended detached aux threads.
+- **Time.** On aux threads the monotonic clock and `clock ()` come from CNTVCT, mapped once at the first aux thread (`MWC_ReadCounter` with UnixLib's own clock; `MWC_Info`'s anchor for centiseconds). `nanosleep`, `usleep` and `sleep` are `MWC_FutexWait` deadlines.
+- **Join and detach.** Join waits for MWC's state word (finished, killed or faulted: 3–5; 6 and 7 are a thread in a SWI, still alive), then frees MWC's record and unmaps the stack (safe once the thread has ended: the kernel's TLB maintenance is inner shareable, MWC confirmed).
+- **Exit, exec and vfork.**
+  - `MWC_TaskExit` is called before anything an aux thread could use goes: at exit and before exec.
+  - `MWC_Park`, with the big lock taken, and `MWC_Resume` around `vfork`/`system`. The child neither makes aux threads nor ends the parent's.
+  - The main thread calling `pthread_exit` while aux threads run waits, on its own stack, and ends the program when they have all ended. Ending it on another thread's stack crashed in SharedUnixLibrary's exit, which frees that stack.
+- **Also fixed** (would have bitten core-0 threads too): exit from a thread other than the main one, after the main thread had called `pthread_exit`, switched to the main thread's destroyed VFP context and failed over and over. It now makes a fresh context in static memory.
+- **Heap.** No trimming in `free` once aux threads exist (agreed with MWC). `sysconf (_SC_NPROCESSORS_ONLN)` is workers + 1 with `UnixLib$MWC=1` (`UnixLib$Processors` still wins).
+- **MWC's worker SWIs** (ThreadExit, FutexWait, FutexWake, Yield) are called through `OS_CallASWIR12` with the number from `MWC_Info`'s chunk, so no number is built in. That needs MWC 0.02: 0.01 forwarded `OS_CallASWIR12` to core 0 with the wrong r12, which looped there and hung the machine. With 0.01, MWC isn't used.
+- **Limits.**
+  - No signal delivery on aux threads.
+  - Cancellation is deferred only, at cancellation points.
+  - `pthread_suspend_thread` and `pthread_get_thread_registers` give ENOTSUP for an aux thread.
+  - A thread made from an aux thread is always an aux thread (EAGAIN if MWC is full).
+  - At most 63 aux threads at once (MWC); beyond that, from core 0, an ordinary thread.
+- **Test builds:** `UnixLib$MWCTrace` set to a file name makes core 0 append a line at each MWC step (opened and closed each time, so it survives a hang).
+- **Programs that don't ask for MWC are unchanged:** `__ul_mwc_on` stays 0, and the hold calls take their old paths after one extra load.
+
+**Verification.**
+- **Peer-reviewed** (findings fixed):
+  - the new fields weren't initialised for ordinary threads (that would have affected every program);
+  - signal-path and `longjmp` locking;
+  - missing barriers;
+  - a fault lost to a join;
+  - the ticker stopping under the idle thread;
+  - and others.
+- **MWC bugs found here and fixed in MWC 0.02:** the `OS_CallASWIR12` forwarding, and core-0 SWIs changing r1–r3.
+- **Pi 4 with MWC 0.02: `MWCRun`** (`mwcruntest`), all 12 steps, 16 checks, PASS:
+  - identity;
+  - 3 aux threads in parallel ×1.8–1.9;
+  - 100,000 mutex increments by 5 threads (70–86 ms);
+  - 100,000 malloc/free by 5 threads;
+  - condition variables between aux and core-0 threads;
+  - timed waits and sleeping on aux threads;
+  - an aux thread's clock agrees with core 0's;
+  - 2,000 semaphore round trips (11–12 µs each);
+  - `errno`, `__thread` and keys per thread;
+  - stdio and files from 3 aux threads at once;
+  - 200 detached aux threads (more than MWC's 63 at once).
+- **`MWCModes`, all as expected:**
+  - `system ()` with aux threads parked and running on afterwards;
+  - the main thread's `pthread_exit` (the program ends after the aux threads, exit code 0);
+  - `usleep` on core 0 (SIGALRM) while aux threads use the lock;
+  - `exit (3)` from an aux thread (exit code 3);
+  - a guard-page fault reported and ending the program with SIGSEGV.
+- **Also pass:** `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt`, `FirstTouch`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

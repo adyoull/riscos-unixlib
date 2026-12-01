@@ -5,6 +5,18 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc8 (2026-12-01, pre-release, tag v5.0.3.13-rc8)
+
+5.0.3.13-rc7 plus P17. libtool `-version-info` 11:0:6. On the owner's Pi 4 with MWC 0.02 loaded: `MWCRun` and `MWCModes` (new), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **Gate 5: a thread asked for MWC now runs on another core (P17).** Ask with `pthread_attr_setmwc_np`, or `UnixLib$MWC=1`. It needs MWC 0.02 or later; without it, every thread runs on the program's own core as before.
+  - **What works there:** mutexes, condition variables, semaphores, join and detach, `errno`, keys and `__thread`, malloc, stdio and files, the clock and sleeping.
+  - **Exit, exec, `system ()` and faults** are handled on the program's own core.
+  - **Measured:** 3 threads ran ×1.9 faster on the workers.
+  - **Programs that don't ask are unchanged.**
+- **Fixed:** a program whose main thread called `pthread_exit` could fail to exit when another thread ended it (it switched to the main thread's destroyed VFP context).
+- New Pi tests `MWCRun` and `MWCModes`; `MWCStack` updated.
+
 ## 5.0.3.13-rc7 (2026-12-01, pre-release, tag v5.0.3.13-rc7)
 
 5.0.3.13-rc6 plus P16. libtool `-version-info` 11:0:6. On the owner's Pi 4 with MWC 0.01 loaded: `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
