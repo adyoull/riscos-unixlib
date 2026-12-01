@@ -842,10 +842,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..ed712ad
+index 0000000..1548aed
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,69 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -897,6 +897,20 @@ index 0000000..ed712ad
 +/* Whether a thread made with ATTR (or NULL) would run on another core:
 +   asked for (the attribute, or UnixLib$MWC) and MWC present.  */
 +extern int __pthread_mwc_wanted (const pthread_attr_t *attr);
++
++/* 2026 (P15): map every page of the thread stack HANDLE (from
++   ARMEABISupport_StackOp) now, on this core, by loading a byte of each
++   from ARM code.  Returns the number of pages, or -1 if the stack's
++   bounds couldn't be read.
++   The whole stack is then in RAM (1 MB by default) for the thread's life.
++   If RAM runs out while mapping, ARMEABISupport's abort handler fails and
++   the program gets a data abort here, in pthread_create, rather than
++   EAGAIN (review): a "commit" StackOp from ARMEABISupport that returns an
++   error would fix that.
++   For gate 5, still lazily mapped: mmap pages given back with madvise
++   MADV_DONTNEED/MADV_FREE, and any other area mapped on first touch; aux
++   threads mustn't be the first to touch them.  */
++extern int __ul_commit_stack (void *handle);
 +
 +#endif
 +
@@ -4297,7 +4311,7 @@ index 4343190..d6728ec 100644
  #if ! __UNIXLIB_ERRNO_THREADED
    /* For a thread-based 'errno' we don't need this.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
-index 1315ba7..dd7b5f2 100644
+index 1315ba7..d6fe3d7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 @@ -12,12 +12,23 @@
@@ -4329,10 +4343,10 @@ index 1315ba7..dd7b5f2 100644
      gbl->pthread_system_running = 1;
  
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-+  /* 2026 (P14): whether this thread would run on another core (MWC):
-+     worked out, not used yet, so every thread still runs on this core.
-+     Gate 5 hands such threads to MWC here.  */
-+  (void) __pthread_mwc_wanted (attr);
++  /* 2026 (P14): whether this thread would run on another core (MWC).
++     So far only its stack is prepared for that (P15, below): every
++     thread still runs on this core.  Gate 5 hands such threads to MWC.  */
++  int mwc = __pthread_mwc_wanted (attr);
 +#endif
 +
    __pthread_disable_ints ();
@@ -4347,6 +4361,20 @@ index 1315ba7..dd7b5f2 100644
  
    __pthread_init_save_area (thread->saved_context);
  
+@@ -121,6 +139,13 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+ 				ARMEABISUPPORT_STACKOP_GET_BOUNDS,
+ 				thread->stack,
+ 				&thread->saved_context->r[13]);
++#  if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P15): a thread for another core gets its whole stack mapped
++     now, before anything can run it (MWC's rule: every page an aux
++     thread touches must already be mapped).  */
++  if (mwc)
++    (void) __ul_commit_stack (thread->stack);
++#  endif
+ #endif
+ 
+   /* Set the frame pointer to zero.  During stack backtraces, a frame
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/heldwait.c b/gcc4/recipe/files/gcc/libunixlib/pthread/heldwait.c
 new file mode 100644
 index 0000000..4758149
@@ -4628,10 +4656,10 @@ index b83909d..68fa274 100644
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
 new file mode 100644
-index 0000000..77be464
+index 0000000..346d910
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,151 @@
 +/* 2026 (P14): asking for threads on other cores (MWC).
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -4648,6 +4676,7 @@ index 0000000..77be464
 +#include <kernel.h>
 +
 +#include <internal/mwc.h>
++#include <internal/swiparams.h>
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +
@@ -4710,6 +4739,32 @@ index 0000000..77be464
 +      __ul_mwc.env_read = 1;
 +    }
 +  return __ul_mwc.env;
++}
++
++/* 2026 (P15): a thread on another core must find every page of its stack
++   mapped: ARMEABISupport maps a thread stack a page at a time, on the
++   first touch, by handling the abort on this core (and completes at most
++   60 bytes of the access, and gives the first load 0: M3, C10).  So the
++   whole stack is mapped here first.  A load, not a store: nothing on the
++   stack is changed (only the top page is in use yet).  */
++int
++__ul_commit_stack (void *handle)
++{
++  unsigned int lo, hi;
++  int pages = 0;
++
++  if (_swix (ARMEABISupport_StackOp, _INR(0,1) | _OUTR(1,2),
++	     ARMEABISUPPORT_STACKOP_GET_BOUNDS, handle, &lo, &hi) != NULL
++      || lo >= hi)
++    return -1;
++  for (unsigned int p = (hi - 1) & ~0xFFFu; p >= lo; p -= 0x1000)
++    {
++      (void) *(volatile const unsigned char *) p;
++      pages++;
++      if (p < 0x1000)
++	break;
++    }
++  return pages;
 +}
 +
 +int
@@ -13872,10 +13927,10 @@ index 7f47f19..68f802f 100644
    __env_riscos ();
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..4f0a7dc 100644
+index 606421f..f9f9ec7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,16 @@ VERSION {
+@@ -5,6 +5,17 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
@@ -13885,6 +13940,7 @@ index 606421f..4f0a7dc 100644
 +     __ul_mwc;
 +     __ul_mwc_detect;
 +     __ul_mwc_read_env;
++     __ul_commit_stack;
 +     __pthread_mwc_wanted;
 +     __ul_self;
 +     __pthread_cancel_for_emutls;
@@ -13892,7 +13948,7 @@ index 606421f..4f0a7dc 100644
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +26,19 @@ VERSION {
+@@ -16,12 +27,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -13912,7 +13968,7 @@ index 606421f..4f0a7dc 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +143,11 @@ VERSION {
+@@ -126,6 +144,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -13924,7 +13980,7 @@ index 606421f..4f0a7dc 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +159,9 @@ VERSION {
+@@ -137,6 +160,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
