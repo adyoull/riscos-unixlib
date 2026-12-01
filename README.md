@@ -15,7 +15,7 @@ changes, so every port links against the same library.
 
 AI (Anthropic's Claude) has been used as a coding assistant on this fork.
 
-**Version: UnixLib 5.0.3.13 (pre-release 5.0.3.13-rc6).** Base: UnixLib 5.0, `gcc4/recipe/files/gcc/libunixlib`
+**Version: UnixLib 5.0.3.13 (pre-release 5.0.3.13-rc7).** Base: UnixLib 5.0, `gcc4/recipe/files/gcc/libunixlib`
 from [jhamby/riscos-gccsdk](https://github.com/jhamby/riscos-gccsdk) at
 `64c6f81` (2023-08-11). The first commit is that copy, unchanged; every change
 after it is a separate commit.
@@ -144,6 +144,10 @@ module for RISC OS users (see its ReadMe).
 - Wide characters: `wchar_t` is 32-bit unsigned; `wprintf`, `fwprintf`,
   `swscanf`, `fgetws`/`fputws` and the other wide stdio functions are
   declared but not in the library (`swprintf` is).
+- Threads on other cores (MWC, from 5.0.3.13): give the program a fixed
+  WimpSlot and reserve its heap up front, so its memory rarely changes
+  size; give worker threads a modest stack with `pthread_attr_setstacksize`
+  (it's in RAM for the thread's life; 1 MB by default).
 - Thread priorities and real-time policies aren't supported:
   `sched_get_priority_min`/`max` return 0 and `pthread_setschedparam` refuses
   SCHED_FIFO/SCHED_RR with ENOTSUP.

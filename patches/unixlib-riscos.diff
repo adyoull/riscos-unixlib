@@ -842,10 +842,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..1548aed
+index 0000000..23ba372
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,82 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -898,10 +898,23 @@ index 0000000..1548aed
 +   asked for (the attribute, or UnixLib$MWC) and MWC present.  */
 +extern int __pthread_mwc_wanted (const pthread_attr_t *attr);
 +
++/* 2026 (P16): a stack for THREAD (its stack_size, plus a guard page) from
++   ARMEABISupport_MMapOp, mapped when it's made.  Returns 1 and sets
++   thread->mmap_stack and mmap_len; 0 if there isn't the memory; -1 if
++   the guard page couldn't be made (then nothing is kept: use an ordinary
++   stack, committed).  Only SWIs: no UnixLib lock is taken.  */
++extern int __ul_mwc_new_stack (pthread_t thread);
++
++/* Give back THREAD's mmap stack, if it has one (safe in the scheduler:
++   only a SWI).  */
++extern void __ul_mwc_free_stack (pthread_t thread);
++
 +/* 2026 (P15): map every page of the thread stack HANDLE (from
 +   ARMEABISupport_StackOp) now, on this core, by loading a byte of each
 +   from ARM code.  Returns the number of pages, or -1 if the stack's
 +   bounds couldn't be read.
++   Since P16 only a fall-back, for when an mmap stack's guard page can't
++   be made.
 +   The whole stack is then in RAM (1 MB by default) for the thread's life.
 +   If RAM runs out while mapping, ARMEABISupport's abort handler fails and
 +   the program gets a data abort here, in pthread_create, rather than
@@ -1683,10 +1696,10 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..1565065 100644
+index eed3e61..b140309 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-@@ -102,12 +102,25 @@ struct __pthread_thread
+@@ -102,12 +102,32 @@ struct __pthread_thread
    /* Is the thread suspended.  */
    unsigned int suspended : 1;
  
@@ -1709,10 +1722,17 @@ index eed3e61..1565065 100644
 +     its key list, so it reads it without holding switching off.  Added
 +     at the end: nothing in assembler refers to it.  */
 +  struct __pthread_key *key_cache;
++
++  /* 2026 (P16): a stack for a thread asked for another core (MWC), from
++     ARMEABISupport_MMapOp: mapped when it's made, with the lowest page
++     PROT_NONE as the guard; NULL for an ordinary stack (stack above).
++     Added at the end: nothing in assembler refers to them.  */
++  void *mmap_stack;
++  size_t mmap_len;
  };
  
  extern pthread_t __pthread_running_thread; /* Currently running thread */
-@@ -180,8 +193,41 @@ struct __pthread_callevery_block
+@@ -180,8 +200,41 @@ struct __pthread_callevery_block
    volatile int pthread_callback_semaphore; /* Prevent a callback being set
      whilst servicing another callback.  */
    char filter_name[20];
@@ -1754,7 +1774,7 @@ index eed3e61..1565065 100644
  extern pthread_t __pthread_thread_list; /* Linked list of all threads */
  
  /* Called once early in program initialisation */
-@@ -216,6 +262,11 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -216,6 +269,11 @@ extern stack_t __pthread_new_stack (pthread_t node);
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
  
@@ -4244,10 +4264,30 @@ index dc80526..ca60585 100644
  
    return pthread_mutex_lock (mutex);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..d6728ec 100644
+index 4343190..85788e4 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-@@ -89,6 +89,15 @@ __pthread_context_switch (void)
+@@ -12,6 +12,7 @@
+ #include <internal/os.h>
+ #include <internal/unix.h>
+ #include <internal/swiparams.h>
++#include <internal/mwc.h>
+ 
+ /* #define PTHREAD_DEBUG
+ #define PTHREAD_DEBUG_CONTEXT
+@@ -61,6 +62,11 @@ __pthread_cleanup_idle (pthread_t node)
+ #endif
+       node->stack = NULL;
+     }
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P16): a thread for another core's mmap stack (only a SWI, so
++     safe here in the scheduler).  */
++  __ul_mwc_free_stack (node);
++#endif
+ 
+   /* Free the node if it is detached.  If it is not detached, then we
+      cannot do anything until another thread joins with it.  */
+@@ -89,6 +95,15 @@ __pthread_context_switch (void)
    __pthread_running_thread->thread_errno = errno;
  #endif
  
@@ -4263,7 +4303,7 @@ index 4343190..d6728ec 100644
    pthread_t next = __pthread_running_thread->next;
  
    /* Loop around the list looking for a thread that is running.  */
-@@ -130,6 +139,10 @@ __pthread_context_switch (void)
+@@ -130,6 +145,10 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -4274,7 +4314,7 @@ index 4343190..d6728ec 100644
        if (__pthread_running_thread->suspended)
  	continue;
  
-@@ -137,9 +150,13 @@ __pthread_context_switch (void)
+@@ -137,9 +156,13 @@ __pthread_context_switch (void)
          {
            /* Check that the condition variable wait has not timed out */
            iter = 0; /* Prevent deadlock error ocurring if we are waiting */
@@ -4290,7 +4330,7 @@ index 4343190..d6728ec 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +174,9 @@ __pthread_context_switch (void)
+@@ -157,6 +180,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -4300,7 +4340,7 @@ index 4343190..d6728ec 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,7 +185,8 @@ __pthread_context_switch (void)
+@@ -165,7 +191,8 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -4311,7 +4351,7 @@ index 4343190..d6728ec 100644
  #if ! __UNIXLIB_ERRNO_THREADED
    /* For a thread-based 'errno' we don't need this.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
-index 1315ba7..d6fe3d7 100644
+index 1315ba7..fad4b80 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 @@ -12,12 +12,23 @@
@@ -4352,7 +4392,44 @@ index 1315ba7..d6fe3d7 100644
    __pthread_disable_ints ();
  
  #ifdef PTHREAD_DEBUG
-@@ -98,7 +116,7 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -73,9 +91,25 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+   thread->stack_size = attr ? attr->stacksize : PTHREAD_DEFAULT_MAX_STACK_SIZE;
+ #endif
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P16): a thread for another core gets a stack that is mapped
++     when it's made (mmap), so running out of memory gives EAGAIN here.
++     If its guard page can't be made, an ordinary stack, committed below
++     (P15).  */
++  int mmap_ok = mwc ? __ul_mwc_new_stack (thread) : -1;
++  if (mmap_ok < 0)
++    thread->stack = __pthread_new_stack (thread);
++#else
+   thread->stack = __pthread_new_stack (thread);
++#endif
+ 
+-  if (thread->saved_context == NULL || thread->stack == NULL)
++  if (thread->saved_context == NULL
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      || (thread->stack == NULL && thread->mmap_stack == NULL)
++#else
++      || thread->stack == NULL
++#endif
++      )
+     {
+ #if __UNIXLIB_CHUNKED_STACK
+       if (thread->stack != NULL)
+@@ -83,6 +117,9 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+ #else
+       if (thread->stack != 0)
+ 	_swix(ARMEABISupport_StackOp, _INR(0,1), ARMEABISUPPORT_STACKOP_FREE, thread->stack);
++#  if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      __ul_mwc_free_stack (thread);
++#  endif
+ #endif
+ 
+       if (thread->saved_context != NULL)
+@@ -98,7 +135,7 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
      }
  
    if (attr != NULL)
@@ -4361,15 +4438,27 @@ index 1315ba7..d6fe3d7 100644
  
    __pthread_init_save_area (thread->saved_context);
  
-@@ -121,6 +139,13 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -117,10 +154,25 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+   thread->saved_context->r[13] = (int)((char *)thread->stack
+ 				       + thread->stack_size);
+ #else
++#  if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  if (thread->mmap_stack != NULL)
++    /* 2026 (P16): the top of the mmap stack; it's all mapped already.  */
++    thread->saved_context->r[13] = (int) ((char *) thread->mmap_stack
++					  + thread->mmap_len);
++  else
++#  endif
+   _swix(ARMEABISupport_StackOp, _INR(0,1)|_OUT(2),
  				ARMEABISUPPORT_STACKOP_GET_BOUNDS,
  				thread->stack,
  				&thread->saved_context->r[13]);
 +#  if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-+  /* 2026 (P15): a thread for another core gets its whole stack mapped
-+     now, before anything can run it (MWC's rule: every page an aux
-+     thread touches must already be mapped).  */
-+  if (mwc)
++  /* 2026 (P15): a thread for another core whose stack came from the
++     ordinary allocator (P16's guard page couldn't be made) gets its whole
++     stack mapped now, before anything can run it (MWC's rule: every page
++     an aux thread touches must already be mapped).  */
++  if (mwc && thread->mmap_stack == NULL)
 +    (void) __ul_commit_stack (thread->stack);
 +#  endif
  #endif
@@ -4656,10 +4745,10 @@ index b83909d..68fa274 100644
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
 new file mode 100644
-index 0000000..346d910
+index 0000000..baeb249
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,208 @@
 +/* 2026 (P14): asking for threads on other cores (MWC).
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -4677,6 +4766,7 @@ index 0000000..346d910
 +
 +#include <internal/mwc.h>
 +#include <internal/swiparams.h>
++#include <sys/mman.h>
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +
@@ -4767,6 +4857,62 @@ index 0000000..346d910
 +  return pages;
 +}
 +
++/* 2026 (P16): a thread for another core gets its stack from
++   ARMEABISupport_MMapOp rather than ARMEABISupport's stack allocator:
++   the pages are mapped when the block is made (so there's nothing to
++   touch, and running out of memory is an error, so pthread_create can
++   give EAGAIN), and the lowest page is made PROT_NONE as the guard (a
++   stack overflow faults there, as with an ordinary stack).  The block's
++   contents are left as they come: a stack needs no zeroing.  */
++int
++__ul_mwc_new_stack (pthread_t thread)
++{
++  /* A size near 4 GB would wrap to one page (review).  */
++  if (thread->stack_size > (size_t) -1 - 0x2000)
++    return 0;
++  size_t len = ((thread->stack_size + 0xFFF) & ~(size_t) 0xFFF) + 0x1000;
++  void *p = NULL;
++
++  /* ARMEABISupport 1.08 leaves a phantom block in its allocator when MAP
++     fails for want of memory, and that dynamic area can then never be
++     freed (review; noted for Lee Noar).  So don't ask when the free pool
++     plainly hasn't got the pages: racy, but it keeps the failure rare.
++     Dynamic area 6 is the free pool.  */
++  int free_bytes;
++  if (_swix (OS_ReadDynamicArea, _IN(0) | _OUT(1), 6, &free_bytes) == NULL
++      && (unsigned int) free_bytes < len)
++    return 0;
++
++  if (_swix (ARMEABISupport_MMapOp, _INR(0,6) | _OUT(0),
++	     ARMEABISUPPORT_MMAPOP_MAP, 0, len, PROT_READ | PROT_WRITE,
++	     MAP_PRIVATE | MAP_ANON, -1, 0, &p) != NULL
++      || p == NULL)
++    return 0;
++  if (_swix (ARMEABISupport_MMapOp, _INR(0,3),
++	     ARMEABISUPPORT_MMAPOP_PROTECT, p, 0x1000, PROT_NONE) != NULL)
++    {
++      (void) _swix (ARMEABISupport_MMapOp, _INR(0,2),
++		    ARMEABISUPPORT_MMAPOP_UNMAP, p, len);
++      return -1;
++    }
++  thread->mmap_stack = p;
++  thread->mmap_len = len;
++  return 1;
++}
++
++void
++__ul_mwc_free_stack (pthread_t thread)
++{
++  if (thread->mmap_stack != NULL)
++    {
++      (void) _swix (ARMEABISupport_MMapOp, _INR(0,2),
++		    ARMEABISUPPORT_MMAPOP_UNMAP, thread->mmap_stack,
++		    thread->mmap_len);
++      thread->mmap_stack = NULL;
++      thread->mmap_len = 0;
++    }
++}
++
 +int
 +__pthread_mwc_wanted (const pthread_attr_t *attr)
 +{
@@ -4812,14 +4958,16 @@ index 0000000..346d910
 +  return 0;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-index 37f75aa..1542904 100644
+index 37f75aa..d9991b6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-@@ -69,13 +69,19 @@ __pthread_new_node (pthread_t node)
+@@ -69,13 +69,21 @@ __pthread_new_node (pthread_t node)
    node->next = NULL;
    node->stack = NULL;
    node->keys = NULL;
 +  node->key_cache = NULL;
++  node->mmap_stack = NULL;
++  node->mmap_len = 0;
    node->cleanupfns = NULL;
    node->state = STATE_RUNNING;
 +  /* 2026: these were left uninitialised, so pthread_getschedparam
@@ -4835,6 +4983,31 @@ index 37f75aa..1542904 100644
    node->joined = NULL;
    node->ret = NULL;
    node->mutex = NULL;
+diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/np.c b/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
+index b7d600e..6c8242d 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
++++ b/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
+@@ -41,6 +41,20 @@ pthread_getattr_np(pthread_t thread,
+   if (!thread || !attr)
+     return EINVAL;
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P16): a thread for another core's mmap stack: the guard page
++     is the lowest.  Both read once, so a clean-up in between can't mix
++     them (review).  */
++  void *mstack = *(void *volatile *) &thread->mmap_stack;
++  size_t mlen = *(volatile size_t *) &thread->mmap_len;
++  if (mstack != NULL && mlen > 0x1000)
++    {
++      attr->stackaddr = (char *) mstack + 0x1000;
++      attr->stacksize = mlen - 0x1000;
++      attr->guardsize = 0x1000;
++      return 0;
++    }
++#endif
+   if (!thread->stack)
+     return ESRCH;
+ 
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/once.c b/gcc4/recipe/files/gcc/libunixlib/pthread/once.c
 index 3c9205e..57666d7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/once.c
@@ -12197,7 +12370,7 @@ index 0000000..c1d8f1f
 +#endif
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c b/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c
-index 4290c5f..3616d7f 100644
+index 4290c5f..00a7903 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c
 @@ -12,6 +12,7 @@
@@ -12208,7 +12381,7 @@ index 4290c5f..3616d7f 100644
  
  /* #define DEBUG 1 */
  #ifdef DEBUG
-@@ -21,9 +22,46 @@
+@@ -21,9 +22,56 @@
  static int __saved_pthread_system_running;
  static const char *dde_prefix;
  
@@ -12232,11 +12405,21 @@ index 4290c5f..3616d7f 100644
 +  unsigned int base, top;
 +
 +  fork_stack_copy = NULL;
-+  if (_swix (ARMEABISupport_StackOp, _INR(0,1) | _OUT(1),
-+	     2 /* get stack */, sp, &handle)
-+      || _swix (ARMEABISupport_StackOp, _INR(0,1) | _OUTR(1,2),
-+		3 /* get bounds */, handle, &base, &top)
-+      || (unsigned int) sp < base || (unsigned int) sp > top)
++  pthread_t self = __pthread_running_thread;
++  if (self != NULL && self->mmap_stack != NULL
++      && (unsigned int) sp >= (unsigned int) self->mmap_stack
++      && (unsigned int) sp <= (unsigned int) self->mmap_stack + self->mmap_len)
++    {
++      /* 2026 (P16): a thread asked for another core (MWC) has an mmap
++	 stack, which ARMEABISupport's stack calls don't know (review).  */
++      base = (unsigned int) self->mmap_stack + 0x1000;
++      top = (unsigned int) self->mmap_stack + self->mmap_len;
++    }
++  else if (_swix (ARMEABISupport_StackOp, _INR(0,1) | _OUT(1),
++		  2 /* get stack */, sp, &handle)
++	   || _swix (ARMEABISupport_StackOp, _INR(0,1) | _OUTR(1,2),
++		     3 /* get bounds */, handle, &base, &top)
++	   || (unsigned int) sp < base || (unsigned int) sp > top)
 +    return 0;			/* not an ARMEABISupport stack: nothing to do */
 +  fork_stack_size = top - (unsigned int) sp;
 +  if (fork_stack_size == 0)
@@ -12256,7 +12439,7 @@ index 4290c5f..3616d7f 100644
  {
    struct ul_global *gbl = &__ul_global;
    struct __sul_process *sulproc = gbl->sulproc;
-@@ -51,6 +89,25 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
+@@ -51,6 +99,25 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
        __pthread_stop_ticker ();
      }
  
@@ -12282,7 +12465,7 @@ index 4290c5f..3616d7f 100644
    /* Save __ul_global.pthread_system_running, as the child process
       will always set it to 0 on exit.  */
    __saved_pthread_system_running = gbl->pthread_system_running;
-@@ -76,6 +133,15 @@ __fork_post (pid_t pid, int isfork)
+@@ -76,6 +143,15 @@ __fork_post (pid_t pid, int isfork)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -12298,7 +12481,7 @@ index 4290c5f..3616d7f 100644
    __env_unixlib ();
  
    gbl->pthread_system_running = __saved_pthread_system_running;
-@@ -98,6 +164,69 @@ __fork_post (pid_t pid, int isfork)
+@@ -98,6 +174,69 @@ __fork_post (pid_t pid, int isfork)
        /* There are now two processes sharing the dynamic area.  */
        __atomic_modify (&__dynamic_area_refcount, 1);
  
@@ -12368,7 +12551,7 @@ index 4290c5f..3616d7f 100644
        if (gbl->pthread_system_running)
          __pthread_atfork_callparentchild (0);
  
-@@ -109,6 +238,17 @@ __fork_post (pid_t pid, int isfork)
+@@ -109,6 +248,17 @@ __fork_post (pid_t pid, int isfork)
      {
        /* We are the parent (including the case when sul_fork failed).  */
  
@@ -12386,7 +12569,7 @@ index 4290c5f..3616d7f 100644
        /* Reset the DDEUtils' Prefix variable to the value before the fork,
           in case the child has changed it. */
        if (dde_prefix)
-@@ -145,6 +285,7 @@ __fork_post (pid_t pid, int isfork)
+@@ -145,6 +295,7 @@ __fork_post (pid_t pid, int isfork)
  		  /* FIXME: is getfd (1)->devicehandle valid ? I.e. no need for
  		     BADF (1) test ? */
  		  getfd (1)->devicehandle->handle = (void *) prev_fh_out;

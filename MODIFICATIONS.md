@@ -3301,7 +3301,7 @@ Outside `libunixlib/`, the repository has its own build and test kit:
 
 To report to Lee Noar.
 
-**Since P16, no longer needed by UnixLib:**  For threads on other cores, UnixLib maps a thread's whole stack by touching every page. If RAM runs out the abort handler fails and the program gets a data abort, not an error. A StackOp that claims and maps a stack's pages and returns an error (the code is already there under `NO_STACK_ABORT_HANDLER`) would let `pthread_create` return EAGAIN. To ask Lee Noar, with the other ARMEABISupport points below.
+**A "commit" stack operation (P15): no longer needed since P16.** P15 mapped a thread's whole ARMEABISupport stack by touching every page, and a StackOp that claimed and mapped the pages and returned an error would have let `pthread_create` give EAGAIN. Since P16 such threads use an `mmap` stack, and the commit is only a fall-back for when the guard page can't be made, so there's nothing to ask for here.
 
 **ARMEABISupport: the first load from a fresh stack page gets 0 (Pi 4,
 RISC OS 5.31, ARMEABISupport 1.08, 2026-11-26).** Pi test `TouchRead`:
