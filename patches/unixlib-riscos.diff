@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..5eccb54 100644
+index e887b17..f22d6ad 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,6 +622,7 @@ netlib_src = \
@@ -128,7 +128,7 @@ index e887b17..5eccb54 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 11:0:6 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 12:0:7 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
@@ -843,10 +843,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..cbff240
+index 0000000..3f1ce94
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,152 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -867,6 +867,11 @@ index 0000000..cbff240
 +#define __PTHREAD_ATTR_MWC      0x4D570000u	/* "MW" */
 +#define __PTHREAD_ATTR_HAS_MWC(ds) \
 +  (((unsigned int) (ds) & __PTHREAD_ATTR_MWC_MASK) == __PTHREAD_ATTR_MWC)
++/* 2026 (P18): pthread_attr_setmwc_np (attr, 0): not on another core,
++   whatever the program asked for every thread.  */
++#define __PTHREAD_ATTR_NOMWC    0x4D4E0000u	/* "MN" */
++#define __PTHREAD_ATTR_NO_MWC(ds) \
++  (((unsigned int) (ds) & __PTHREAD_ATTR_MWC_MASK) == __PTHREAD_ATTR_NOMWC)
 +
 +/* What MWC_Info said, once asked (pthread/mwc.c).  */
 +struct __ul_mwc
@@ -891,6 +896,9 @@ index 0000000..cbff240
 +   a name that doesn't exist).  Fills in __ul_mwc (asked and present, and
 +   what MWC_Info said); returns present.  Doesn't touch env.  */
 +extern int __ul_mwc_detect (const char *info_name);
++
++/* 2026 (P18): set by pthread_mwc_default_np.  */
++extern int __ul_mwc_program_default;
 +
 +/* Read UnixLib$MWC once (env, env_read); returns env.  */
 +extern int __ul_mwc_read_env (void);
@@ -948,6 +956,7 @@ index 0000000..cbff240
 +extern int __ul_mwc_join (pthread_t tojoin, void **status);
 +extern void __ul_mwc_main_waits (void) __attribute__ ((noreturn));
 +extern void __ul_mwc_detach (pthread_t thread);
++extern void __ul_mwc_set_name (pthread_t thread);
 +extern void __ul_mwc_reap (void);
 +
 +/* Waits: make THREAD runnable (hold taken); wait until made runnable
@@ -2382,7 +2391,7 @@ index 52312b1..aa5b711 100644
     instead of `double' and appending l to each function name.  */
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/pthread.h b/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
-index 6879876..91089e4 100644
+index 6879876..8005a82 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
 @@ -263,6 +263,27 @@ extern int pthread_attr_getstack(const pthread_attr_t *attr,
@@ -2413,22 +2422,28 @@ index 6879876..91089e4 100644
  /* Mutexes */
  
  /* Static default initialiser for a pthread_mutex_t */
-@@ -490,6 +511,14 @@ extern int pthread_getname_np (pthread_t thread_id,
+@@ -490,6 +511,20 @@ extern int pthread_getname_np (pthread_t thread_id,
  extern int pthread_getattr_np (pthread_t thread_id,
  			       pthread_attr_t *attr);
  
-+/* 2026 (P14): ask (ON 1) for a thread to run on another core under MWC
-+   (MultiWorkerCores), or not (ON 0, the default).  The system variable
-+   UnixLib$MWC set to 1 asks for every thread a program creates.  Both are
-+   ignored when MWC isn't loaded.  In 5.0.3.13 every thread still runs on
-+   the program's own core.  */
++/* 2026 (P14, P17, P18): ask (ON 1) for a thread to run on another core
++   under MWC (MultiWorkerCores), or insist that it doesn't (ON 0: from
++   5.0.3.13-rc9 this wins over the two program-wide requests below).  An
++   attribute where neither was set follows them:
++   - pthread_mwc_default_np (1), called by the program (before it makes
++     its threads), asks for every thread it then creates;
++   - the system variable UnixLib$MWC set to 1 does the same for every
++     program started while it's set (read once, at the first
++     pthread_create or sysconf (_SC_NPROCESSORS_ONLN)).
++   All are ignored when MWC (0.02 or later) isn't loaded.  */
 +extern int pthread_attr_setmwc_np (pthread_attr_t *attr, int on);
 +extern int pthread_attr_getmwc_np (const pthread_attr_t *attr, int *on);
++extern int pthread_mwc_default_np (int on);
 +
  #endif /* __USE_GNU */
  
  /*
-@@ -509,6 +538,11 @@ int
+@@ -509,6 +544,11 @@ int
  pthread_resume_thread(pthread_t thread);
  
  /* Return the registers for the given thread.  */
@@ -4231,10 +4246,10 @@ index 864aa87..1543f7a 100644
  	STR	a2, [a1, #8]
  	STR	a3, [a1, #12]	@ Save CPSR
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/attr.c b/gcc4/recipe/files/gcc/libunixlib/pthread/attr.c
-index d277b7b..31eeed3 100644
+index d277b7b..8b9dbd4 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/attr.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/attr.c
-@@ -5,6 +5,14 @@
+@@ -5,6 +5,21 @@
  #include <pthread.h>
  #include <errno.h>
  
@@ -4244,29 +4259,35 @@ index d277b7b..31eeed3 100644
 +#  define __PTHREAD_ATTR_MWC 0
 +#  define __PTHREAD_ATTR_MWC_MASK 0
 +#  define __PTHREAD_ATTR_HAS_MWC(ds) 0
++#  define __PTHREAD_ATTR_NO_MWC(ds) 0
 +#endif
++
++/* 2026 (P14, P18): the MWC flag pthread_attr_setmwc_np put there ("yes"
++   or an explicit "no"), or 0.  */
++#define MWC_FLAG(ds) \
++  ((__PTHREAD_ATTR_HAS_MWC (ds) || __PTHREAD_ATTR_NO_MWC (ds)) \
++   ? ((unsigned int) (ds) & __PTHREAD_ATTR_MWC_MASK) : 0)
 +
  /* Initialise a thread attributes object with default values */
  int
  pthread_attr_init (pthread_attr_t *attr)
-@@ -44,7 +52,9 @@ pthread_attr_setdetachstate (pthread_attr_t *attr, int detachstate)
+@@ -44,7 +59,8 @@ pthread_attr_setdetachstate (pthread_attr_t *attr, int detachstate)
    if (detachstate != PTHREAD_CREATE_DETACHED && detachstate != PTHREAD_CREATE_JOINABLE)
      return EINVAL;
  
 -  attr->detachstate = detachstate;
 +  /* 2026 (P14): keep pthread_attr_setmwc_np's flag.  */
-+  attr->detachstate = (__PTHREAD_ATTR_HAS_MWC (attr->detachstate)
-+		       ? __PTHREAD_ATTR_MWC : 0) | detachstate;
++  attr->detachstate = MWC_FLAG (attr->detachstate) | detachstate;
  
    return 0;
  }
-@@ -56,7 +66,10 @@ pthread_attr_getdetachstate (const pthread_attr_t *attr, int *detachstate)
+@@ -56,7 +72,10 @@ pthread_attr_getdetachstate (const pthread_attr_t *attr, int *detachstate)
    if (attr == NULL || detachstate == NULL)
      return EINVAL;
  
 -  *detachstate = attr->detachstate;
 +  /* 2026 (P14): without pthread_attr_setmwc_np's flag.  */
-+  *detachstate = __PTHREAD_ATTR_HAS_MWC (attr->detachstate)
++  *detachstate = MWC_FLAG (attr->detachstate)
 +		 ? (int) (attr->detachstate & ~__PTHREAD_ATTR_MWC_MASK)
 +		 : attr->detachstate;
  
@@ -5404,10 +5425,10 @@ index b83909d..c2f1b70 100644
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
 new file mode 100644
-index 0000000..baeb249
+index 0000000..cb1b5b6
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,235 @@
 +/* 2026 (P14): asking for threads on other cores (MWC).
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -5572,11 +5593,19 @@ index 0000000..baeb249
 +    }
 +}
 +
++/* 2026 (P18): pthread_mwc_default_np: every thread the program makes
++   asks for MWC unless its attribute says no.  */
++int __ul_mwc_program_default;
++#define program_default __ul_mwc_program_default
++
 +int
 +__pthread_mwc_wanted (const pthread_attr_t *attr)
 +{
-+  int want = __ul_mwc_read_env ()
-+	     || (attr != NULL && __PTHREAD_ATTR_HAS_MWC (attr->detachstate));
++  /* An explicit "no" wins (P18).  */
++  if (attr != NULL && __PTHREAD_ATTR_NO_MWC (attr->detachstate))
++    return 0;
++  int want = (attr != NULL && __PTHREAD_ATTR_HAS_MWC (attr->detachstate))
++	     || program_default || __ul_mwc_read_env ();
 +  if (!want)
 +    return 0;
 +  /* MWC is looked for only once something asks for it.  */
@@ -5596,10 +5625,29 @@ index 0000000..baeb249
 +    return EINVAL;
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  attr->detachstate = (attr->detachstate & ~__PTHREAD_ATTR_MWC_MASK)
-+		      | (on ? __PTHREAD_ATTR_MWC : 0);
++		      | (on ? __PTHREAD_ATTR_MWC : __PTHREAD_ATTR_NOMWC);
 +  return 0;
 +#else
 +  /* No MWC for this kind of program.  */
++  return on ? ENOTSUP : 0;
++#endif
++}
++
++/* 2026 (P18): ask (ON 1) for every thread the program creates from now
++   on to run on another core, except those whose attribute says no
++   (pthread_attr_setmwc_np (attr, 0)); ON 0 stops asking (UnixLib$MWC
++   still counts).  For a program that can't reach the attributes of the
++   threads its libraries make (a Wimp program using libavcodec, say),
++   without the global UnixLib$MWC.  Ignored when MWC isn't loaded.  */
++int
++pthread_mwc_default_np (int on)
++{
++  if (on != 0 && on != 1)
++    return EINVAL;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  program_default = on;
++  return 0;
++#else
 +  return on ? ENOTSUP : 0;
 +#endif
 +}
@@ -5618,10 +5666,10 @@ index 0000000..baeb249
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..7afbdd3
+index 0000000..37b9151
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,1241 @@
+@@ -0,0 +1,1285 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -5691,6 +5739,7 @@ index 0000000..7afbdd3
 +#define MWC_TaskExit     11
 +#define MWC_SetFaultWord 13
 +#define MWC_ReadCounter  14
++#define MWC_SetThreadName 17
 +
 +#define FUTEX_WOKEN    0
 +#define FUTEX_DIFFERED 1
@@ -6427,6 +6476,19 @@ index 0000000..7afbdd3
 +    }
 +}
 +
++/* MWC takes a name of at most 15 characters (level 3).  */
++static void
++short_name (char *out, const char *name)
++{
++  int i = 0;
++  while (i < 15 && name[i] >= ' ')
++    {
++      out[i] = name[i];
++      i++;
++    }
++  out[i] = '\0';
++}
++
 +static void
 +aux_entry (pthread_t self)
 +{
@@ -6461,10 +6523,26 @@ index 0000000..7afbdd3
 +  int handle;
 +  unsigned int sp = ((unsigned int) thread->mmap_stack + thread->mmap_len)
 +		    & ~7u;
++  /* Interface level 3 (MWC 0.04): the thread's name, and on this core its
++     creator as the parent tag (MWC knows an aux creator itself), for
++     MWC's monitor.  The name is ended by its NUL (a control
++     character).  */
++  int flags = 0, parent = 0;
++  char name[16];
++  short_name (name, thread->name);
++  if (__ul_mwc.level >= 3)
++    {
++      flags = 2;
++      if (!from_aux)
++	{
++	  flags |= 1;
++	  parent = (int) __pthread_running_thread;
++	}
++    }
 +  trace ("ThreadCreate", (unsigned) thread, sp);
-+  if (_swix (MWC_SWI (MWC_ThreadCreate), _INR(0,4) | _OUT(0),
-+	     (int) aux_entry, (int) thread, sp, 0, (int) thread,
-+	     &handle) != NULL)
++  if (_swix (MWC_SWI (MWC_ThreadCreate), _INR(0,6) | _OUT(0),
++	     (int) aux_entry, (int) thread, sp, flags, (int) thread,
++	     parent, name, &handle) != NULL)
 +    {
 +      __pthread_disable_ints ();
 +      aux_unlink (thread);
@@ -6484,6 +6562,20 @@ index 0000000..7afbdd3
 +  thread->mwc_state = state;
 +  __pthread_enable_ints ();
 +  return 0;
++}
++
++/* pthread_setname_np on an aux thread (P18): tell MWC too (level 3).  */
++void
++__ul_mwc_set_name (pthread_t thread)
++{
++  if (__ul_mwc_on && thread->mwc_aux && thread->mwc_handle != 0
++      && __ul_mwc.level >= 3)
++    {
++      char name[16];
++      short_name (name, thread->name);
++      (void) _swix (MWC_SWI (MWC_SetThreadName), _INR(0,1),
++		    thread->mwc_handle, name);
++    }
 +}
 +
 +/* pthread_exit on an aux thread.  */
@@ -6853,7 +6945,7 @@ index 0000000..7afbdd3
 +int
 +__ul_mwc_processors (void)
 +{
-+  if (!__ul_mwc_read_env ())
++  if (!__ul_mwc_read_env () && !__ul_mwc_program_default)
 +    return 0;
 +  if (!__ul_mwc.asked)
 +    __ul_mwc_detect ("MWC_Info");
@@ -6898,10 +6990,20 @@ index 37f75aa..4b2e0ae 100644
    node->ret = NULL;
    node->mutex = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/np.c b/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
-index b7d600e..c389014 100644
+index b7d600e..02887a0 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
-@@ -41,6 +41,20 @@ pthread_getattr_np(pthread_t thread,
+@@ -12,6 +12,9 @@
+ #include <kernel.h>
+ #include <swis.h>
+ #include <internal/swiparams.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  include <internal/mwc.h>
++#endif
+ 
+ /* <http://linux.die.net/man/3/pthread_getattr_np>
+  * 
+@@ -41,6 +44,20 @@ pthread_getattr_np(pthread_t thread,
    if (!thread || !attr)
      return EINVAL;
  
@@ -6922,7 +7024,17 @@ index b7d600e..c389014 100644
    if (!thread->stack)
      return ESRCH;
  
-@@ -111,6 +125,11 @@ pthread_suspend_thread(pthread_t thread)
+@@ -76,6 +93,9 @@ pthread_setname_np (pthread_t thread,
+     return ERANGE;
+ 
+   strcpy (thread->name, name);
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  __ul_mwc_set_name (thread);	/* (P18: for MWC's monitor) */
++#endif
+ 
+   return 0;
+ }
+@@ -111,6 +131,11 @@ pthread_suspend_thread(pthread_t thread)
  {
    if (!thread || thread == __pthread_running_thread)
      return EINVAL;
@@ -6934,7 +7046,7 @@ index b7d600e..c389014 100644
  
    thread->suspended = 1;
  
-@@ -133,6 +152,11 @@ pthread_get_thread_registers(pthread_t thread, mcontext_t *buffer)
+@@ -133,6 +158,11 @@ pthread_get_thread_registers(pthread_t thread, mcontext_t *buffer)
  {
    if (!thread || !buffer)
      return EINVAL;
@@ -12870,7 +12982,7 @@ index 57eab3f..eb6392f 100644
  #ifndef __SOFTFP__
  	@ Restore floating point registers
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/_syslib.s b/gcc4/recipe/files/gcc/libunixlib/sys/_syslib.s
-index 3f7c274..b1942f2 100644
+index 3f7c274..4a9c81e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/_syslib.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/_syslib.s
 @@ -45,6 +45,9 @@
@@ -12883,10 +12995,37 @@ index 3f7c274..b1942f2 100644
  	.weak	__dynamic_da_name
  	.weak	__dynamic_da_max_size
  	.weak   __stack_size
-@@ -125,6 +128,27 @@ __main:
+@@ -118,6 +121,7 @@ __main:
+ 
+ 	@ __ul_global.unixlib_cli = pointer to command line
+ 	STR	a1, [ip, #GBL_UNIXLIB_CLI]
++	MOV	a4, a1
+ 	@ __ul_memory.appspace_himem = permitted RAM limit
+ 	STR	a2, [fp, #MEM_APPSPACE_HIMEM]
+ 
+@@ -125,6 +129,46 @@ __main:
  	STR	a1, [ip, #GBL_TIME_LOW]		@ __ul_global.time (low word)
  	STR	a2, [ip, #GBL_TIME_HIGH]	@ __ul_global.time (high word)
  
++	@ 2026: copy the command line now, and use the copy.  OS_GetEnv's
++	@ string is the OS's, and can change before __unixinit reads it
++	@ (another task's command, while this one is in a TaskWindow):
++	@ seen as "Cannot open @ for I/O redirection" (Multicore, with
++	@ FFmpeg run from an Obey file in a TaskWindow).  Up to a control
++	@ character, at most 1023 characters.
++	LDR	a1, .Lcli_copy			@ =__ul_cli_copy
++ PICEQ "LDR	a1, [v4, a1]"
++	STR	a1, [ip, #GBL_UNIXLIB_CLI]
++	MOV	a2, #1024
++0:	SUBS	a2, a2, #1
++	BEQ	1f
++	LDRB	a3, [a4], #1
++	CMP	a3, #' '
++	STRBHS	a3, [a1], #1
++	BHS	0b
++1:	MOV	a3, #0
++	STRB	a3, [a1]
++
 +	@ RISC OS for Linux runs RISC OS in a Linux user-mode process, and
 +	@ does privileged operations (mode changes, SPSR, the USR register
 +	@ bank) through routines its HAL offers as a device: find it, or
@@ -12911,7 +13050,7 @@ index 3f7c274..b1942f2 100644
  	@ For the shared library, fill in the linker generated values that
  	@ are passed to us by crt1.o. These are only known at runtime.
   PICEQ "LDR	a1, [v1, #CRT1_EXEC_START]"
-@@ -139,6 +163,25 @@ __main:
+@@ -139,6 +183,25 @@ __main:
   PICEQ "LDR	a1, [v4, a1]"
  	STR	v1, [a1, #0]
  
@@ -12937,7 +13076,7 @@ index 3f7c274..b1942f2 100644
  	@ Obtain the application space limit.  Note that this is different
  	@ to the permitted RAM limit returned by OS_GetEnv, i.e. MEM_APPSPACE_HIMEM
  	MOV	a1, #14
-@@ -219,6 +262,7 @@ __main:
+@@ -219,6 +282,7 @@ __main:
  	TEQ	a4, #0
  	LDRNE	a4, [a4, #0]
  	SWI	XARMEABISupport_StackOp
@@ -12945,7 +13084,7 @@ index 3f7c274..b1942f2 100644
  	TEQ	a3, #0
  	MOVEQ	a1, #ERR_NO_STACK
  	BEQ	__exit_with_error_num	@ Failed to allocate stack, exit.
-@@ -233,6 +277,8 @@ __main:
+@@ -233,6 +297,8 @@ __main:
  	TEQ	a4, #0
  	LDRNE	a4, [a4, #0]
  	SWI	XARMEABISupport_StackOp
@@ -12954,7 +13093,7 @@ index 3f7c274..b1942f2 100644
  	MOVS	sp, a3
  	MOVEQ	a1, #ERR_NO_STACK
  	BEQ	__exit_with_error_num	@ Failed to allocate stack, exit.
-@@ -556,6 +602,12 @@ no_dynamic_area:
+@@ -556,6 +622,12 @@ no_dynamic_area:
  #endif
  #ifdef PIC
  	ORR	a4, a4, #SULPROC_STATUS_FLAG_IS_DYNAMIC
@@ -12967,7 +13106,7 @@ index 3f7c274..b1942f2 100644
  #endif
  	STR	a4, [v1, #SULPROC_STATUS]
  #endif
-@@ -621,6 +673,33 @@ no_dynamic_area:
+@@ -621,6 +693,33 @@ no_dynamic_area:
   PICEQ "LDR	a1, [v2, #CRT1_LIB_FINI]"
   PICEQ "TEQ	a1, #0"
   PICEQ "BLNE	atexit"
@@ -13001,7 +13140,7 @@ index 3f7c274..b1942f2 100644
  
  	@ --- Executable Initialisation ---
  	@ Call the program's _init function.
-@@ -630,7 +709,7 @@ no_dynamic_area:
+@@ -630,7 +729,7 @@ no_dynamic_area:
  
  #ifdef __ARM_EABI__
  	@ Call the program's .init_array functions.
@@ -13010,17 +13149,19 @@ index 3f7c274..b1942f2 100644
  	LDR	v1, [v2, #CRT1_INIT_ARRAY_START]
  	LDR	v3, [v2, #CRT1_INIT_ARRAY_END]
  	TEQ	v1, v3
-@@ -681,6 +760,9 @@ no_init_array:
+@@ -681,6 +780,11 @@ no_init_array:
  	WORD	__u			@ offset 24
  	WORD	environ			@ offset 28
  	WORD	crt1_data		@ offset 32
 +#ifndef PIC
 +	WORD	_DYNAMIC		@ offset 36 (weak: 0 in a static program)
 +#endif
++.Lcli_copy:
++	WORD	__ul_cli_copy
  
  no_main_routine:
  	.asciz	"There is no main function"
-@@ -724,15 +806,28 @@ __exit_with_error_num:
+@@ -724,15 +828,28 @@ __exit_with_error_num:
  	@ exist, so we need to read the error table first. The errors themselves
  	@ are in the text section, so we're OK there.
   PICEQ "SWI	XSOM_DeregisterClient"
@@ -13049,7 +13190,7 @@ index 3f7c274..b1942f2 100644
  
  	@ Make sure there are no absolute addresses in shared library by
  	@ placing error_table in read/write segment and addressing via GOT.
-@@ -835,6 +930,7 @@ __dynamic_area_exit:
+@@ -835,6 +952,7 @@ __dynamic_area_exit:
   PICEQ "LDMFDNE	sp!, {v4, pc}"
  
  	BL	__munmap_all
@@ -13057,7 +13198,7 @@ index 3f7c274..b1942f2 100644
  
  	LDR	a2, .L1+4		@=__ul_global
   PICEQ "LDR	a2, [v4, a2]"
-@@ -954,6 +1050,7 @@ t06:
+@@ -954,6 +1072,7 @@ t06:
  
  #if PIC
  	.data
@@ -13065,7 +13206,7 @@ index 3f7c274..b1942f2 100644
  #endif
  
  	@ In the shared library, we can't have absolute addresses in the read only
-@@ -1134,7 +1231,7 @@ raise_sigstak:
+@@ -1134,7 +1253,7 @@ raise_sigstak:
  	MOV	a1, #0
  	MOV	a2, #SIGSTAK
  	BL	__unixlib_raise_signal
@@ -13074,7 +13215,7 @@ index 3f7c274..b1942f2 100644
  
  #if __UNIXLIB_EXTREMELY_PARANOID || __UNIXLIB_STACK_CHECK_MAGIC
  stack_corrupt_msg:
-@@ -1455,7 +1552,7 @@ __unixlib_fatal_got_msg:
+@@ -1455,7 +1574,7 @@ __unixlib_fatal_got_msg:
  	SWI	XOS_Write0
  	SWI	XOS_NewLine
  	MOV	a1, #1
@@ -13083,15 +13224,22 @@ index 3f7c274..b1942f2 100644
  	@ Should never return
  #ifdef __ARM_EABI__
  	LDMIA	sp!, {v1, fp, pc}
-@@ -1499,6 +1596,7 @@ crt1_data:
+@@ -1498,7 +1617,14 @@ crt1_data:
+ 	.space	4
  	DECLARE_OBJECT crt1_data
  
++	@ 2026: the command line, copied at start-up (see __main).
++	.global	__ul_cli_copy
++__ul_cli_copy:
++	.space	1024
++	DECLARE_OBJECT __ul_cli_copy
++
  	.data
 +	.balign 4
  
  	.global	__dynamic_area_refcount
  __dynamic_area_refcount:
-@@ -1537,3 +1635,12 @@ __ul_memory:
+@@ -1537,3 +1663,12 @@ __ul_memory:
  	.word	0			@ appspace_limit	offset = 44
  	.word	0			@ old_himem		offset = 48
  	DECLARE_OBJECT __ul_memory
@@ -16419,14 +16567,15 @@ index 7f47f19..78f24ae 100644
    __env_riscos ();
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..72e23dd 100644
+index 606421f..9b8d306 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,30 @@ VERSION {
+@@ -5,6 +5,31 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
 +     __ul_neon*;
++     __ul_cli_copy;
 +     __ul_monotonic_res_ns;
 +     __ul_mwc_tpreg;
 +     __ul_mwc;
@@ -16453,7 +16602,7 @@ index 606421f..72e23dd 100644
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +40,19 @@ VERSION {
+@@ -16,12 +41,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -16473,7 +16622,7 @@ index 606421f..72e23dd 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +157,11 @@ VERSION {
+@@ -126,6 +158,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -16485,7 +16634,7 @@ index 606421f..72e23dd 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +173,9 @@ VERSION {
+@@ -137,6 +174,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
