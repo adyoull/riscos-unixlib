@@ -18,9 +18,11 @@
 #endif
 
 /* Set to 1 if we want 'errno' to be per-thread rather than a global
-   variable.  It is currently inadvisable to set this option as many
-   applications rely on 'errno' being a real variable rather than a
-   macro.  GCC's builtin math functions also rely on this.  */
+   variable.  Leave at 0.  2026 (P13): with 0, <errno.h> makes errno
+   (*__errno_location ()), as glibc does; that is the global errno on the
+   program's own core (saved and restored per thread by the switcher, so
+   programs built with older headers keep working), and a thread's own
+   errno on another core (MWC).  */
 #define __UNIXLIB_ERRNO_THREADED	0
 
 /* Set to 1 if we want to support symlinks.  */

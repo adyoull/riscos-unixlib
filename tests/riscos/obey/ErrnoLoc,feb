@@ -1,0 +1,5 @@
+| errno through __errno_location (P13): per thread across switches, the
+| old global, pthread_self, and the identity registers. Must print PASS.
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 8000K
+Run <UST$Dir>.errnotest

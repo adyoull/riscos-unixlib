@@ -7,6 +7,8 @@ VERSION {
     local:
      __ul_neon*;
      __ul_monotonic_res_ns;
+     __ul_mwc_tpreg;
+     __ul_self;
      __pthread_cancel_for_emutls;
      __pthread_emutls_needs;
      __addenv;

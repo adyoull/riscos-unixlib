@@ -955,6 +955,7 @@ stdlib_src = \
 	stdlib/drand48.c \
 	stdlib/erand48.c \
 	stdlib/errno.c \
+	stdlib/errno_location.c \
 	stdlib/jrand48.c \
 	stdlib/labs.c \
 	stdlib/lcong48.c \

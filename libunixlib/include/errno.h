@@ -201,11 +201,22 @@ __BEGIN_DECLS
 #    include <pthread.h>
 #  endif
 
+extern int *__errno_location (void) __THROW __attribute__ ((__const__));
 #  define errno (__pthread_running_thread->thread_errno)
-#else
+#elif defined __TARGET_SCL__
 /* Build options specify that errno should be global and not per-thread.  */
 extern int errno;
 #  define errno errno
+#else
+/* 2026 (P13): errno is reached through __errno_location (), as in glibc.
+   For the program's own threads on the core it starts on, that is the
+   global errno below, which the thread switcher saves and restores for
+   each thread, as before; programs built with older headers use that
+   global directly and keep working.  A thread run on another core (by
+   MWC) gets its own.  */
+extern int errno;
+extern int *__errno_location (void) __THROW __attribute__ ((__const__));
+#  define errno (*__errno_location ())
 #endif
 #define __errno errno
 

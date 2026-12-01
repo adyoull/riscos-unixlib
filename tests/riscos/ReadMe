@@ -219,6 +219,13 @@ Scan        (5.0.3.13, C10, C11) memcpy and memmove of up to 40 bytes at
             600 bytes with the NEON loops and without them, give exactly
             the right results. Prints the times of a 16-byte memcpy and
             of 1000-byte memchr and memcmp. Must print PASS.
+ErrnoLoc    (5.0.3.13, P13) errno through __errno_location (): set by a
+            failing call, the same as the old global that programs built
+            with older headers use, kept per thread across switches;
+            pthread_self; and, acting as MWC would through TPIDRURW, a
+            thread's own errno. Prints TPIDRURO and TPIDRURW (both should
+            be 0) and the cost of an __errno_location call. Must print
+            PASS.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport
