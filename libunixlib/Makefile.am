@@ -668,6 +668,7 @@ pthread_src = \
 	pthread/lock.c \
 	pthread/mutex.c \
 	pthread/mutexattr.c \
+	pthread/mwc.c \
 	pthread/newnode.c \
 	pthread/np.c \
 	pthread/once.c \

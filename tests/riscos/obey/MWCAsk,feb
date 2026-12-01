@@ -1,0 +1,7 @@
+| Asking for threads on other cores (P14): UnixLib$MWC read by the first
+| pthread_create (the program sets it for the "env1" run and puts it back
+| at once), the attribute, looking for MWC. Must print PASS twice.
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 8000K
+Run <UST$Dir>.mwctest env1
+Run <UST$Dir>.mwctest env0

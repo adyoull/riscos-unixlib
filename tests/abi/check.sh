@@ -103,8 +103,11 @@ $P-nm -u out/errnoloc.o | grep -q ' __errno_location$' || { echo "errno doesn't 
 $P-nm "$LIB/libunixlib.a" 2>/dev/null | grep -q ' T __errno_location$' || { echo "no __errno_location in the library" >>out/p13.log; p13=1; }
 $P-nm "$LIB/libunixlib.a" 2>/dev/null | grep -q ' B errno$' || { echo "no global errno in the library" >>out/p13.log; p13=1; }
 $P-gcc -std=gnu11 -O2 -static -isystem $I -L$LIB errnodef.c -o out/errnodef.elf >>out/p13.log 2>&1 || p13=1
+for f in pthread_attr_setmwc_np pthread_attr_getmwc_np; do   # P14
+  $P-nm "$LIB/libunixlib.a" 2>/dev/null | grep -q " T $f\$" || { echo "no $f in the library" >>out/p13.log; p13=1; }
+done
 if [ $p13 = 0 ]; then
-  echo "errno: __errno_location, global kept, own definition links: OK"
+  echo "errno: __errno_location, global kept, own definition links; MWC attribute functions: OK"
 else
   cat out/p13.log; fail=1
 fi

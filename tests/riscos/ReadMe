@@ -226,6 +226,12 @@ ErrnoLoc    (5.0.3.13, P13) errno through __errno_location (): set by a
             thread's own errno. Prints TPIDRURO and TPIDRURW (both should
             be 0) and the cost of an __errno_location call. Must print
             PASS.
+MWCAsk      (5.0.3.13, P14) Asking for threads on other cores (MWC):
+            UnixLib$MWC read by the first pthread_create (the program sets
+            it for its first run and puts back what was there at once),
+            pthread_attr_setmwc_np beside detachstate, and looking for MWC
+            (prints what MWC_Info says if MWC is loaded). Threads asked
+            for MWC still run here in 5.0.3.13. Must print PASS twice.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport

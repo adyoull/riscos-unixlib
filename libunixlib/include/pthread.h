@@ -511,6 +511,14 @@ extern int pthread_getname_np (pthread_t thread_id,
 extern int pthread_getattr_np (pthread_t thread_id,
 			       pthread_attr_t *attr);
 
+/* 2026 (P14): ask (ON 1) for a thread to run on another core under MWC
+   (MultiWorkerCores), or not (ON 0, the default).  The system variable
+   UnixLib$MWC set to 1 asks for every thread a program creates.  Both are
+   ignored when MWC isn't loaded.  In 5.0.3.13 every thread still runs on
+   the program's own core.  */
+extern int pthread_attr_setmwc_np (pthread_attr_t *attr, int on);
+extern int pthread_attr_getmwc_np (const pthread_attr_t *attr, int *on);
+
 #endif /* __USE_GNU */
 
 /*

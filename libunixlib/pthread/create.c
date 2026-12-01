@@ -12,6 +12,7 @@
 #include <internal/os.h>
 #include <internal/unix.h>
 #include <internal/swiparams.h>
+#include <internal/mwc.h>
 
 #ifdef PTHREAD_DEBUG
 #define DEBUG
@@ -62,6 +63,13 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
   if (! gbl->pthread_system_running)
     gbl->pthread_system_running = 1;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P14): whether this thread would run on another core (MWC):
+     worked out, not used yet, so every thread still runs on this core.
+     Gate 5 hands such threads to MWC here.  */
+  (void) __pthread_mwc_wanted (attr);
+#endif
+
   __pthread_disable_ints ();
 
 #ifdef PTHREAD_DEBUG
@@ -108,7 +116,7 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
     }
 
   if (attr != NULL)
-    thread->detachstate = attr->detachstate;
+    thread->detachstate = attr->detachstate & PTHREAD_CREATE_DETACHED;
 
   __pthread_init_save_area (thread->saved_context);
 
