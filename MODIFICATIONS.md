@@ -1557,6 +1557,30 @@ UnixLib's thread stacks come from `ARMEABISupport_StackOp`, which maps only the 
   - `sysconf` gives 4.
 - **`MWCAsk`** (`set 0 keeps detached`: the "no" mark is hidden from `pthread_attr_getdetachstate` like "yes"), `MWCRun`, the other `MWCModes`, `MWCStack`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` all pass.
 
+### P19. Core 0 sleeps while it waits for aux threads (`pthread/mwcrun.c`) - commit `50ce330`
+
+**Problem.** Multicore measured core 0 at 83–88% busy while FFmpeg (r147, AV1 decode) waited for frames from dav1d's workers (`Multicore/handoffs/2026-12-01-unixlib-reply-rc9.md`). With rc9, a core-0 thread waiting for an aux thread never let core 0 rest:
+- **The idle thread** looped (faults, exits, signals, a SWI for MWC's callback, yield) whenever every other core-0 thread waited for an aux thread.
+- **A core-0 join of an aux thread** polled MWC's state word and yielded.
+
+**Change.** Uses `MWC_Core0Wait` (SWI chunk + 21, interface level 5, MWC 0.06; asked for in `UnixLib/handoffs/2026-12-01-unixlib-mwc-core0-wait-level5-request.md`).
+- **A poll word for core 0:** an aux thread bumps it, then, if core 0 is waiting on it, calls `MWC_FutexWake` on it (after the store, as MWC asks). It does so when it:
+  - wakes a core-0 thread (mutex, condition, semaphore, join);
+  - ends (`pthread_exit`);
+  - asks for an exit, or forwards a signal.
+- **The idle thread** waits on the word with `MWC_Core0Wait` when nothing on core 0 can run:
+  - no fault, signal or exit is pending;
+  - no other core-0 thread is runnable or in a timed wait. A timed wait counts as runnable, so the switcher still times it out.
+  - The check is repeated after the "core 0 is waiting" flag is set, so a wake in between isn't lost.
+  - Every interrupt ends the wait, so the ticker, callbacks and MWC's SWI forwarding run within a centisecond.
+- **A core-0 join of an aux thread** blocks as a joining thread. The aux thread wakes it from `pthread_exit` (or the fault handler does, for a faulted one). It then waits the few microseconds until MWC's state word says ended.
+- **The main thread's final wait** (after its `pthread_exit`) sleeps the same way.
+- **Without level 5** (MWC 0.05 or earlier, `MWC_Info` r8 < 5), core 0 spins as in rc9. Programs that don't use MWC are unchanged.
+
+**Verification.** Pi 4 with MWC 0.06:
+- **`MWCModes` `core0`** (new), PASS. Core 0 joined 3 spinning aux threads in 200 ms: the idle thread went round 81–84 times and slept each time (in rc9 it spun). Making and joining a short aux thread took 296–416 µs; an 8 MB-stack one took 9 ms in `MWCStack` (about 28 ms in rc8).
+- **`MWCRun`** (16 checks), the other `MWCModes`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` all pass.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

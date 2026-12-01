@@ -148,7 +148,8 @@ module for RISC OS users (see its ReadMe).
   `pthread_attr_setmwc_np (&attr, 1)` for a thread, call
   `pthread_mwc_default_np (1)` early in `main` for every thread the program
   makes (rc9), or set `UnixLib$MWC` to 1 for every program started while
-  it's set. `pthread_attr_setmwc_np (&attr, 0)` keeps a thread on the
+  it's set. With MWC 0.06 or later, the program's own core sleeps while
+  its threads wait for these (rc10). `pthread_attr_setmwc_np (&attr, 0)` keeps a thread on the
   program's own core whatever else asked (rc9): useful for threads that
   call many SWIs (sockets, sound). Give the program a fixed
   WimpSlot and reserve its heap up front, so its memory rarely changes

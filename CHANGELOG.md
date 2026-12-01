@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc10 (2026-12-01, pre-release, tag v5.0.3.13-rc10)
+
+5.0.3.13-rc9 plus P19. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.06 loaded: `MWCRun`, `MWCModes` (now with `core0`), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **Core 0 sleeps while its threads wait for threads on other cores** (P19), with MWC 0.06 (interface level 5); before, it spun. A core-0 `pthread_join` of such a thread now waits too: making and joining a short one took 0.3–0.4 ms. With older MWC versions nothing changes.
+
 ## 5.0.3.13-rc9 (2026-12-01, pre-release, tag v5.0.3.13-rc9)
 
 5.0.3.13-rc8 plus P18 and U2. libtool `-version-info` 12:0:7 (one new function). On the owner's Pi 4 with MWC 0.04 loaded: `MWCRun`, `MWCModes` (now with `optin`), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
