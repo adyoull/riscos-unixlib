@@ -5,6 +5,15 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc9 (2026-12-01, pre-release, tag v5.0.3.13-rc9)
+
+5.0.3.13-rc8 plus P18 and U2. libtool `-version-info` 12:0:7 (one new function). On the owner's Pi 4 with MWC 0.04 loaded: `MWCRun`, `MWCModes` (now with `optin`), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **`pthread_mwc_default_np (1)`** (new): a program asks for all its threads to run on other cores, without the global `UnixLib$MWC` (P18).
+- **`pthread_attr_setmwc_np (attr, 0)` now wins:** that thread stays on the program's own core even when the program or `UnixLib$MWC` asked for every thread (P18).
+- **MWC 0.04's monitor** gets aux threads' names and their creators (P18).
+- **Fixed:** the command line is copied at start-up. It could change before UnixLib read it, giving "Cannot open @ for I/O redirection" (U2).
+
 ## 5.0.3.13-rc8 (2026-12-01, pre-release, tag v5.0.3.13-rc8)
 
 5.0.3.13-rc7 plus P17. libtool `-version-info` 11:0:6. On the owner's Pi 4 with MWC 0.02 loaded: `MWCRun` and `MWCModes` (new), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.

@@ -145,8 +145,12 @@ module for RISC OS users (see its ReadMe).
   `swscanf`, `fgetws`/`fputws` and the other wide stdio functions are
   declared but not in the library (`swprintf` is).
 - Threads on other cores (MWC 0.02 or later, from 5.0.3.13-rc8): ask with
-  `pthread_attr_setmwc_np (&attr, 1)` for a thread, or set `UnixLib$MWC`
-  to 1 for every thread the program makes. Give the program a fixed
+  `pthread_attr_setmwc_np (&attr, 1)` for a thread, call
+  `pthread_mwc_default_np (1)` early in `main` for every thread the program
+  makes (rc9), or set `UnixLib$MWC` to 1 for every program started while
+  it's set. `pthread_attr_setmwc_np (&attr, 0)` keeps a thread on the
+  program's own core whatever else asked (rc9): useful for threads that
+  call many SWIs (sockets, sound). Give the program a fixed
   WimpSlot and reserve its heap up front, so its memory rarely changes
   size; give worker threads a modest stack with `pthread_attr_setstacksize`
   (it's in RAM for the thread's life; 1 MB by default). Such threads get

@@ -1533,6 +1533,30 @@ UnixLib's thread stacks come from `ARMEABISupport_StackOp`, which maps only the 
   - a guard-page fault reported and ending the program with SIGSEGV.
 - **Also pass:** `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt`, `FirstTouch`.
 
+### P18. MWC per program; an explicit "no" wins; names and parents for MWC's monitor (`pthread/mwc.c`, `pthread/attr.c`, `pthread/mwcrun.c`, `pthread/np.c`, `include/pthread.h`, `incl-local/internal/mwc.h`, `Makefile.am`) - commit `1a82bf2`
+
+**Problem.** Requests from Multicore (`Multicore/handoffs/2026-12-01-unixlib-mwc-per-program-opt-in.md`, `…-mwc-0.04-level-3-and-a-scheduler-fix.md`):
+- **Opting in a whole program:** a Wimp program (FFmpeg's Reel) can't reach the attributes of the threads libavcodec and dav1d make. Its only switch was `UnixLib$MWC`, a global system variable, which also opts in every UnixLib program started while it is set.
+- **Keeping one thread home:** a program couldn't keep a particular thread on its own core (a network reader, SDL's audio thread) once all its threads were asked for: the variable won over `pthread_attr_setmwc_np (attr, 0)`.
+- **The monitor:** MWC 0.04's monitor (!Cores) can show each aux thread's name and its creator, given them.
+
+**Change.**
+- **`pthread_mwc_default_np (int on)`** (new, `<pthread.h>`, `_GNU_SOURCE`): with 1, every thread the program creates afterwards asks for MWC, unless its attribute says no. `sysconf (_SC_NPROCESSORS_ONLN)` then gives workers + 1, as with `UnixLib$MWC=1`. New public symbol: libtool `-version-info` 12:0:7.
+- **An explicit "no" wins:** `pthread_attr_setmwc_np (attr, 0)` now marks the attribute "no" ("MN" in the top half of `detachstate`, as P14's "MW" marks yes). Such a thread stays on the program's own core whatever the program or `UnixLib$MWC` asked. An attribute where neither was set follows them, as before. A thread made from an aux thread is still always an aux thread (P17).
+- **`UnixLib$MWC`** is still read once, at the first `pthread_create` or `sysconf (_SC_NPROCESSORS_ONLN)`. Multicore's interim set-latch-unset workaround keeps working.
+- **MWC interface level 3** (`MWC_Info` r8 ≥ 3):
+  - `MWC_ThreadCreate` gets the thread's name (r3 bit 1, r6; at most 15 characters) and, from the program's own core, the creating thread as the parent tag (bit 0, r5);
+  - `pthread_setname_np` on an aux thread also calls `MWC_SetThreadName`.
+
+**Verification.** Pi 4 with MWC 0.04:
+- **`MWCModes` `optin`** (new), PASS:
+  - a thread with no attribute, and one with a plain attribute, run on another core with the program default set;
+  - an explicit "no" stays on this core;
+  - `pthread_mwc_default_np (2)` gives EINVAL;
+  - the name reads back;
+  - `sysconf` gives 4.
+- **`MWCAsk`** (`set 0 keeps detached`: the "no" mark is hidden from `pthread_attr_getdetachstate` like "yes"), `MWCRun`, the other `MWCModes`, `MWCStack`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` all pass.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
@@ -2436,6 +2460,16 @@ fails 6. Peer-reviewed: no findings. Not yet run on RISC OS.
 
 ## 3. Sound (`/dev/dsp`, `/dev/midi`)
 
+
+### U2. The command line is copied at start-up (`sys/_syslib.s`, `vscript`) - commit `5203bbd`
+
+**Problem.** Reported by Multicore. Twice in about 40 runs, FFmpeg stopped at start-up with "Cannot open @ for I/O redirection". It was run from an Obey file in a TaskWindow, with `2>file` on the command line, and once without MWC.
+
+**Cause.** `__main` kept the pointer `OS_GetEnv` returns, and `__unixinit` read the string through it much later: after creating the heap's dynamic area, reading system variables and other SWIs. The string is the OS's, not the program's. Another task's command can replace it in between, for example while this one is in a TaskWindow.
+
+**Change.** `__main` copies the string into `__ul_cli_copy` (1 KB, in the library's own zero-initialised memory) straight after `OS_GetEnv`, up to the first control character, and uses the copy everywhere. The DDEUtils extension is read as before.
+
+**Verification.** Every Pi test since runs with `>>file 2>&1` on its command line: they all start and redirect correctly. The race itself is rare and wasn't reproduced.
 ### S1. Exiting stopped other programs' sound (`sound/dsp.c`) - commit `59fa9a5`
 
 **Problem.** `_exit()` calls `__dsp_exit()` in every UnixLib program, and it
