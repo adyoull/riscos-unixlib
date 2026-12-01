@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..f22d6ad 100644
+index e887b17..00a1dcd 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,6 +622,7 @@ netlib_src = \
@@ -34,15 +34,22 @@ index e887b17..f22d6ad 100644
  	pthread/newnode.c \
  	pthread/np.c \
  	pthread/once.c \
-@@ -676,6 +681,7 @@ pthread_src = \
+@@ -676,10 +681,13 @@ pthread_src = \
  	pthread/self.c \
  	pthread/sem.c \
  	pthread/testcancel.c \
 +	pthread/ticker.c \
++	pthread/upcall6.c \
  	pthread/_context.s \
  	pthread/_exit.s \
  	pthread/_ints.s \
-@@ -771,6 +777,7 @@ if UNIXLIB_BUILDING_SCL
+-	pthread/_yield.s
++	pthread/_yield.s \
++	pthread/_upcall6.s
+ endif
+ 
+ if UNIXLIB_BUILDING_SCL
+@@ -771,6 +779,7 @@ if UNIXLIB_BUILDING_SCL
  sched_src =
  else
  sched_src = \
@@ -50,7 +57,7 @@ index e887b17..f22d6ad 100644
  	sched/syield.c
  endif
  
-@@ -863,6 +870,7 @@ sound_src =
+@@ -863,6 +872,7 @@ sound_src =
  else
  sound_src = \
  	sound/dsp.c \
@@ -58,7 +65,7 @@ index e887b17..f22d6ad 100644
  	sound/DRender.s
  endif
  
-@@ -949,6 +957,7 @@ stdlib_src = \
+@@ -949,6 +959,7 @@ stdlib_src = \
  	stdlib/drand48.c \
  	stdlib/erand48.c \
  	stdlib/errno.c \
@@ -66,7 +73,7 @@ index e887b17..f22d6ad 100644
  	stdlib/jrand48.c \
  	stdlib/labs.c \
  	stdlib/lcong48.c \
-@@ -956,6 +965,7 @@ stdlib_src = \
+@@ -956,6 +967,7 @@ stdlib_src = \
  	stdlib/ldiv.c \
  	stdlib/lldiv.c \
  	stdlib/lrand48.c \
@@ -74,7 +81,7 @@ index e887b17..f22d6ad 100644
  	stdlib/mkstemp.c \
  	stdlib/mrand48.c \
  	stdlib/msort.c \
-@@ -1006,7 +1016,9 @@ if ARM_EABI
+@@ -1006,7 +1018,9 @@ if ARM_EABI
  string_src += \
  	string/_memcpymove-v7l.s \
  	string/_memset-v7l.s \
@@ -85,7 +92,7 @@ index e887b17..f22d6ad 100644
  else
  string_src += \
  	string/_memcpy.s \
-@@ -1070,6 +1082,8 @@ else
+@@ -1070,6 +1084,8 @@ else
  sys_src += \
  	sys/mman.c
  endif
@@ -94,7 +101,7 @@ index e887b17..f22d6ad 100644
  endif
  sys_src += \
  	sys/errlist.c
-@@ -1220,6 +1234,7 @@ unix_src = \
+@@ -1220,6 +1236,7 @@ unix_src = \
  	unix/ul_select.c \
  	unix/ul_setenv.c \
  	unix/stat.c \
@@ -102,7 +109,7 @@ index e887b17..f22d6ad 100644
  	unix/statfs.c \
  	unix/sync.c \
  	unix/sysconf.c \
-@@ -1469,6 +1484,7 @@ nobase_noinst_HEADERS = \
+@@ -1469,6 +1486,7 @@ nobase_noinst_HEADERS = \
  	incl-local/internal/sigstate.h \
  	incl-local/internal/swiparams.h \
  	incl-local/internal/symlinks.h \
@@ -110,7 +117,7 @@ index e887b17..f22d6ad 100644
  	incl-local/internal/tty.h \
  	incl-local/internal/unix.h \
  	incl-local/locale.h \
-@@ -1499,7 +1515,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
+@@ -1499,7 +1517,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
  	$(stdio_src) $(stdlib_src) $(string_src) $(sys_src) \
  	$(termios_src) $(time_src) $(unistd_src) $(unix_src) $(wchar_src)
  
@@ -132,7 +139,7 @@ index e887b17..f22d6ad 100644
  
  libm_la_SOURCES = libm-support/libm.c
  
-@@ -1553,7 +1582,7 @@ gcrt0.o: crt/gcrt0.s
+@@ -1553,7 +1584,7 @@ gcrt0.o: crt/gcrt0.s
  # SUL module ----------------
  
  # Build the SharedUnixLibrary module
@@ -141,7 +148,7 @@ index e887b17..f22d6ad 100644
  
  sul.o: module/sul.s
  	$(CCASCOMPILE) -o sul.o -c `test -f 'module/sul.s' || echo '$(srcdir)/'`module/sul.s
-@@ -1564,6 +1593,14 @@ sul.o: module/sul.s
+@@ -1564,6 +1595,14 @@ sul.o: module/sul.s
  sul$(EXEEXT): sul.o
  	$(STRIP) -O binary -o sul$(EXEEXT) sul.o
  
@@ -843,10 +850,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..f97feaf
+index 0000000..aea8c12
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,163 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -985,6 +992,10 @@ index 0000000..f97feaf
 +extern uint64_t __ul_mwc_deadline_ticks (clockid_t clock_id,
 +					 const struct timespec *abstime);
 +extern int __ul_mwc_timed_out (pthread_t thread);
++
++/* P21: for the UpCall 6 handler (pthread/upcall6.c).  */
++extern int __ul_mwc_is_idle (pthread_t thread);
++extern int __ul_mwc_forwarding (void);
 +
 +/* exit (1) / _exit (2) and signals on aux threads, done by core 0.  */
 +extern void __ul_mwc_exit_if_aux (int how, int status);
@@ -1774,10 +1785,10 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..6feb18e 100644
+index eed3e61..695e354 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-@@ -102,16 +102,88 @@ struct __pthread_thread
+@@ -102,16 +102,95 @@ struct __pthread_thread
    /* Is the thread suspended.  */
    unsigned int suspended : 1;
  
@@ -1830,6 +1841,13 @@ index eed3e61..6feb18e 100644
 +     every other wait that sets condtimeout.  Added at the end: nothing in
 +     assembler refers to it.  */
 +  unsigned long long mwc_deadline;
++
++  /* 2026 (P21): set by the UpCall 6 handler (pthread/upcall6.c) when this
++     core-0 thread left a GPU wait so other threads could run: the
++     switcher doesn't run it again until *upcall_word is non-zero or
++     clock () passes upcall_until.  NULL otherwise.  Added at the end.  */
++  volatile unsigned int *upcall_word;
++  clock_t upcall_until;
  };
  
  extern pthread_t __pthread_running_thread; /* Currently running thread */
@@ -1866,7 +1884,7 @@ index eed3e61..6feb18e 100644
  /* Print lots of general debugging info */
  /*#define PTHREAD_DEBUG*/
  /* Print debug info for the context switcher */
-@@ -180,10 +252,48 @@ struct __pthread_callevery_block
+@@ -180,10 +259,55 @@ struct __pthread_callevery_block
    volatile int pthread_callback_semaphore; /* Prevent a callback being set
      whilst servicing another callback.  */
    char filter_name[20];
@@ -1901,6 +1919,13 @@ index eed3e61..6feb18e 100644
 +extern int __pthread_ticker_owner (void);
 +extern void __pthread_ticker_write_stats (void);
 +
++/* pthread/upcall6.c (2026, P21): UpCall 6 for GPU waits.  */
++extern int __ul_upcall6_waiting (pthread_t __t);
++extern void __ul_upcall6_on (void);
++extern void __ul_upcall6_off (void);
++extern void __ul_upcall6_counts (unsigned int *__calls,
++				 unsigned int *__claims);
++
 +/* The ticker routines in _context.s (internal/ticker.s), copied into
 +   ticker_code at start-up when SharedUnixLibrary can't run them.  */
 +extern const char __pthread_call_every_code[], __pthread_call_every_code_end[];
@@ -1915,7 +1940,7 @@ index eed3e61..6feb18e 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -216,6 +326,11 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -216,6 +340,11 @@ extern stack_t __pthread_new_stack (pthread_t node);
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
  
@@ -4210,6 +4235,96 @@ index 5fabf36..470fa63 100644
  
  #if __UNIXLIB_PARANOID
  bad_semaphore:
+diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/_upcall6.s b/gcc4/recipe/files/gcc/libunixlib/pthread/_upcall6.s
+new file mode 100644
+index 0000000..8d24229
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/pthread/_upcall6.s
+@@ -0,0 +1,84 @@
++@ 2026 (P21): UnixLib's UpCall 6 handler (OS_UpCall 6, "sleep on a poll
++@ word"), for V3DRender's GPU waits.  Copyright (c) 2026 UnixLib Developers
++@
++@ UpCallV is called for any task, so this code is copied into an RMA block
++@ (pthread/upcall6.c) and runs from there: only ip-relative data, no
++@ literal pools, no branches out of it.  The block starts with the data
++@ words below; the handler follows them, and is claimed on UpCallV with
++@ r12 = the block.
++@
++@ For reason 6 only, and only when the program is paged in (its SUL upcall
++@ handler and R12 are the current ones, as the ticker checks), it calls
++@ __ul_upcall6_wait (r1 = the poll word) in the program.  That decides
++@ whether another thread should run meanwhile; if so this asks for a
++@ callback (the switcher runs as the SWI returns to USR) and claims the
++@ UpCall with r0 = 0, so V3DRender ends the wait with EINTR and libdrm asks
++@ again once this thread runs again.  Otherwise it passes the UpCall on.
++
++#include "internal/asm_dec.s"
++
++	.syntax unified
++	.text
++
++#if defined(__ARM_EABI__) && !defined(PIC) && !defined(__TARGET_SCL__)
++
++.set	UP6_SUL_ADDR, 0		@ SUL's upcall handler for this program
++.set	UP6_SUL_R12, 4		@ ... and its R12 (the program's key)
++.set	UP6_FN, 8		@ __ul_upcall6_wait
++.set	UP6_FN_WORD, 12		@ its first instruction, as a check
++.set	UP6_CALLS, 16		@ reason-6 UpCalls for this program
++.set	UP6_CLAIMS, 20		@ ... claimed
++.set	UP6_CODE, 24		@ the handler
++
++	.global	__ul_upcall6_stub
++	.global	__ul_upcall6_stub_end
++__ul_upcall6_stub:
++	.word	0, 0, 0, 0, 0, 0
++
++	@ UpCallV: SVC mode, ip = the block.
++	TEQ	r0, #6
++	MOVNE	pc, lr
++	STMFD	sp!, {r0-r5, ip, lr}
++	MRS	r4, CPSR
++	MOV	r0, #16
++	MOV	r1, #0
++	MOV	r2, #0
++	MOV	r3, #0
++	SWI	XOS_ChangeEnvironment
++	BVS	1f
++	LDR	r0, [ip, #UP6_SUL_ADDR]
++	TEQ	r0, r1
++	LDREQ	r0, [ip, #UP6_SUL_R12]
++	TEQEQ	r0, r2
++	BNE	1f
++	@ Paged in.  Check the function is still where it was.
++	LDR	r3, [ip, #UP6_FN]
++	LDR	r0, [r3]
++	LDR	r1, [ip, #UP6_FN_WORD]
++	TEQ	r0, r1
++	BNE	1f
++	LDR	r0, [ip, #UP6_CALLS]
++	ADD	r0, r0, #1
++	STR	r0, [ip, #UP6_CALLS]
++	LDR	r0, [sp, #4]		@ r1 on entry: the poll word
++	MOV	r5, sp
++	BIC	sp, sp, #7		@ (AAPCS: 8-byte aligned)
++	BLX	r3
++	MOV	sp, r5
++	LDR	ip, [sp, #24]
++	TEQ	r0, #0
++	BEQ	1f
++	SWI	XOS_SetCallBack
++	LDR	r0, [ip, #UP6_CLAIMS]
++	ADD	r0, r0, #1
++	STR	r0, [ip, #UP6_CLAIMS]
++	MSR	CPSR_f, r4
++	LDMFD	sp!, {r0-r5, ip, lr}
++	MOV	r0, #0			@ claimed: end the wait now
++	LDMFD	sp!, {pc}
++1:
++	MSR	CPSR_f, r4
++	LDMFD	sp!, {r0-r5, ip, pc}	@ passed on
++__ul_upcall6_stub_end:
++
++#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/_yield.s b/gcc4/recipe/files/gcc/libunixlib/pthread/_yield.s
 index 864aa87..1543f7a 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/_yield.s
@@ -4626,7 +4741,7 @@ index dc80526..ecaf435 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..9b1ee22 100644
+index 4343190..ead018c 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -2,6 +2,9 @@
@@ -4711,7 +4826,7 @@ index 4343190..9b1ee22 100644
          {
            if (__pthread_thread_list->state == STATE_IDLE)
              {
-@@ -130,6 +166,10 @@ __pthread_context_switch (void)
+@@ -130,16 +166,34 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -4721,8 +4836,12 @@ index 4343190..9b1ee22 100644
 +	 scheduled anyway; the test now checks 'suspended' too.  */
        if (__pthread_running_thread->suspended)
  	continue;
++      /* 2026 (P21): a thread left out for a GPU wait (UpCall 6) runs again
++	 by itself: like a timed wait, it's no deadlock.  */
++      if (__pthread_running_thread->upcall_word != NULL)
++	iter = 0;
  
-@@ -137,9 +177,19 @@ __pthread_context_switch (void)
+       if (__pthread_running_thread->state == STATE_COND_TIMED_WAIT)
          {
            /* Check that the condition variable wait has not timed out */
            iter = 0; /* Prevent deadlock error ocurring if we are waiting */
@@ -4744,7 +4863,7 @@ index 4343190..9b1ee22 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +207,9 @@ __pthread_context_switch (void)
+@@ -157,6 +211,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -4754,13 +4873,14 @@ index 4343190..9b1ee22 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,7 +218,13 @@ __pthread_context_switch (void)
+@@ -165,7 +222,14 @@ __pthread_context_switch (void)
  #endif
  
      }
 -  while (__pthread_running_thread->state < STATE_RUNNING);
 +  while (__pthread_running_thread->state < STATE_RUNNING
-+	 || __pthread_running_thread->suspended);
++	 || __pthread_running_thread->suspended
++	 || __ul_upcall6_waiting (__pthread_running_thread));
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  if (locked)
@@ -5702,10 +5822,10 @@ index 0000000..cb1b5b6
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..b9f2ef1
+index 0000000..1a11daf
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,1479 @@
+@@ -0,0 +1,1502 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -7185,11 +7305,34 @@ index 0000000..b9f2ef1
 +}
 +
 +#endif
++
++/* P21 (UpCall 6, SVC mode, the program paged in): whether THREAD is the
++   core-0 idle thread; whether an aux thread is in a SWI forwarded to core
++   0 (MWC states 6 and 7), which could be the one making the UpCall.  */
++int
++__ul_mwc_is_idle (pthread_t thread)
++{
++  return __ul_mwc_on && thread == rt.idle;
++}
++
++int
++__ul_mwc_forwarding (void)
++{
++  if (!__ul_mwc_on)
++    return 0;
++  for (pthread_t t = aux_list; t; t = t->mwc_next)
++    {
++      volatile int *st = t->mwc_state;
++      if (st != NULL && (*st == 6 || *st == 7))
++	return 1;
++    }
++  return 0;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-index 37f75aa..99d6c9b 100644
+index 37f75aa..2ee2a8d 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-@@ -69,13 +69,30 @@ __pthread_new_node (pthread_t node)
+@@ -69,13 +69,32 @@ __pthread_new_node (pthread_t node)
    node->next = NULL;
    node->stack = NULL;
    node->keys = NULL;
@@ -7205,6 +7348,8 @@ index 37f75aa..99d6c9b 100644
 +  node->mwc_exited = 0;
 +  node->mwc_zombie = 0;
 +  node->mwc_deadline = 0;
++  node->upcall_word = NULL;
++  node->upcall_until = 0;
    node->cleanupfns = NULL;
    node->state = STATE_RUNNING;
 +  /* 2026: these were left uninitialised, so pthread_getschedparam
@@ -8184,10 +8329,10 @@ index fba1983..daa8ab7 100644
            && __pthread_running_thread->state == STATE_RUNNING)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c b/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c
 new file mode 100644
-index 0000000..130b336
+index 0000000..0350815
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,351 @@
 +/* Thread ticker: starting and stopping it, the Wimp filters, statistics.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -8422,6 +8567,7 @@ index 0000000..130b336
 +  busy++;
 +  set_filters (b, current_task ());
 +  ticker_on (b);
++  __ul_upcall6_on ();		/* (P21) */
 +  if (first_start_handle == -1)
 +    first_start_handle = filters_for;
 +  starts++;
@@ -8438,6 +8584,7 @@ index 0000000..130b336
 +    return;
 +
 +  busy++;
++  __ul_upcall6_off ();		/* (P21) */
 +  set_filters (b, 0);
 +  ticker_off (b);
 +  busy--;
@@ -8537,6 +8684,192 @@ index 0000000..130b336
 +  if (created)
 +    _swix (OS_File, _INR(0,2), 18, file, 0xFFF);	/* Text */
 +}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/upcall6.c b/gcc4/recipe/files/gcc/libunixlib/pthread/upcall6.c
+new file mode 100644
+index 0000000..e49df68
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/pthread/upcall6.c
+@@ -0,0 +1,180 @@
++/* 2026 (P21): OS_UpCall 6 for GPU waits: let another thread run while
++   one waits for the GPU.  Copyright (c) 2026 UnixLib Developers.
++
++   V3DRender 0.52 (with *V3DRender sleep on) makes OS_UpCall 6, r1 = a
++   poll word in its RMA, when a GPU wait would block.  This handler,
++   claimed on UpCallV while the thread ticker runs, claims it (r0 = 0)
++   when another of this program's core-0 threads could run.  V3DRender
++   then ends the wait with EINTR and libdrm asks again.  As the SWI
++   returns, the callback runs the switcher, which leaves this thread out
++   until the word is non-zero (set by V3DRender when a job finishes, the
++   wait's deadline passes or the file closes) or UPCALL_LIMIT_CS passes.
++   Agreed with V3DRender (MESA/handoffs/2026-12-01-v3drender-unixlib-
++   upcall-sleep-shape-agreed.md).
++
++   The handler itself (_upcall6.s) is copied into RMA, because UpCallV is
++   called whichever task is paged in; it calls __ul_upcall6_wait only when
++   this program is.  Not claimed (one thread, nothing else to run, a
++   critical section, a SWI forwarded from another core, or
++   UnixLib$UpCall6 = 0): V3DRender waits as before.  */
++
++#define __UL_RAW_RUNNING_THREAD 1
++
++#include <stddef.h>
++#include <string.h>
++#include <swis.h>
++#include <time.h>
++#include <pthread.h>
++
++#include <internal/os.h>
++#include <internal/unix.h>
++#include <internal/mwc.h>
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__) && !defined(PIC)
++
++#define UPCALL_LIMIT_CS 5	/* a safety net: the word should come first */
++
++#ifndef OS_SynchroniseCodeAreas
++#define OS_SynchroniseCodeAreas 0x6E
++#endif
++#define UpCallV 0x1D
++#define UP6_SUL_ADDR 0
++#define UP6_SUL_R12  1
++#define UP6_FN       2
++#define UP6_FN_WORD  3
++#define UP6_CALLS    4
++#define UP6_CLAIMS   5
++#define UP6_CODE     6		/* (words) */
++
++extern const unsigned int __ul_upcall6_stub[], __ul_upcall6_stub_end[];
++
++static unsigned int *up6;	/* the RMA copy, while claimed */
++static int up6_env = -1;	/* UnixLib$UpCall6: 0 turns it off */
++static unsigned int up6_calls, up6_claims;	/* from copies freed */
++
++/* Called by the RMA handler: SVC mode, IRQs on, this program paged in,
++   inside the SWI that made the UpCall.  1: claim (another thread runs).  */
++int
++__ul_upcall6_wait (volatile unsigned int *word)
++{
++  struct ul_global *g = &__ul_global;
++  struct __pthread_callevery_block *b = g->pthread_callevery_rma;
++  pthread_t self = __pthread_running_thread;
++
++  if (!g->pthread_system_running || g->pthread_num_running_threads <= 1
++      || b == NULL || b->pthread_worksemaphore || b->pthread_callback_semaphore
++      || self == NULL || self->state != STATE_RUNNING || self->suspended
++      || ((unsigned int) word & 3) != 0 || *word != 0)
++    return 0;
++  self->upcall_word = NULL;
++  /* A SWI forwarded from another core is run here by MWC, while the
++     core-0 thread it interrupted looks like the caller: leave it.  */
++  if (__ul_mwc_is_idle (self) || __ul_mwc_forwarding ())
++    return 0;
++  /* Only worth it if another thread here can run now.  */
++  int other = 0;
++  for (pthread_t t = __pthread_thread_list; t && !other; t = t->next)
++    if (t != self && t->state == STATE_RUNNING && !t->suspended
++	&& t->upcall_word == NULL && !__ul_mwc_is_idle (t))
++      other = 1;
++  if (!other)
++    return 0;
++  unsigned int now;
++  if (_swix (OS_ReadMonotonicTime, _OUT(0), &now) != NULL)
++    return 0;
++  self->upcall_until = (clock_t) (now + UPCALL_LIMIT_CS);
++  self->upcall_word = word;
++  return 1;
++}
++
++/* The switcher (USR mode, in the callback): whether THREAD is still to be
++   left out for a GPU wait.  Clears the wait once it's over.  */
++int
++__ul_upcall6_waiting (pthread_t thread)
++{
++  volatile unsigned int *w = thread->upcall_word;
++  if (w == NULL)
++    return 0;
++  if (*w == 0
++      && (int) ((unsigned long) clock ()
++		- (unsigned long) thread->upcall_until) < 0)
++    return 1;
++  thread->upcall_word = NULL;
++  return 0;
++}
++
++/* Claim UpCallV (with the ticker, while there's more than one thread).  */
++void
++__ul_upcall6_on (void)
++{
++  if (up6 != NULL)
++    return;
++  if (up6_env < 0)
++    {
++      char buf[4];
++      int len = 0;
++      up6_env = 1;
++      if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$UpCall6", buf,
++		 sizeof (buf) - 1, 0, 3, &len) == NULL
++	  && len == 1 && buf[0] == '0')
++	up6_env = 0;
++    }
++  if (!up6_env)
++    return;
++
++  size_t size = (const char *) __ul_upcall6_stub_end
++		- (const char *) __ul_upcall6_stub;
++  unsigned int *blk;
++  if (_swix (OS_Module, _IN(0) | _IN(3) | _OUT(2), 6, size, &blk) != NULL)
++    return;
++  memcpy (blk, __ul_upcall6_stub, size);
++  blk[UP6_SUL_ADDR] = (unsigned int) __ul_global.upcall_handler_addr;
++  blk[UP6_SUL_R12] = (unsigned int) __ul_global.upcall_handler_r12;
++  blk[UP6_FN] = (unsigned int) __ul_upcall6_wait;
++  blk[UP6_FN_WORD] = *(const unsigned int *) __ul_upcall6_wait;
++  blk[UP6_CALLS] = 0;
++  blk[UP6_CLAIMS] = 0;
++  _swix (OS_SynchroniseCodeAreas, _INR(0,2), 1, blk,
++	 (char *) blk + size - 1);
++  if (_swix (OS_Claim, _INR(0,2), UpCallV, blk + UP6_CODE, blk) != NULL)
++    {
++      _swix (OS_Module, _IN(0) | _IN(2), 7, blk);
++      return;
++    }
++  up6 = blk;
++}
++
++/* Release it (the ticker stops: exit, exec, vfork, one thread left).  */
++void
++__ul_upcall6_off (void)
++{
++  unsigned int *blk = up6;
++  if (blk == NULL)
++    return;
++  _swix (OS_Release, _INR(0,2), UpCallV, blk + UP6_CODE, blk);
++  up6 = NULL;
++  up6_calls += blk[UP6_CALLS];
++  up6_claims += blk[UP6_CLAIMS];
++  _swix (OS_Module, _IN(0) | _IN(2), 7, blk);
++}
++
++/* For tests: reason-6 UpCalls seen for this program, and claimed.  */
++void
++__ul_upcall6_counts (unsigned int *calls, unsigned int *claims)
++{
++  unsigned int *blk = up6;
++  *calls = up6_calls + (blk ? blk[UP6_CALLS] : 0);
++  *claims = up6_claims + (blk ? blk[UP6_CLAIMS] : 0);
++}
++
++#else
++
++int __ul_upcall6_waiting (pthread_t thread) { (void) thread; return 0; }
++void __ul_upcall6_on (void) { }
++void __ul_upcall6_off (void) { }
++void __ul_upcall6_counts (unsigned int *calls, unsigned int *claims)
++{
++  *calls = *claims = 0;
++}
++
++#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pwd/getlogin.c b/gcc4/recipe/files/gcc/libunixlib/pwd/getlogin.c
 index 63cfdd7..48ba739 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pwd/getlogin.c
@@ -16800,10 +17133,10 @@ index 7f47f19..78f24ae 100644
    __env_riscos ();
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..9b8d306 100644
+index 606421f..7786bc1 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,31 @@ VERSION {
+@@ -5,6 +5,32 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
@@ -16819,6 +17152,7 @@ index 606421f..9b8d306 100644
 +     __ul_self;
 +     __ul_mwc_*;
 +     __ul_bkl_*;
++     __ul_upcall6_*;
 +     __ul_jmp_restore;
 +     __ul_in_signal_handler;
 +     __ul_malloc_no_trim;
@@ -16835,7 +17169,7 @@ index 606421f..9b8d306 100644
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +41,19 @@ VERSION {
+@@ -16,12 +42,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -16855,7 +17189,7 @@ index 606421f..9b8d306 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +158,11 @@ VERSION {
+@@ -126,6 +159,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -16867,7 +17201,7 @@ index 606421f..9b8d306 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +174,9 @@ VERSION {
+@@ -137,6 +175,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
