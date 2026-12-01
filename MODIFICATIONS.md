@@ -1426,6 +1426,47 @@ UnixLib's thread stacks come from `ARMEABISupport_StackOp`, which maps only the 
 - **Pi 4 with MWC 0.01 test 9 loaded: new test `MWCStack`** (`mstktest`), PASS. Reading 200 deep stack pages costs 25 ns a page in a thread asked for MWC, against 2.2 µs a page (an abort each) in an ordinary thread.
 - **Also pass:** `MWCAsk`, `ErrnoLoc`, `LockKeys` and `Preempt`.
 
+### P16. A thread for another core gets an `mmap` stack, mapped when it's made (`pthread/mwc.c`, `pthread/create.c`, `pthread/context.c`, `pthread/np.c`, `pthread/newnode.c`, `sys/vfork.c`, `incl-local/pthread.h`, `incl-local/internal/mwc.h`) - commit `6e2d3bc`
+
+**Problem.** P15 mapped such a thread's ARMEABISupport stack by touching every page. That cost 589 µs per 1 MB, and if RAM ran out the program got a data abort in `pthread_create` instead of EAGAIN. Multicore agreed `mmap` stacks were the better answer (`Multicore/handoffs/2026-12-01-unixlib-reply-suggestions-rc6.md`).
+
+**Change.** For a thread asked for MWC with MWC present (P14):
+- **The stack:** it comes from `ARMEABISupport_MMapOp` MAP: anonymous, read/write, every page mapped at allocation. The lowest page is PROTECTed `PROT_NONE` as the guard. The block is given back with UNMAP when the scheduler cleans the thread up.
+  - These are direct SWIs: UnixLib's `mmap`/`munmap` take the library lock, which isn't safe in the scheduler.
+  - New fields `mmap_stack` and `mmap_len` are added at the end of the internal `struct __pthread_thread`.
+- **Not enough memory:** `pthread_create` gives EAGAIN.
+  - **Free pool first:** the free pool (dynamic area 6) is checked before MAP, because ARMEABISupport 1.08 leaves a phantom block, and so a dynamic area that can never be freed, when MAP fails for want of memory (review). Racy, but it keeps that rare.
+  - **Huge sizes:** a size near 4 GB gives EAGAIN instead of wrapping to one page (review).
+- **If the guard page can't be made:** an ordinary stack, committed as in P15.
+- **`fork` from such a thread** saves its stack as it does an ARMEABISupport one (review: it didn't know the `mmap` stack). Most EABI programs' heaps are in a dynamic area, where `fork` refuses anyway.
+- **`pthread_getattr_np`** describes the stack: the lowest usable byte, the size and a 4 KB guard.
+- **Programs that don't ask are unchanged.**
+- **On core 0 today:** a stack overflow into the guard page hits ARMEABISupport 1.08's bug below and dies with SIGILL rather than SIGSEGV. It's fatal either way. On a worker core MWC handles the fault itself.
+
+**ARMEABISupport 1.08 bug found here** (`mmap-asm.s`, `mmap_abort_handler`): on any fault inside an `mmap` block, the live code runs a leftover `REPORT_TEXT` debug line. That is `SWI &74C81`, with the message text placed straight after it.
+- **Without the Reporter module,** the X SWI fails and returns to the next word, so the text runs as code. The result is "Illegal Instruction" in SVC mode, which reaches the program as a fatal SIGILL.
+- **Any program is affected:** UnixLib's own `mmap`+`mprotect PROT_NONE` and a read of that page shows it. This is probably what Strada's JavaScriptCore guard pages met.
+- **With the debug lines gone,** the handler passes the fault on and the program would get SIGSEGV.
+- To report to Lee Noar, with the MAP leak above.
+
+**Verification.**
+- **Peer-reviewed.** It checked the ARMEABISupport source:
+  - MAP is eager and page aligned;
+  - PROTECT works page by page;
+  - UNMAP frees the whole block, guard included;
+  - unmapping in the scheduler is safe;
+  - blocks of threads never cleaned up are freed at exit.
+
+  It found the `fork` and wrap defects (fixed) and the MAP leak (worked round).
+- **Pi 4 with MWC 0.01 loaded: `MWCStack`** (`mstktest`), 14 checks, PASS:
+  - deep stack pages read in 25 ns in such a thread, against 2.2 µs in an ordinary one;
+  - `pthread_create` takes 124 µs (P15: 589);
+  - ARMEABISupport reports the stack read/write (7) and the guard `PROT_NONE` (0);
+  - a joined thread's stack is given back;
+  - 3.75 GB and `SIZE_MAX` stacks give EAGAIN;
+  - 200 threads with 8 MB stacks are made and given back in turn.
+- **Also pass:** `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
@@ -3254,7 +3295,13 @@ Outside `libunixlib/`, the repository has its own build and test kit:
 
 **Wide-character stdio is declared but not defined (2026-11-30).** `fwide`, `wprintf`, `fwprintf`, `vfwprintf`, `vwprintf`, `vswprintf`, `wscanf`, `fwscanf`, `swscanf`, `vfwscanf`, `vswscanf`, `vwscanf`, `getwchar`, `putwchar`, `fgetws` and `fputws` are in `<wchar.h>` but not in the library, so a program using them fails to link (`swprintf` is there). Found while checking the CuraEngine report; not yet asked for by a port.
 
-**ARMEABISupport: a "commit" stack operation (2026-12-01, P15).** For threads on other cores, UnixLib maps a thread's whole stack by touching every page. If RAM runs out the abort handler fails and the program gets a data abort, not an error. A StackOp that claims and maps a stack's pages and returns an error (the code is already there under `NO_STACK_ABORT_HANDLER`) would let `pthread_create` return EAGAIN. To ask Lee Noar, with the other ARMEABISupport points below.
+**ARMEABISupport 1.08: two `mmap` bugs (2026-12-01, P16).**
+- **A protection fault inside an `mmap` block crashes ARMEABISupport.** `mmap_abort_handler` runs a leftover `REPORT_TEXT` (`SWI &74C81` with inline text), so without the Reporter module the text executes: SIGILL in SVC mode instead of SIGSEGV.
+- **A MAP that fails for want of memory leaves a phantom block.** The block stays on its allocator, so that dynamic area can never be freed. UnixLib checks the free pool before MAP for thread stacks.
+
+To report to Lee Noar.
+
+**Since P16, no longer needed by UnixLib:**  For threads on other cores, UnixLib maps a thread's whole stack by touching every page. If RAM runs out the abort handler fails and the program gets a data abort, not an error. A StackOp that claims and maps a stack's pages and returns an error (the code is already there under `NO_STACK_ABORT_HANDLER`) would let `pthread_create` return EAGAIN. To ask Lee Noar, with the other ARMEABISupport points below.
 
 **ARMEABISupport: the first load from a fresh stack page gets 0 (Pi 4,
 RISC OS 5.31, ARMEABISupport 1.08, 2026-11-26).** Pi test `TouchRead`:

@@ -5,6 +5,17 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc7 (2026-12-01, pre-release, tag v5.0.3.13-rc7)
+
+5.0.3.13-rc6 plus P16. libtool `-version-info` 11:0:6. On the owner's Pi 4 with MWC 0.01 loaded: `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **A thread asked for MWC gets an `mmap` stack, mapped when it's made, with a `PROT_NONE` guard page (P16).** This replaces rc6's page-by-page commit.
+  - **Faster:** `pthread_create` takes 0.12 ms instead of 0.59 ms on a Pi 4.
+  - **Out of memory:** it now gives EAGAIN instead of a data abort.
+  - **Still on one core:** threads still all run on the program's own core.
+  - **Programs that don't ask are unchanged.**
+- **Found:** two ARMEABISupport 1.08 `mmap` bugs, for Lee Noar. A protection fault in an `mmap` block crashes it unless the Reporter module is loaded, and a MAP that fails for memory leaks a dynamic area.
+
 ## 5.0.3.13-rc6 (2026-12-01, pre-release, tag v5.0.3.13-rc6)
 
 5.0.3.13-rc5 plus P15. libtool `-version-info` 11:0:6. On the owner's Pi 4 with MWC 0.01 loaded: `MWCStack` (new), `MWCAsk`, `ErrnoLoc`, `LockKeys` and `Preempt` pass.
