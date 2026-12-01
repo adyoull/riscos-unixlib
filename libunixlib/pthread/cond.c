@@ -126,6 +126,11 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
       if (err)
         return err;
     }
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* (Worked out before the hold is taken: it may make a SWI.)  */
+  uint64_t mwc_deadline
+    = abstime != NULL ? __ul_mwc_deadline_ticks (cond->clock_id, abstime) : 0;
+#endif
 
   /* 2026 (peer review): with no other thread started, there is no one to
      signal and the scheduler doesn't run: return at once (a spurious
@@ -154,9 +159,18 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
       /* No timeout */
       __pthread_running_thread->state = STATE_COND_WAIT;
       __pthread_running_thread->condtimeout = 0;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      __pthread_running_thread->mwc_deadline = 0;
+#endif
     }
   else
     {
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      /* P20: to the microsecond with MWC (the switcher, an aux thread's
+	 FutexWait and core 0's sleep use it); condtimeout stays as the
+	 backstop, a centisecond or so later.  */
+      __pthread_running_thread->mwc_deadline = mwc_deadline;
+#endif
       __pthread_running_thread->state = STATE_COND_TIMED_WAIT;
       __pthread_running_thread->condtimeout = timeout;
     }

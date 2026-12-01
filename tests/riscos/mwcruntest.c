@@ -386,6 +386,60 @@ yielder (void *arg)
   return NULL;
 }
 
+/* ---- P20: short timed waits --------------------------------------- */
+
+/* The average length of N timed waits of US microseconds on a condition
+   using clock CLK, nobody signalling.  */
+static long long
+avg_wait_ns (clockid_t clk, int us, int n)
+{
+  pthread_condattr_t ca;
+  pthread_condattr_init (&ca);
+  pthread_condattr_setclock (&ca, clk);
+  pthread_cond_t c;
+  pthread_cond_init (&c, &ca);
+  pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+  long long t0 = now_ns ();
+  pthread_mutex_lock (&m);
+  for (int i = 0; i < n; i++)
+    {
+      struct timespec ts;
+      clock_gettime (clk, &ts);
+      ts.tv_nsec += us * 1000L;
+      while (ts.tv_nsec >= 1000000000)
+	{
+	  ts.tv_nsec -= 1000000000;
+	  ts.tv_sec++;
+	}
+      int e;
+      do
+	e = pthread_cond_timedwait (&c, &m, &ts);
+      while (e == 0);
+      if (e != ETIMEDOUT)
+	CHECK (0, "timed wait gave %d", e);
+    }
+  pthread_mutex_unlock (&m);
+  pthread_cond_destroy (&c);
+  return (now_ns () - t0) / n;
+}
+
+static void *
+aux_waits (void *arg)
+{
+  (void) arg;
+  return (void *) (int) (avg_wait_ns (CLOCK_MONOTONIC, 1000, 200) / 1000);
+}
+
+static volatile int sleeper_stop;
+static void *
+sleeper (void *arg)
+{
+  (void) arg;
+  while (!sleeper_stop)
+    usleep (20000);
+  return NULL;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -476,6 +530,39 @@ main (int argc, char **argv)
 	  pthread_join (t[0], NULL);
 	}
       printf ("core0: make and join a short aux thread: %lld us\n", (now_ns () - t0) / 50000);
+      printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+      return fails != 0;
+    }
+  if (strcmp (mode, "timedms") == 0)
+    {
+      /* P20: a 1 ms timed wait should last about 1 ms once MWC is in use
+	 (rc10: 10-20 ms, centiseconds), on this core and on another.  A
+	 longer wait on this core lets core 0 sleep (level 5).  */
+      extern unsigned int __ul_mwc_idle_loops, __ul_mwc_core0_sleeps;
+      make (&t[1], sleeper, NULL);		/* (MWC in use from here) */
+      long long mono = avg_wait_ns (CLOCK_MONOTONIC, 1000, 200);
+      long long real = avg_wait_ns (CLOCK_REALTIME, 1000, 200);
+      printf ("timedms: 1 ms waits on this core: %lld us (CLOCK_MONOTONIC), %lld us (CLOCK_REALTIME)\n",
+	      mono / 1000, real / 1000);
+      make (&t[0], aux_waits, NULL);
+      pthread_join (t[0], &r);
+      printf ("timedms: 1 ms waits on another core: %d us\n", (int) r);
+      unsigned int l0 = __ul_mwc_idle_loops, s0 = __ul_mwc_core0_sleeps;
+      long long w50 = avg_wait_ns (CLOCK_MONOTONIC, 50000, 4);
+      unsigned int loops = __ul_mwc_idle_loops - l0, sleeps = __ul_mwc_core0_sleeps - s0;
+      printf ("timedms: 50 ms waits on this core: %lld us; the idle thread went round %u times and slept %u times\n",
+	      w50 / 1000, loops, sleeps);
+      sleeper_stop = 1;
+      pthread_join (t[1], NULL);
+      if (mwc)
+	{
+	  CHECK (mono >= 1000000 && mono < 3000000, "1 ms monotonic waits on this core: %lld us", mono / 1000);
+	  CHECK (real >= 500000 && real < 6000000, "1 ms realtime waits on this core: %lld us", real / 1000);
+	  CHECK ((int) r >= 1000 && (int) r < 3000, "1 ms waits on another core: %d us", (int) r);
+	  CHECK (w50 >= 50000000 && w50 < 65000000, "50 ms waits: %lld us", w50 / 1000);
+	  if (__ul_mwc.level >= 5)
+	    CHECK (sleeps > 0, "core 0 slept during the 50 ms waits (%u loops, %u sleeps)", loops, sleeps);
+	}
       printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
       return fails != 0;
     }

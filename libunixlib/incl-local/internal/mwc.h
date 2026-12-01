@@ -130,6 +130,13 @@ extern int __ul_mwc_monotonic_ns (uint64_t *ns);
 extern int __ul_mwc_clock (clock_t *cs);
 extern int __ul_mwc_sleep_ns (uint64_t ns);
 
+/* P20: ABSTIME on CLOCK_ID as MWC counter ticks, for a condition wait's
+   mwc_deadline; 0 while MWC isn't in use.  Whether THREAD's mwc_deadline
+   has passed (core 0's switcher).  */
+extern uint64_t __ul_mwc_deadline_ticks (clockid_t clock_id,
+					 const struct timespec *abstime);
+extern int __ul_mwc_timed_out (pthread_t thread);
+
 /* exit (1) / _exit (2) and signals on aux threads, done by core 0.  */
 extern void __ul_mwc_exit_if_aux (int how, int status);
 extern int __ul_mwc_forward_signal (int sig);

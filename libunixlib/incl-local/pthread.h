@@ -144,6 +144,13 @@ struct __pthread_thread
   struct __pthread_thread *mwc_next;
   int mwc_exited;
   int mwc_zombie;
+
+  /* 2026 (P20): a pthread_cond_timedwait deadline in MWC counter ticks,
+     to the microsecond, once MWC is in use; 0 for none (then condtimeout,
+     in centiseconds, is all there is).  Set with condtimeout; cleared by
+     every other wait that sets condtimeout.  Added at the end: nothing in
+     assembler refers to it.  */
+  unsigned long long mwc_deadline;
 };
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */

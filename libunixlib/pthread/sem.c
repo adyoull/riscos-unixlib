@@ -365,6 +365,9 @@ sem_wait_until (sem_t *sem, const struct timespec *abstime)
       /* The context switcher wakes a thread when clock () is past
 	 condtimeout, so this is WAIT_CS from now.  */
       self->condtimeout = clock () + wait_cs - 1;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      self->mwc_deadline = 0;	/* (P20: centiseconds here) */
+#endif
       self->state = STATE_COND_TIMED_WAIT;
       __pthread_enable_ints ();
 

@@ -250,6 +250,21 @@ read_counter (void)
   return v;
 }
 
+static pthread_t aux_self (void);
+
+/* The counter on either core (P20): read directly on a worker, with
+   MWC_ReadCounter on core 0.  */
+static uint64_t
+now_ticks (void)
+{
+  if (aux_self ())
+    return read_counter ();
+  uint32_t lo, hi;
+  if (_swix (MWC_SWI (MWC_ReadCounter), _OUTR(0,1), &lo, &hi) != NULL)
+    return 0;
+  return ((uint64_t) hi << 32) | lo;
+}
+
 /* On core 0, a SWI now and then while waiting for an aux thread: RISC OS
    runs pending callbacks on the way out of a SWI, and MWC runs an aux
    thread's SWIs on core 0 from a callback.  A core-0 loop that never
@@ -655,6 +670,45 @@ clock_to_ticks (clock_t cs)
 	 + (uint64_t) ((uint32_t) d % 100) * __ul_mwc.freq / 100;
 }
 
+/* P20: a condition wait's deadline ABSTIME (on CLOCK_ID) in counter
+   ticks, to the microsecond, so a 1 ms timed wait lasts about 1 ms rather
+   than the 1-2 centiseconds condtimeout gives.  0 while MWC isn't in use
+   (no counter): condtimeout alone, as before.  */
+uint64_t
+__ul_mwc_deadline_ticks (clockid_t clock_id, const struct timespec *abstime)
+{
+  struct timespec now;
+  if (!__ul_mwc_on || clock_gettime (clock_id, &now) != 0)
+    return 0;
+  uint64_t c = now_ticks ();
+  if (c == 0)
+    return 0;
+  int64_t secs = (int64_t) abstime->tv_sec - now.tv_sec;
+  long nsecs = abstime->tv_nsec - now.tv_nsec;
+  if (nsecs < 0)
+    {
+      secs--;
+      nsecs += 1000000000L;
+    }
+  if (secs < 0)
+    return c;
+  if (secs > 10000000)		/* (as cond_deadline: 115 days at most) */
+    secs = 10000000, nsecs = 0;
+  return c + ns_to_ticks ((uint64_t) secs * 1000000000ull + nsecs);
+}
+
+/* Whether THREAD (in a timed condition wait) has passed its mwc_deadline:
+   core 0's switcher, for each such thread it looks at.  */
+int
+__ul_mwc_timed_out (pthread_t thread)
+{
+  uint64_t d = thread->mwc_deadline;
+  if (!__ul_mwc_on || d == 0)
+    return 0;
+  uint64_t c = now_ticks ();
+  return c != 0 && c >= d;
+}
+
 /* Sleep NS nanoseconds on an aux thread (signals aren't delivered to aux
    threads, so it isn't cut short).  0 on core 0.  */
 int
@@ -692,16 +746,19 @@ core0_can_sleep (void)
 
 /* On core 0: sleep until an aux thread signals (core0_signal) or any
    interrupt, unless BUSY (called again after core0_sleeping is set, so a
-   signal in between isn't lost) says there's something to do.  */
+   signal in between isn't lost) says there's something to do.  BUSY may
+   give a deadline in counter ticks (P20), passed to MWC_Core0Wait.  */
 static void
-core0_sleep (int (*busy) (void *), void *arg)
+core0_sleep (int (*busy) (uint64_t *))
 {
+  uint64_t deadline = 0;
   __atomic_store_n (&core0_sleeping, 1, __ATOMIC_SEQ_CST);
   unsigned int v = __atomic_load_n (&core0_poll, __ATOMIC_SEQ_CST);
-  if (!busy (arg))
+  if (!busy (&deadline))
     {
       __ul_mwc_core0_sleeps++;
-      (void) _swix (MWC_SWI (MWC_Core0Wait), _INR(0,3), &core0_poll, v, 0, 0);
+      (void) _swix (MWC_SWI (MWC_Core0Wait), _INR(0,3), &core0_poll, v,
+		    (uint32_t) deadline, (uint32_t) (deadline >> 32));
     }
   __atomic_store_n (&core0_sleeping, 0, __ATOMIC_SEQ_CST);
 }
@@ -763,7 +820,8 @@ __pthread_block (void)
   int st = self->state;
   uint64_t deadline = 0;
   if (st == STATE_COND_TIMED_WAIT)
-    deadline = clock_to_ticks (self->condtimeout);
+    deadline = self->mwc_deadline ? self->mwc_deadline	/* (P20) */
+	       : clock_to_ticks (self->condtimeout);
   while (self->state == st && st != STATE_RUNNING)
     {
       int r = futex_wait ((volatile void *) &self->state, st,
@@ -1181,9 +1239,9 @@ poll_aux (void)
 }
 
 static int
-threads_left (void *arg)
+threads_left (uint64_t *deadline)
 {
-  (void) arg;
+  (void) deadline;
   return __ul_global.pthread_num_running_threads == 0
 	 || rt.fwd_sigs || rt.exit_req || fault_word;
 }
@@ -1198,7 +1256,7 @@ __ul_mwc_main_waits (void)
   while (__ul_global.pthread_num_running_threads > 0)
     {
       if (core0_can_sleep ())
-	core0_sleep (threads_left, NULL);	/* (P19) */
+	core0_sleep (threads_left);	/* (P19) */
       core0_let_callbacks_run ();
       pthread_yield ();
     }
@@ -1208,23 +1266,49 @@ __ul_mwc_main_waits (void)
 }
 
 /* P19: whether the idle thread has anything to do, or another core-0
-   thread could run: then it mustn't sleep.  */
+   thread could run: then it mustn't sleep.
+   P20: a thread in a timed wait no longer counts as able to run.  The
+   first such deadline goes to *DEADLINE, and the idle thread sleeps if
+   it is more than a centisecond away.  MWC_Core0Wait only notices a
+   deadline when an interrupt ends the WFI, and the OS's centisecond
+   ticker is the interrupt sure to come; so a nearer deadline is watched
+   by the idle loop and the switcher instead, to the microsecond.  */
 static int
-core0_busy (void *arg)
+core0_busy (uint64_t *deadline)
 {
-  (void) arg;
   if (fault_word || rt.fwd_sigs || rt.exit_req
       || __ul_global.pthread_num_running_threads == 0)
     return 1;
   /* (With the hold: the switcher frees ended threads from the list.)  */
-  int busy = 0;
+  int busy = 0, timed = 0;
+  uint64_t first = 0;
   __pthread_disable_ints ();
   for (pthread_t t = __pthread_thread_list; t && !busy; t = t->next)
-    if (t != rt.idle && !t->suspended
-	&& (t->state >= STATE_RUNNING || t->state == STATE_COND_TIMED_WAIT))
-      busy = 1;
+    {
+      if (t == rt.idle || t->suspended)
+	continue;
+      if (t->state >= STATE_RUNNING)
+	busy = 1;
+      else if (t->state == STATE_COND_TIMED_WAIT)
+	{
+	  uint64_t d = t->mwc_deadline ? t->mwc_deadline
+		       : clock_to_ticks (t->condtimeout);
+	  if (!timed || d < first)
+	    first = d;
+	  timed = 1;
+	}
+    }
   __pthread_enable_ints ();
-  return busy;
+  if (busy)
+    return 1;
+  if (timed)
+    {
+      uint64_t now = now_ticks ();
+      if (now == 0 || first <= now || first - now < __ul_mwc.freq / 100)
+	return 1;
+      *deadline = first;
+    }
+  return 0;
 }
 
 static void *
@@ -1241,7 +1325,7 @@ idle_main (void *arg)
 	 rather than spin.  A thread in a timed wait counts as able to run
 	 (the switcher times it out), so it's never slept past.  */
       if (core0_can_sleep ())
-	core0_sleep (core0_busy, NULL);
+	core0_sleep (core0_busy);
       core0_let_callbacks_run ();
       pthread_yield ();
     }

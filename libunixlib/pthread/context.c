@@ -182,8 +182,13 @@ __pthread_context_switch (void)
              condtimeout, wrong across the wrap and for deadlines past
              2^31 cs).  */
           if (locked
-	      && (int) ((unsigned long) clock ()
-			- (unsigned long) __pthread_running_thread->condtimeout) > 0)
+	      && ((int) ((unsigned long) clock ()
+			 - (unsigned long) __pthread_running_thread->condtimeout) > 0
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+		  /* P20: a deadline to the microsecond, with MWC.  */
+		  || __ul_mwc_timed_out (__pthread_running_thread)
+#endif
+		  ))
             {
               __pthread_running_thread->state = STATE_RUNNING;
 
