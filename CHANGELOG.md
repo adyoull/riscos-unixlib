@@ -5,6 +5,16 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc5 (2026-12-01, pre-release, tag v5.0.3.13-rc5)
+
+5.0.3.13-rc4 plus P14. libtool `-version-info` 11:0:6 (5.0.3.13's new interfaces). On the owner's Pi 4 with MWC 0.01 loaded: `MWCAsk` (new), `ErrnoLoc`, `LockKeys` and `Preempt` pass.
+
+- **Programs can ask for threads to run on other cores under MWC (P14).** This is the Multicore project's module.
+  - **How to ask:** `pthread_attr_setmwc_np (&attr, 1)` for one thread, or the system variable `UnixLib$MWC` set to 1 for every thread.
+  - **Without MWC loaded,** both are ignored.
+  - **In this release nothing uses the answer yet:** every thread still runs on the program's own core.
+- New `make check` item and Pi test `MWCAsk`.
+
 ## 5.0.3.13-rc4 (2026-12-01, pre-release, tag v5.0.3.13-rc4)
 
 5.0.3.13-rc3 plus P13. libtool `-version-info` 11:0:6 (a new interface). On the owner's Pi 4 (native RISC OS, ARMEABISupport 1.08): `ErrnoLoc` (new), `LockKeys`, `Clock`, `Strings`, `FirstTouch`, `Scan` and `Preempt` pass.

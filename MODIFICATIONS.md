@@ -1365,6 +1365,39 @@ times out only once resumed. **Verification.** Peer-reviewed. Pi test
   - a call costs under 10 ns.
 - **Also pass:** `LockKeys`, `Clock`, `Strings`, `FirstTouch`, `Scan` and `Preempt`.
 
+### P14. Asking for threads on other cores (MWC); a no-op for now (new `pthread/mwc.c`, new `incl-local/internal/mwc.h`, `pthread/attr.c`, `pthread/create.c`, `include/pthread.h`, `vscript`) - commit `133d60e`
+
+**Problem.** The second step towards MWC, after P13. The opt-in was agreed with Multicore (`UnixLib/handoffs/2026-11-30-unixlib-mwc-gate5-interface-reply.md`); MWC's interface level 1 is in `Multicore/mwc/INTERFACE.md`. A program asks for a thread to run on another core with a thread attribute, or for every thread with a system variable, and both must be ignored where MWC isn't loaded.
+
+**Change.**
+- **`pthread_attr_setmwc_np (attr, on)` / `pthread_attr_getmwc_np`** (`_GNU_SOURCE`):
+  - **Where the flag lives:** `pthread_attr_t`'s public layout can't change and has no spare field. So the flag is the value `0x4D57` ("MW") in the top half of the attribute's `detachstate`, which otherwise holds only 0 or 1.
+  - **Why 16 bits, not one:** leftovers in an attribute never passed to `pthread_attr_init` don't ask by chance (review).
+  - **Hidden from the other functions:** `pthread_attr_getdetachstate` and `setdetachstate` hide and keep it; `pthread_create` copies only the detach bit.
+  - **Without MWC support** (non-EABI builds), asking with 1 gives ENOTSUP.
+- **`UnixLib$MWC`:** set to `1`, it asks for every thread the program creates. The first `pthread_create` reads it, once.
+- **Looking for MWC:** `MWC_Info` is called by name (its SWI chunk isn't allocated yet), only once something asks. It needs level 1 or later, a known identity register and at least one worker core.
+  - The answer is stored before the flag that says it's there, so a thread switched in between asks again rather than reading half an answer (review).
+  - `errno` and UnixLib's error buffer are left alone.
+- **`pthread_create`** works out whether the thread would go to MWC, and **doesn't use the answer yet**: every thread still runs on the program's own core. Gate 5 hands such threads to MWC there.
+- **Cost:** one `OS_ReadVarVal` at the first `pthread_create`, then a few loads.
+- **Interface:** two new functions; libtool stays 11:0:6 (this is all within 5.0.3.13, which is unreleased).
+
+**Verification.**
+- **Peer-reviewed.** No defect in this release. Two would have mattered at gate 5, and both are fixed:
+  - an early `__ul_mwc_detect` made `UnixLib$MWC` ignored;
+  - a half-written answer could be read.
+
+  The review also asked for the 16-bit flag, no error-buffer side effect, and ENOTSUP without MWC support. Its test points: the natural order, the variable put back by the test itself, either register accepted, and `pthread_attr_init` clearing the flag.
+- **`make check`:** the new functions are in the library.
+- **Pi 4 with MWC 0.01 test 9 loaded: new test `MWCAsk`** (`mwctest`), PASS in both runs (24 and 23 checks).
+  - **Detected:** version 1, 3 workers, 54 MHz counter, TPIDRURO, level 1.
+  - **The variable:** read by the first `pthread_create`, with MWC looked for only when it was 1, and put back as it was.
+  - **The attribute:** cleared by `pthread_attr_init`; works beside `detachstate`; a stray bit doesn't ask.
+  - **No MWC:** a SWI name that doesn't exist is treated as no MWC.
+  - **Threads asked for MWC:** run, join and detach as before.
+- **Also pass:** `ErrnoLoc`, `LockKeys` and `Preempt`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
@@ -3125,7 +3158,8 @@ friends for 5.0.3.2, 7:0:2; P6's thread attribute functions for 5.0.3.4,
 `__pthread_vfp_reclaim` for 5.0.3.8, 9:0:4; 5.0.3.9 and 5.0.3.10 changed
 code only, 9:1:4 and 9:2:4; `mkdtemp` for 5.0.3.11, 10:0:5; 5.0.3.12
 and 5.0.3.13-rc1 to rc3 changed code only, 10:1:5 and 10:2:5;
-`__errno_location` for 5.0.3.13-rc4, 11:0:6) and none
+`__errno_location` for 5.0.3.13-rc4 and
+`pthread_attr_setmwc_np`/`getmwc_np` for rc5, 11:0:6) and none
 removed, so the shared library's major
 version stays 5.
 
