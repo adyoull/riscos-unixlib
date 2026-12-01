@@ -50,6 +50,20 @@ extern int __ul_mwc_read_env (void);
    asked for (the attribute, or UnixLib$MWC) and MWC present.  */
 extern int __pthread_mwc_wanted (const pthread_attr_t *attr);
 
+/* 2026 (P15): map every page of the thread stack HANDLE (from
+   ARMEABISupport_StackOp) now, on this core, by loading a byte of each
+   from ARM code.  Returns the number of pages, or -1 if the stack's
+   bounds couldn't be read.
+   The whole stack is then in RAM (1 MB by default) for the thread's life.
+   If RAM runs out while mapping, ARMEABISupport's abort handler fails and
+   the program gets a data abort here, in pthread_create, rather than
+   EAGAIN (review): a "commit" StackOp from ARMEABISupport that returns an
+   error would fix that.
+   For gate 5, still lazily mapped: mmap pages given back with madvise
+   MADV_DONTNEED/MADV_FREE, and any other area mapped on first touch; aux
+   threads mustn't be the first to touch them.  */
+extern int __ul_commit_stack (void *handle);
+
 #endif
 
 #endif

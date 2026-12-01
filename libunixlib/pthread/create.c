@@ -64,10 +64,10 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
     gbl->pthread_system_running = 1;
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-  /* 2026 (P14): whether this thread would run on another core (MWC):
-     worked out, not used yet, so every thread still runs on this core.
-     Gate 5 hands such threads to MWC here.  */
-  (void) __pthread_mwc_wanted (attr);
+  /* 2026 (P14): whether this thread would run on another core (MWC).
+     So far only its stack is prepared for that (P15, below): every
+     thread still runs on this core.  Gate 5 hands such threads to MWC.  */
+  int mwc = __pthread_mwc_wanted (attr);
 #endif
 
   __pthread_disable_ints ();
@@ -139,6 +139,13 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
 				ARMEABISUPPORT_STACKOP_GET_BOUNDS,
 				thread->stack,
 				&thread->saved_context->r[13]);
+#  if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P15): a thread for another core gets its whole stack mapped
+     now, before anything can run it (MWC's rule: every page an aux
+     thread touches must already be mapped).  */
+  if (mwc)
+    (void) __ul_commit_stack (thread->stack);
+#  endif
 #endif
 
   /* Set the frame pointer to zero.  During stack backtraces, a frame

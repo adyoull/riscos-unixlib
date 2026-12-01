@@ -232,6 +232,12 @@ MWCAsk      (5.0.3.13, P14) Asking for threads on other cores (MWC):
             pthread_attr_setmwc_np beside detachstate, and looking for MWC
             (prints what MWC_Info says if MWC is loaded). Threads asked
             for MWC still run here in 5.0.3.13. Must print PASS twice.
+MWCStack    (5.0.3.13, P15) With MWC loaded, a thread asked for MWC gets
+            its whole stack mapped when it is created; an ordinary one
+            gets pages mapped as they are first touched. Times reading
+            200 deep stack pages in each, and pthread_create. Such a
+            thread's whole stack (1 MB by default) is in RAM. Must print
+            PASS.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport

@@ -14,6 +14,7 @@
 #include <kernel.h>
 
 #include <internal/mwc.h>
+#include <internal/swiparams.h>
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 
@@ -76,6 +77,32 @@ __ul_mwc_read_env (void)
       __ul_mwc.env_read = 1;
     }
   return __ul_mwc.env;
+}
+
+/* 2026 (P15): a thread on another core must find every page of its stack
+   mapped: ARMEABISupport maps a thread stack a page at a time, on the
+   first touch, by handling the abort on this core (and completes at most
+   60 bytes of the access, and gives the first load 0: M3, C10).  So the
+   whole stack is mapped here first.  A load, not a store: nothing on the
+   stack is changed (only the top page is in use yet).  */
+int
+__ul_commit_stack (void *handle)
+{
+  unsigned int lo, hi;
+  int pages = 0;
+
+  if (_swix (ARMEABISupport_StackOp, _INR(0,1) | _OUTR(1,2),
+	     ARMEABISUPPORT_STACKOP_GET_BOUNDS, handle, &lo, &hi) != NULL
+      || lo >= hi)
+    return -1;
+  for (unsigned int p = (hi - 1) & ~0xFFFu; p >= lo; p -= 0x1000)
+    {
+      (void) *(volatile const unsigned char *) p;
+      pages++;
+      if (p < 0x1000)
+	break;
+    }
+  return pages;
 }
 
 int

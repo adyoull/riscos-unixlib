@@ -11,6 +11,7 @@ VERSION {
      __ul_mwc;
      __ul_mwc_detect;
      __ul_mwc_read_env;
+     __ul_commit_stack;
      __pthread_mwc_wanted;
      __ul_self;
      __pthread_cancel_for_emutls;

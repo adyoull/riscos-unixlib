@@ -1,0 +1,5 @@
+| A thread asked for MWC gets its whole stack mapped at creation (P15),
+| an ordinary one page by page. Prints the times. Must print PASS.
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 8000K
+Run <UST$Dir>.mstktest
