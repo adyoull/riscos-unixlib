@@ -447,6 +447,38 @@ main (int argc, char **argv)
       printf ("%s with %d aux threads: %u loops\nPASS\n", mode, n, ticks);
       return 0;
     }
+  if (strcmp (mode, "core0") == 0)
+    {
+      /* P19: while this thread joins three aux threads that spin for 2 s,
+	 core 0 should sleep (MWC 0.06, level 5) rather than spin: count
+	 the idle thread's loops and sleeps.  Also: how long a join takes
+	 once the thread has ended.  */
+      extern unsigned int __ul_mwc_idle_loops, __ul_mwc_core0_sleeps;
+      unsigned int n = 120000000;	/* about 2 s each */
+      for (int i = 0; i < 3; i++)
+	make (&t[i], spin, (void *) n);
+      unsigned int l0 = __ul_mwc_idle_loops, s0 = __ul_mwc_core0_sleeps;
+      long long t0 = now_ns ();
+      for (int i = 0; i < 3; i++)
+	pthread_join (t[i], NULL);
+      long long dt = now_ns () - t0;
+      unsigned int loops = __ul_mwc_idle_loops - l0, sleeps = __ul_mwc_core0_sleeps - s0;
+      printf ("core0: joined 3 spinning aux threads in %lld ms; the idle thread went round %u times and slept %u times (level %u)\n",
+	      dt / 1000000, loops, sleeps, __ul_mwc.level);
+      if (mwc && __ul_mwc.level >= 5)
+	CHECK (sleeps > 0 && loops < 20 * (unsigned int) (dt / 10000000 + 1) + 100,
+	       "core 0 slept rather than spun (%u loops, %u sleeps)", loops, sleeps);
+      /* Join cost: 50 short threads made and joined one after another.  */
+      t0 = now_ns ();
+      for (int i = 0; i < 50; i++)
+	{
+	  make (&t[0], whoami, NULL);
+	  pthread_join (t[0], NULL);
+	}
+      printf ("core0: make and join a short aux thread: %lld us\n", (now_ns () - t0) / 50000);
+      printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+      return fails != 0;
+    }
   if (strcmp (mode, "optin") == 0)
     {
       /* P18: pthread_mwc_default_np (1) asks for every thread; an

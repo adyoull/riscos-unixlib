@@ -68,6 +68,7 @@
 #define MWC_SetFaultWord 13
 #define MWC_ReadCounter  14
 #define MWC_SetThreadName 17
+#define MWC_Core0Wait    21	/* level 5 */
 
 #define FUTEX_WOKEN    0
 #define FUTEX_DIFFERED 1
@@ -163,6 +164,19 @@ __ul_mwc_trace (const char *what, unsigned int a, unsigned int b)
 
 /* MWC writes a faulting aux thread's handle here (MWC_SetFaultWord).  */
 static volatile int fault_word;
+
+/* 2026 (P19): core 0 sleeping while it waits for aux threads.  An aux
+   thread bumps core0_poll when it does something a core-0 thread may be
+   waiting for (wakes one, ends, asks for an exit or a signal), and if
+   core 0 is waiting on the word (core0_sleeping) wakes it with
+   MWC_FutexWake, after the store.  Core 0 waits with MWC_Core0Wait
+   (interface level 5), which also ends at every interrupt, so the ticker,
+   callbacks and faults are seen within a centisecond.  */
+static volatile unsigned int core0_poll;
+static volatile int core0_sleeping;
+/* For tests: times round the idle thread's loop, and times core 0 slept
+   (MWC_Core0Wait).  */
+unsigned int __ul_mwc_idle_loops, __ul_mwc_core0_sleeps;
 
 /* -------------------------------------------------------------------- */
 /* MWC's worker SWIs (ThreadExit, FutexWait, FutexWake, Yield), through
@@ -660,6 +674,38 @@ __ul_mwc_sleep_ns (uint64_t ns)
 /* -------------------------------------------------------------------- */
 /* Waits.  */
 
+/* On an aux thread: tell core 0 something may let one of its threads go
+   on (P19).  */
+static void
+core0_signal (void)
+{
+  __atomic_fetch_add (&core0_poll, 1, __ATOMIC_SEQ_CST);
+  if (__atomic_load_n (&core0_sleeping, __ATOMIC_SEQ_CST))
+    (void) futex_wake (&core0_poll, 0x7FFFFFFF);
+}
+
+static inline int
+core0_can_sleep (void)
+{
+  return __ul_mwc_on && __ul_mwc.level >= 5;
+}
+
+/* On core 0: sleep until an aux thread signals (core0_signal) or any
+   interrupt, unless BUSY (called again after core0_sleeping is set, so a
+   signal in between isn't lost) says there's something to do.  */
+static void
+core0_sleep (int (*busy) (void *), void *arg)
+{
+  __atomic_store_n (&core0_sleeping, 1, __ATOMIC_SEQ_CST);
+  unsigned int v = __atomic_load_n (&core0_poll, __ATOMIC_SEQ_CST);
+  if (!busy (arg))
+    {
+      __ul_mwc_core0_sleeps++;
+      (void) _swix (MWC_SWI (MWC_Core0Wait), _INR(0,3), &core0_poll, v, 0, 0);
+    }
+  __atomic_store_n (&core0_sleeping, 0, __ATOMIC_SEQ_CST);
+}
+
 /* THREAD can run again (it waited for a mutex, condition, semaphore or
    join).  With the hold taken.  */
 void
@@ -671,6 +717,8 @@ __pthread_wake (pthread_t thread)
 		    __ATOMIC_RELEASE);
   if (thread->mwc_aux)
     (void) futex_wake ((volatile void *) &thread->state, 1);
+  else if (__ul_mwc_on && aux_self ())
+    core0_signal ();		/* (P19: a core-0 thread, from an aux one) */
 }
 
 /* A condition (or semaphore) wait has reached its deadline: take THREAD
@@ -925,7 +973,12 @@ __ul_mwc_pthread_exit (pthread_t self, void *status)
     self->mwc_zombie = 1;
   if (--__ul_global.pthread_num_running_threads == 0)
     rt.last_status = (int) status;
+  /* P19: a core-0 joiner waits as a blocked thread: let it go (it then
+     waits the few microseconds until MWC's state word says ended).  */
+  if (self->joined != NULL && !self->joined->mwc_aux)
+    __pthread_wake (self->joined);
   __pthread_enable_ints ();
+  core0_signal ();		/* (a thread fewer: main_waits, the idle thread) */
 
   /* Just in case a hold was left (a longjmp out of one, say).  */
   if (bkl.owner == (unsigned int) self)
@@ -956,9 +1009,23 @@ __ul_mwc_join (pthread_t tojoin, void **status)
 	}
       else
 	{
-	  core0_report_wait (&start, core0_let_callbacks_run (),
-			     "an aux thread to end", (unsigned int) tojoin);
-	  pthread_yield ();
+	  /* P19: wait as a blocked thread until the aux thread has been
+	     through pthread_exit (it wakes this one), instead of spinning;
+	     after that, MWC's state word follows within microseconds.  */
+	  __pthread_disable_ints ();
+	  pthread_t me = __pthread_running_thread;
+	  int block = !tojoin->mwc_exited && !MWC_ENDED (*st);
+	  if (block)
+	    me->state = STATE_JOIN;
+	  __pthread_enable_ints ();
+	  if (block)
+	    __pthread_block ();
+	  else
+	    {
+	      core0_report_wait (&start, core0_let_callbacks_run (),
+				 "an aux thread to end", (unsigned int) tojoin);
+	      pthread_yield ();
+	    }
 	}
     }
   __atomic_thread_fence (__ATOMIC_ACQUIRE);
@@ -1011,6 +1078,7 @@ __ul_mwc_exit_if_aux (int how, int status)
     return;
   rt.exit_status = status;
   __atomic_store_n (&rt.exit_req, how, __ATOMIC_SEQ_CST);
+  core0_signal ();
   park_for_ever ();
 }
 
@@ -1023,7 +1091,10 @@ __ul_mwc_forward_signal (int sig)
     return 0;
   /* (0 means "deliver what's pending": nothing is, on an aux thread.)  */
   if (sig > 0 && sig < 32)
-    __atomic_fetch_or (&rt.fwd_sigs, 1u << sig, __ATOMIC_SEQ_CST);
+    {
+      __atomic_fetch_or (&rt.fwd_sigs, 1u << sig, __ATOMIC_SEQ_CST);
+      core0_signal ();
+    }
   return 1;
 }
 
@@ -1059,6 +1130,8 @@ handle_faults (void)
 	  || state != 5)
 	continue;
       t->mwc_exited = 2;	/* reported once */
+      if (t->joined != NULL && !t->joined->mwc_aux)
+	__pthread_wake (t->joined);	/* (P19: a blocked core-0 joiner) */
       if (t->detachstate == PTHREAD_CREATE_DETACHED)
 	t->mwc_zombie = 1;
       snprintf (buf, sizeof (buf),
@@ -1107,6 +1180,14 @@ poll_aux (void)
   __ul_mwc_reap ();
 }
 
+static int
+threads_left (void *arg)
+{
+  (void) arg;
+  return __ul_global.pthread_num_running_threads == 0
+	 || rt.fwd_sigs || rt.exit_req || fault_word;
+}
+
 /* pthread_exit on the main thread while aux threads run (exit.c): wait
    for them, then end the program from here, on the main thread's stack.  */
 void
@@ -1116,12 +1197,34 @@ __ul_mwc_main_waits (void)
   pthread_setcancelstate (PTHREAD_CANCEL_DISABLE, NULL);
   while (__ul_global.pthread_num_running_threads > 0)
     {
+      if (core0_can_sleep ())
+	core0_sleep (threads_left, NULL);	/* (P19) */
       core0_let_callbacks_run ();
       pthread_yield ();
     }
   __atomic_thread_fence (__ATOMIC_ACQUIRE);
   trace ("main: every thread has ended", rt.last_status, 0);
   exit (rt.last_status);
+}
+
+/* P19: whether the idle thread has anything to do, or another core-0
+   thread could run: then it mustn't sleep.  */
+static int
+core0_busy (void *arg)
+{
+  (void) arg;
+  if (fault_word || rt.fwd_sigs || rt.exit_req
+      || __ul_global.pthread_num_running_threads == 0)
+    return 1;
+  /* (With the hold: the switcher frees ended threads from the list.)  */
+  int busy = 0;
+  __pthread_disable_ints ();
+  for (pthread_t t = __pthread_thread_list; t && !busy; t = t->next)
+    if (t != rt.idle && !t->suspended
+	&& (t->state >= STATE_RUNNING || t->state == STATE_COND_TIMED_WAIT))
+      busy = 1;
+  __pthread_enable_ints ();
+  return busy;
 }
 
 static void *
@@ -1131,7 +1234,14 @@ idle_main (void *arg)
   pthread_setcancelstate (PTHREAD_CANCEL_DISABLE, NULL);
   for (;;)
     {
+      __ul_mwc_idle_loops++;
       poll_aux ();
+      /* P19: nothing on this core can run (every other thread waits for
+	 an aux thread): sleep until one signals, or the next interrupt,
+	 rather than spin.  A thread in a timed wait counts as able to run
+	 (the switcher times it out), so it's never slept past.  */
+      if (core0_can_sleep ())
+	core0_sleep (core0_busy, NULL);
       core0_let_callbacks_run ();
       pthread_yield ();
     }
