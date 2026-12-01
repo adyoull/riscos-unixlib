@@ -12,6 +12,9 @@
 #include <kernel.h>
 #include <swis.h>
 #include <internal/swiparams.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/mwc.h>
+#endif
 
 /* <http://linux.die.net/man/3/pthread_getattr_np>
  * 
@@ -90,6 +93,9 @@ pthread_setname_np (pthread_t thread,
     return ERANGE;
 
   strcpy (thread->name, name);
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  __ul_mwc_set_name (thread);	/* (P18: for MWC's monitor) */
+#endif
 
   return 0;
 }

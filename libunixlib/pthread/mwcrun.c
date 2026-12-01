@@ -67,6 +67,7 @@
 #define MWC_TaskExit     11
 #define MWC_SetFaultWord 13
 #define MWC_ReadCounter  14
+#define MWC_SetThreadName 17
 
 #define FUTEX_WOKEN    0
 #define FUTEX_DIFFERED 1
@@ -803,6 +804,19 @@ __ul_mwc_reap (void)
     }
 }
 
+/* MWC takes a name of at most 15 characters (level 3).  */
+static void
+short_name (char *out, const char *name)
+{
+  int i = 0;
+  while (i < 15 && name[i] >= ' ')
+    {
+      out[i] = name[i];
+      i++;
+    }
+  out[i] = '\0';
+}
+
 static void
 aux_entry (pthread_t self)
 {
@@ -837,10 +851,26 @@ __ul_mwc_start_thread (pthread_t thread)
   int handle;
   unsigned int sp = ((unsigned int) thread->mmap_stack + thread->mmap_len)
 		    & ~7u;
+  /* Interface level 3 (MWC 0.04): the thread's name, and on this core its
+     creator as the parent tag (MWC knows an aux creator itself), for
+     MWC's monitor.  The name is ended by its NUL (a control
+     character).  */
+  int flags = 0, parent = 0;
+  char name[16];
+  short_name (name, thread->name);
+  if (__ul_mwc.level >= 3)
+    {
+      flags = 2;
+      if (!from_aux)
+	{
+	  flags |= 1;
+	  parent = (int) __pthread_running_thread;
+	}
+    }
   trace ("ThreadCreate", (unsigned) thread, sp);
-  if (_swix (MWC_SWI (MWC_ThreadCreate), _INR(0,4) | _OUT(0),
-	     (int) aux_entry, (int) thread, sp, 0, (int) thread,
-	     &handle) != NULL)
+  if (_swix (MWC_SWI (MWC_ThreadCreate), _INR(0,6) | _OUT(0),
+	     (int) aux_entry, (int) thread, sp, flags, (int) thread,
+	     parent, name, &handle) != NULL)
     {
       __pthread_disable_ints ();
       aux_unlink (thread);
@@ -860,6 +890,20 @@ __ul_mwc_start_thread (pthread_t thread)
   thread->mwc_state = state;
   __pthread_enable_ints ();
   return 0;
+}
+
+/* pthread_setname_np on an aux thread (P18): tell MWC too (level 3).  */
+void
+__ul_mwc_set_name (pthread_t thread)
+{
+  if (__ul_mwc_on && thread->mwc_aux && thread->mwc_handle != 0
+      && __ul_mwc.level >= 3)
+    {
+      char name[16];
+      short_name (name, thread->name);
+      (void) _swix (MWC_SWI (MWC_SetThreadName), _INR(0,1),
+		    thread->mwc_handle, name);
+    }
 }
 
 /* pthread_exit on an aux thread.  */
@@ -1229,7 +1273,7 @@ __ul_mwc_parked (void)
 int
 __ul_mwc_processors (void)
 {
-  if (!__ul_mwc_read_env ())
+  if (!__ul_mwc_read_env () && !__ul_mwc_program_default)
     return 0;
   if (!__ul_mwc.asked)
     __ul_mwc_detect ("MWC_Info");

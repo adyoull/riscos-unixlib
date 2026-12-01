@@ -18,6 +18,11 @@
 #define __PTHREAD_ATTR_MWC      0x4D570000u	/* "MW" */
 #define __PTHREAD_ATTR_HAS_MWC(ds) \
   (((unsigned int) (ds) & __PTHREAD_ATTR_MWC_MASK) == __PTHREAD_ATTR_MWC)
+/* 2026 (P18): pthread_attr_setmwc_np (attr, 0): not on another core,
+   whatever the program asked for every thread.  */
+#define __PTHREAD_ATTR_NOMWC    0x4D4E0000u	/* "MN" */
+#define __PTHREAD_ATTR_NO_MWC(ds) \
+  (((unsigned int) (ds) & __PTHREAD_ATTR_MWC_MASK) == __PTHREAD_ATTR_NOMWC)
 
 /* What MWC_Info said, once asked (pthread/mwc.c).  */
 struct __ul_mwc
@@ -42,6 +47,9 @@ extern struct __ul_mwc __ul_mwc;
    a name that doesn't exist).  Fills in __ul_mwc (asked and present, and
    what MWC_Info said); returns present.  Doesn't touch env.  */
 extern int __ul_mwc_detect (const char *info_name);
+
+/* 2026 (P18): set by pthread_mwc_default_np.  */
+extern int __ul_mwc_program_default;
 
 /* Read UnixLib$MWC once (env, env_read); returns env.  */
 extern int __ul_mwc_read_env (void);
@@ -99,6 +107,7 @@ extern void __ul_mwc_pthread_exit (pthread_t self, void *status)
 extern int __ul_mwc_join (pthread_t tojoin, void **status);
 extern void __ul_mwc_main_waits (void) __attribute__ ((noreturn));
 extern void __ul_mwc_detach (pthread_t thread);
+extern void __ul_mwc_set_name (pthread_t thread);
 extern void __ul_mwc_reap (void);
 
 /* Waits: make THREAD runnable (hold taken); wait until made runnable

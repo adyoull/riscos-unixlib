@@ -162,11 +162,19 @@ __ul_mwc_free_stack (pthread_t thread)
     }
 }
 
+/* 2026 (P18): pthread_mwc_default_np: every thread the program makes
+   asks for MWC unless its attribute says no.  */
+int __ul_mwc_program_default;
+#define program_default __ul_mwc_program_default
+
 int
 __pthread_mwc_wanted (const pthread_attr_t *attr)
 {
-  int want = __ul_mwc_read_env ()
-	     || (attr != NULL && __PTHREAD_ATTR_HAS_MWC (attr->detachstate));
+  /* An explicit "no" wins (P18).  */
+  if (attr != NULL && __PTHREAD_ATTR_NO_MWC (attr->detachstate))
+    return 0;
+  int want = (attr != NULL && __PTHREAD_ATTR_HAS_MWC (attr->detachstate))
+	     || program_default || __ul_mwc_read_env ();
   if (!want)
     return 0;
   /* MWC is looked for only once something asks for it.  */
@@ -186,10 +194,29 @@ pthread_attr_setmwc_np (pthread_attr_t *attr, int on)
     return EINVAL;
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   attr->detachstate = (attr->detachstate & ~__PTHREAD_ATTR_MWC_MASK)
-		      | (on ? __PTHREAD_ATTR_MWC : 0);
+		      | (on ? __PTHREAD_ATTR_MWC : __PTHREAD_ATTR_NOMWC);
   return 0;
 #else
   /* No MWC for this kind of program.  */
+  return on ? ENOTSUP : 0;
+#endif
+}
+
+/* 2026 (P18): ask (ON 1) for every thread the program creates from now
+   on to run on another core, except those whose attribute says no
+   (pthread_attr_setmwc_np (attr, 0)); ON 0 stops asking (UnixLib$MWC
+   still counts).  For a program that can't reach the attributes of the
+   threads its libraries make (a Wimp program using libavcodec, say),
+   without the global UnixLib$MWC.  Ignored when MWC isn't loaded.  */
+int
+pthread_mwc_default_np (int on)
+{
+  if (on != 0 && on != 1)
+    return EINVAL;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  program_default = on;
+  return 0;
+#else
   return on ? ENOTSUP : 0;
 #endif
 }

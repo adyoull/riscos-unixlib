@@ -447,6 +447,46 @@ main (int argc, char **argv)
       printf ("%s with %d aux threads: %u loops\nPASS\n", mode, n, ticks);
       return 0;
     }
+  if (strcmp (mode, "optin") == 0)
+    {
+      /* P18: pthread_mwc_default_np (1) asks for every thread; an
+	 attribute's explicit "no" still wins; names reach MWC.  */
+      pthread_attr_t no, plain;
+      int on = -1;
+      pthread_attr_init (&plain);
+      pthread_attr_init (&no);
+      pthread_attr_setmwc_np (&no, 0);
+      CHECK (pthread_attr_getmwc_np (&no, &on) == 0 && on == 0, "explicit no reads back 0 (%d)", on);
+      CHECK (pthread_mwc_default_np (2) == EINVAL, "pthread_mwc_default_np (2): EINVAL");
+      CHECK (pthread_mwc_default_np (1) == 0, "pthread_mwc_default_np (1)");
+      CHECK (pthread_create (&t[0], NULL, whoami, NULL) == 0 && pthread_join (t[0], &r) == 0,
+	     "default thread made");
+      if (mwc)
+	CHECK (r == (void *) 1, "with the program default, a NULL-attribute thread runs on another core (%d)", (int) r);
+      CHECK (pthread_create (&t[0], &plain, whoami, NULL) == 0 && pthread_join (t[0], &r) == 0,
+	     "plain-attribute thread made");
+      if (mwc)
+	CHECK (r == (void *) 1, "a plain attribute follows the program default (%d)", (int) r);
+      CHECK (pthread_create (&t[0], &no, whoami, NULL) == 0 && pthread_join (t[0], &r) == 0,
+	     "explicit-no thread made");
+      CHECK (r == (void *) 2, "an explicit no stays on this core (%d)", (int) r);
+      /* Name it while it runs: MWC's monitor shows "mwc-named".  */
+      stop = 0;
+      CHECK (pthread_create (&t[1], NULL, ticker, NULL) == 0, "ticker made");
+      CHECK (pthread_setname_np (t[1], "mwc-named") == 0, "setname");
+      char nm[32];
+      CHECK (pthread_getname_np (t[1], nm, sizeof nm) == 0 && strcmp (nm, "mwc-named") == 0, "getname");
+      usleep (20000);
+      stop = 1;
+      pthread_join (t[1], NULL);
+      long np = sysconf (_SC_NPROCESSORS_ONLN);
+      printf ("sysconf (_SC_NPROCESSORS_ONLN) with the program default: %ld\n", np);
+      if (mwc)
+	CHECK (np == (long) __ul_mwc.workers + 1, "sysconf: workers + 1 (%ld)", np);
+      pthread_mwc_default_np (0);
+      printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+      return fails != 0;
+    }
   if (strcmp (mode, "sleep0") == 0)
     {
       /* usleep on this core (SIGALRM, outside the desktop) while aux
