@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc12 (2026-12-01, pre-release, tag v5.0.3.13-rc12)
+
+5.0.3.13-rc11 plus P21. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.06 loaded: `UpCall6` (new), `MWCRun`, `MWCModes`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **GPU waits let other threads run** (P21). With V3DRender 0.52's `*V3DRender sleep on` and riscos-mesa 27test11 or later, a thread waiting for the GPU gives way to the program's other threads until its work is done. UnixLib handles V3DRender's `OS_UpCall 6`. `UnixLib$UpCall6=0` turns this off.
+
 ## 5.0.3.13-rc11 (2026-12-01, pre-release, tag v5.0.3.13-rc11)
 
 5.0.3.13-rc10 plus P20. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.06 loaded: `MWCRun`, `MWCModes` (now with `timedms`), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.

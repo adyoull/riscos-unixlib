@@ -1604,6 +1604,46 @@ UnixLib's thread stacks come from `ARMEABISupport_StackOp`, which maps only the 
   - 50 ms waits on core 0 took 50004 µs, and core 0 slept 71 times during them.
 - **`MWCRun`**, the other `MWCModes` (including `core0`), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` all pass.
 
+### P21. OS_UpCall 6 for GPU waits: other threads run meanwhile (`pthread/upcall6.c`, `pthread/_upcall6.s` (new), `pthread/context.c`, `pthread/ticker.c`, `pthread/mwcrun.c`, `pthread/newnode.c`, `incl-local/pthread.h`, `incl-local/internal/mwc.h`, `Makefile.am`, `vscript`) - commit `ec8a884`
+
+**Problem.** A thread waiting for the GPU (riscos-mesa's libdrm calling V3DRender's SYNCOBJ_WAIT or WAIT_BO) held core 0 in V3DRender's WFI loop, so the program's other threads couldn't run meanwhile. V3DRender asked for an `OS_UpCall 6` ("sleep on a poll word") route, as TaskWindow offers tasks. UnixLib can't sleep a thread inside a SWI: its threads share one SVC stack and switch only on the way back to USR. The agreed shape is instead to end the SWI and wait in UnixLib (`MESA/handoffs/2026-12-01-v3drender-unixlib-upcall-sleep-shape-agreed.md`; V3DRender 0.52's side: `…-v3drender-0.52-upcall6-side-ready.md`).
+
+**Change.**
+- **The handler.** While the thread ticker runs (more than one thread), UnixLib claims UpCallV. The handler is in a small RMA block (copied from `_upcall6.s`, like the ticker routines), because UpCallV is called whichever task is paged in.
+  - It acts only on reason 6, and only when this program is paged in: SUL's upcall handler and R12 are the current ones, the same check the ticker makes.
+  - It then calls `__ul_upcall6_wait` in the program (SVC mode).
+- **When it claims:**
+  - more than one thread;
+  - no critical section (both thread semaphores 0);
+  - the caller is a core-0 thread, running, not the MWC idle thread;
+  - no MWC aux thread is in a forwarded SWI (states 6/7), which could be the real caller;
+  - the poll word is word-aligned and still 0;
+  - another core-0 thread can run now.
+- **On a claim:**
+  - the thread is marked to wait on the word for at most 5 cs (a safety net);
+  - the handler calls `OS_SetCallBack` and claims with r0 = 0;
+  - V3DRender ends the wait with EINTR, and libdrm (riscos-mesa 27test11) repeats the ioctl when the thread runs again.
+- **The switcher** (as the SWI returns to USR) leaves the thread out until the word is non-zero or the limit passes. Such a thread counts as a timed wait for the deadlock check.
+- **Otherwise** the UpCall is passed on, and V3DRender (or TaskWindow) waits as before.
+- **The vector is released** when the ticker stops (exit, exec, vfork, one thread left).
+- **`UnixLib$UpCall6` = 0** turns it off for programs started afterwards.
+- **Without V3DRender's `sleep on`** no UpCall is made, so nothing changes.
+
+**Limits.**
+- Shared-library (PIC) builds don't claim the vector.
+- If the callback doesn't switch threads (rare), the thread runs on and may later be left out for up to 5 cs at its next switch.
+
+**Verification.** Pi 4, MWC 0.06 loaded:
+- **New `UpCall6` test (`up6test`):** a thread makes `OS_UpCall 6` while another plays the GPU, setting the word 2 ms later and yielding.
+  - all 100 waits claimed;
+  - each lasted 2.002 ms on average (2.004 ms at most);
+  - the other thread ran meanwhile;
+  - none resumed before the word was set;
+  - not claimed with one thread, or with the word already set.
+- **`up6test off`** (`UnixLib$UpCall6=0`): nothing claimed, and the handler isn't installed.
+- **Regressions, all PASS:** `MWCRun`, `MWCModes`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt`, `FirstTouch`.
+- **With V3DRender 0.52 and a real GPU program:** to be measured by riscos-mesa (ctxbench10, GW1).
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
