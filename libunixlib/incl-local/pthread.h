@@ -121,6 +121,13 @@ struct __pthread_thread
      its key list, so it reads it without holding switching off.  Added
      at the end: nothing in assembler refers to it.  */
   struct __pthread_key *key_cache;
+
+  /* 2026 (P16): a stack for a thread asked for another core (MWC), from
+     ARMEABISupport_MMapOp: mapped when it's made, with the lowest page
+     PROT_NONE as the guard; NULL for an ordinary stack (stack above).
+     Added at the end: nothing in assembler refers to them.  */
+  void *mmap_stack;
+  size_t mmap_len;
 };
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */

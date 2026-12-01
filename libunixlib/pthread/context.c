@@ -12,6 +12,7 @@
 #include <internal/os.h>
 #include <internal/unix.h>
 #include <internal/swiparams.h>
+#include <internal/mwc.h>
 
 /* #define PTHREAD_DEBUG
 #define PTHREAD_DEBUG_CONTEXT
@@ -61,6 +62,11 @@ __pthread_cleanup_idle (pthread_t node)
 #endif
       node->stack = NULL;
     }
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P16): a thread for another core's mmap stack (only a SWI, so
+     safe here in the scheduler).  */
+  __ul_mwc_free_stack (node);
+#endif
 
   /* Free the node if it is detached.  If it is not detached, then we
      cannot do anything until another thread joins with it.  */

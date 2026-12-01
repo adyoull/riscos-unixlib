@@ -1,5 +1,11 @@
 /* mstktest: a thread for another core gets its whole stack mapped when it
-   is created (5.0.3.13, P15).
+   is created (5.0.3.13, P15; from P16 an mmap stack with a guard page).
+   Also (P16): pthread_getattr_np describes the stack and its guard page;
+   the guard page is PROT_NONE (asked of ARMEABISupport, not touched:
+   ARMEABISupport 1.08 crashes on a protection fault in an mmap block
+   unless the Reporter module is loaded, MODIFICATIONS P16); a stack too
+   big for memory gives EAGAIN, not an abort; 200 threads with 8 MB stacks
+   one after another (1.6 GB if the stacks weren't given back).
    ARMEABISupport maps a thread stack a page at a time, by handling the
    abort when a page is first touched.  So reading 200 untouched pages deep
    in an ordinary thread's stack costs an abort each (microseconds), while
@@ -11,7 +17,11 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include <time.h>
+#include <errno.h>
+#include <sys/mman.h>
+#include <swis.h>
 
 /* incl-local/internal/mwc.h (keep in step) */
 struct __ul_mwc
@@ -74,6 +84,21 @@ run (int ask, long long *create_ns)
   return (int) r;
 }
 
+static volatile int release;
+static void *wait_release (void *a) { (void) a; while (!release) usleep (5000); return (void *) 3; }
+static void *nothing (void *a) { return a; }
+
+/* The protection ARMEABISupport records for the page at P
+   (MMapOp GET_PROT, 1.07 and later), or -1.  */
+static int
+page_prot (const void *p)
+{
+  int prot;
+  if (_swix (ARMEABISupport_MMapOp, _INR(0,1) | _OUT(0), 6, p, &prot))
+    return -1;
+  return prot;
+}
+
 int
 main (void)
 {
@@ -100,6 +125,64 @@ main (void)
 	   asked, plain, plain2);
   else
     CHECK (asked > 500 && plain > 500, "without MWC, an asked-for thread is ordinary (%d ns, %d ns)", asked, plain);
+
+  /* P16: the stack's description and its guard page.  */
+  if (present)
+    {
+      pthread_attr_t a, got;
+      pthread_t t;
+      void *r = NULL;
+      pthread_attr_init (&a);
+      pthread_attr_setmwc_np (&a, 1);
+      release = 0;
+      CHECK (pthread_create (&t, &a, wait_release, NULL) == 0, "asked-for thread made");
+      CHECK (pthread_getattr_np (t, &got) == 0 && got.guardsize == 4096 && got.stacksize >= 1024 * 1024
+	     && ((unsigned) got.stackaddr & 0xFFF) == 0,
+	     "getattr_np: stack %p, %u bytes, guard %u", got.stackaddr, (unsigned) got.stacksize, (unsigned) got.guardsize);
+      unsigned char *lo = got.stackaddr;
+      volatile unsigned char sink = *(volatile unsigned char *) lo;
+      (void) sink;
+      CHECK (1, "the lowest usable stack page reads");
+      /* As ARMEABISupport records them: the stack read/write, the guard
+	 page no access.  */
+      int p_lo = page_prot (lo), p_guard = page_prot (lo - 4096);
+      printf ("protection as ARMEABISupport reports it: stack page %d, guard page %d\n", p_lo, p_guard);
+      CHECK ((p_lo & (PROT_READ | PROT_WRITE)) == (PROT_READ | PROT_WRITE) && p_guard == PROT_NONE,
+	     "stack read/write, guard page PROT_NONE (%d, %d)", p_lo, p_guard);
+      release = 1;
+      CHECK (pthread_join (t, &r) == 0 && r == (void *) 3, "the thread ran on and joined");
+      /* Its stack is given back when the scheduler cleans the thread up.  */
+      usleep (50000);
+      CHECK (page_prot (lo) == -1, "the joined thread's stack is given back (%d)", page_prot (lo));
+
+      /* Too big for memory: EAGAIN, not an abort.  */
+      pthread_attr_setstacksize (&a, 0xF0000000u);
+      int e = pthread_create (&t, &a, nothing, NULL);
+      CHECK (e == EAGAIN, "a 3.75 GB stack: EAGAIN (%d)", e);
+      if (e == 0)
+	pthread_join (t, NULL);
+      pthread_attr_setstacksize (&a, (size_t) -1);
+      e = pthread_create (&t, &a, nothing, NULL);
+      CHECK (e == EAGAIN, "a stack of SIZE_MAX: EAGAIN, not one page (%d)", e);
+      if (e == 0)
+	pthread_join (t, NULL);
+
+      /* Stacks given back: 200 threads with 8 MB stacks, one at a time.  */
+      pthread_attr_setstacksize (&a, 8u * 1024 * 1024);
+      int made = 0;
+      long long t0 = now_ns ();
+      for (int i = 0; i < 200; i++)
+	{
+	  if (pthread_create (&t, &a, nothing, NULL) != 0)
+	    break;
+	  pthread_join (t, NULL);
+	  made++;
+	}
+      long long t1 = now_ns ();
+      CHECK (made == 200, "200 threads with 8 MB stacks one after another (%d made)", made);
+      printf ("an asked-for thread with an 8 MB stack: %lld us to make and join\n", (t1 - t0) / 1000 / (made ? made : 1));
+      pthread_attr_destroy (&a);
+    }
 
   printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
   return fails != 0;

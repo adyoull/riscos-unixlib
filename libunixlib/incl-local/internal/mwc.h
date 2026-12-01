@@ -50,10 +50,23 @@ extern int __ul_mwc_read_env (void);
    asked for (the attribute, or UnixLib$MWC) and MWC present.  */
 extern int __pthread_mwc_wanted (const pthread_attr_t *attr);
 
+/* 2026 (P16): a stack for THREAD (its stack_size, plus a guard page) from
+   ARMEABISupport_MMapOp, mapped when it's made.  Returns 1 and sets
+   thread->mmap_stack and mmap_len; 0 if there isn't the memory; -1 if
+   the guard page couldn't be made (then nothing is kept: use an ordinary
+   stack, committed).  Only SWIs: no UnixLib lock is taken.  */
+extern int __ul_mwc_new_stack (pthread_t thread);
+
+/* Give back THREAD's mmap stack, if it has one (safe in the scheduler:
+   only a SWI).  */
+extern void __ul_mwc_free_stack (pthread_t thread);
+
 /* 2026 (P15): map every page of the thread stack HANDLE (from
    ARMEABISupport_StackOp) now, on this core, by loading a byte of each
    from ARM code.  Returns the number of pages, or -1 if the stack's
    bounds couldn't be read.
+   Since P16 only a fall-back, for when an mmap stack's guard page can't
+   be made.
    The whole stack is then in RAM (1 MB by default) for the thread's life.
    If RAM runs out while mapping, ARMEABISupport's abort handler fails and
    the program gets a data abort here, in pthread_create, rather than

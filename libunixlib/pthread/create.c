@@ -91,9 +91,25 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
   thread->stack_size = attr ? attr->stacksize : PTHREAD_DEFAULT_MAX_STACK_SIZE;
 #endif
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P16): a thread for another core gets a stack that is mapped
+     when it's made (mmap), so running out of memory gives EAGAIN here.
+     If its guard page can't be made, an ordinary stack, committed below
+     (P15).  */
+  int mmap_ok = mwc ? __ul_mwc_new_stack (thread) : -1;
+  if (mmap_ok < 0)
+    thread->stack = __pthread_new_stack (thread);
+#else
   thread->stack = __pthread_new_stack (thread);
+#endif
 
-  if (thread->saved_context == NULL || thread->stack == NULL)
+  if (thread->saved_context == NULL
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      || (thread->stack == NULL && thread->mmap_stack == NULL)
+#else
+      || thread->stack == NULL
+#endif
+      )
     {
 #if __UNIXLIB_CHUNKED_STACK
       if (thread->stack != NULL)
@@ -101,6 +117,9 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
 #else
       if (thread->stack != 0)
 	_swix(ARMEABISupport_StackOp, _INR(0,1), ARMEABISUPPORT_STACKOP_FREE, thread->stack);
+#  if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      __ul_mwc_free_stack (thread);
+#  endif
 #endif
 
       if (thread->saved_context != NULL)
@@ -135,15 +154,23 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
   thread->saved_context->r[13] = (int)((char *)thread->stack
 				       + thread->stack_size);
 #else
+#  if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (thread->mmap_stack != NULL)
+    /* 2026 (P16): the top of the mmap stack; it's all mapped already.  */
+    thread->saved_context->r[13] = (int) ((char *) thread->mmap_stack
+					  + thread->mmap_len);
+  else
+#  endif
   _swix(ARMEABISupport_StackOp, _INR(0,1)|_OUT(2),
 				ARMEABISUPPORT_STACKOP_GET_BOUNDS,
 				thread->stack,
 				&thread->saved_context->r[13]);
 #  if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-  /* 2026 (P15): a thread for another core gets its whole stack mapped
-     now, before anything can run it (MWC's rule: every page an aux
-     thread touches must already be mapped).  */
-  if (mwc)
+  /* 2026 (P15): a thread for another core whose stack came from the
+     ordinary allocator (P16's guard page couldn't be made) gets its whole
+     stack mapped now, before anything can run it (MWC's rule: every page
+     an aux thread touches must already be mapped).  */
+  if (mwc && thread->mmap_stack == NULL)
     (void) __ul_commit_stack (thread->stack);
 #  endif
 #endif

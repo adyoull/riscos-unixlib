@@ -70,6 +70,8 @@ __pthread_new_node (pthread_t node)
   node->stack = NULL;
   node->keys = NULL;
   node->key_cache = NULL;
+  node->mmap_stack = NULL;
+  node->mmap_len = 0;
   node->cleanupfns = NULL;
   node->state = STATE_RUNNING;
   /* 2026: these were left uninitialised, so pthread_getschedparam

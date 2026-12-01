@@ -41,6 +41,20 @@ pthread_getattr_np(pthread_t thread,
   if (!thread || !attr)
     return EINVAL;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P16): a thread for another core's mmap stack: the guard page
+     is the lowest.  Both read once, so a clean-up in between can't mix
+     them (review).  */
+  void *mstack = *(void *volatile *) &thread->mmap_stack;
+  size_t mlen = *(volatile size_t *) &thread->mmap_len;
+  if (mstack != NULL && mlen > 0x1000)
+    {
+      attr->stackaddr = (char *) mstack + 0x1000;
+      attr->stacksize = mlen - 0x1000;
+      attr->guardsize = 0x1000;
+      return 0;
+    }
+#endif
   if (!thread->stack)
     return ESRCH;
 

@@ -42,11 +42,21 @@ fork_save_stack (void *sp)
   unsigned int base, top;
 
   fork_stack_copy = NULL;
-  if (_swix (ARMEABISupport_StackOp, _INR(0,1) | _OUT(1),
-	     2 /* get stack */, sp, &handle)
-      || _swix (ARMEABISupport_StackOp, _INR(0,1) | _OUTR(1,2),
-		3 /* get bounds */, handle, &base, &top)
-      || (unsigned int) sp < base || (unsigned int) sp > top)
+  pthread_t self = __pthread_running_thread;
+  if (self != NULL && self->mmap_stack != NULL
+      && (unsigned int) sp >= (unsigned int) self->mmap_stack
+      && (unsigned int) sp <= (unsigned int) self->mmap_stack + self->mmap_len)
+    {
+      /* 2026 (P16): a thread asked for another core (MWC) has an mmap
+	 stack, which ARMEABISupport's stack calls don't know (review).  */
+      base = (unsigned int) self->mmap_stack + 0x1000;
+      top = (unsigned int) self->mmap_stack + self->mmap_len;
+    }
+  else if (_swix (ARMEABISupport_StackOp, _INR(0,1) | _OUT(1),
+		  2 /* get stack */, sp, &handle)
+	   || _swix (ARMEABISupport_StackOp, _INR(0,1) | _OUTR(1,2),
+		     3 /* get bounds */, handle, &base, &top)
+	   || (unsigned int) sp < base || (unsigned int) sp > top)
     return 0;			/* not an ARMEABISupport stack: nothing to do */
   fork_stack_size = top - (unsigned int) sp;
   if (fork_stack_size == 0)

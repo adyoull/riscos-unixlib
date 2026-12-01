@@ -15,6 +15,7 @@
 
 #include <internal/mwc.h>
 #include <internal/swiparams.h>
+#include <sys/mman.h>
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 
@@ -103,6 +104,62 @@ __ul_commit_stack (void *handle)
 	break;
     }
   return pages;
+}
+
+/* 2026 (P16): a thread for another core gets its stack from
+   ARMEABISupport_MMapOp rather than ARMEABISupport's stack allocator:
+   the pages are mapped when the block is made (so there's nothing to
+   touch, and running out of memory is an error, so pthread_create can
+   give EAGAIN), and the lowest page is made PROT_NONE as the guard (a
+   stack overflow faults there, as with an ordinary stack).  The block's
+   contents are left as they come: a stack needs no zeroing.  */
+int
+__ul_mwc_new_stack (pthread_t thread)
+{
+  /* A size near 4 GB would wrap to one page (review).  */
+  if (thread->stack_size > (size_t) -1 - 0x2000)
+    return 0;
+  size_t len = ((thread->stack_size + 0xFFF) & ~(size_t) 0xFFF) + 0x1000;
+  void *p = NULL;
+
+  /* ARMEABISupport 1.08 leaves a phantom block in its allocator when MAP
+     fails for want of memory, and that dynamic area can then never be
+     freed (review; noted for Lee Noar).  So don't ask when the free pool
+     plainly hasn't got the pages: racy, but it keeps the failure rare.
+     Dynamic area 6 is the free pool.  */
+  int free_bytes;
+  if (_swix (OS_ReadDynamicArea, _IN(0) | _OUT(1), 6, &free_bytes) == NULL
+      && (unsigned int) free_bytes < len)
+    return 0;
+
+  if (_swix (ARMEABISupport_MMapOp, _INR(0,6) | _OUT(0),
+	     ARMEABISUPPORT_MMAPOP_MAP, 0, len, PROT_READ | PROT_WRITE,
+	     MAP_PRIVATE | MAP_ANON, -1, 0, &p) != NULL
+      || p == NULL)
+    return 0;
+  if (_swix (ARMEABISupport_MMapOp, _INR(0,3),
+	     ARMEABISUPPORT_MMAPOP_PROTECT, p, 0x1000, PROT_NONE) != NULL)
+    {
+      (void) _swix (ARMEABISupport_MMapOp, _INR(0,2),
+		    ARMEABISUPPORT_MMAPOP_UNMAP, p, len);
+      return -1;
+    }
+  thread->mmap_stack = p;
+  thread->mmap_len = len;
+  return 1;
+}
+
+void
+__ul_mwc_free_stack (pthread_t thread)
+{
+  if (thread->mmap_stack != NULL)
+    {
+      (void) _swix (ARMEABISupport_MMapOp, _INR(0,2),
+		    ARMEABISUPPORT_MMAPOP_UNMAP, thread->mmap_stack,
+		    thread->mmap_len);
+      thread->mmap_stack = NULL;
+      thread->mmap_len = 0;
+    }
 }
 
 int
