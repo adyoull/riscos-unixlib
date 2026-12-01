@@ -843,10 +843,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..3f1ce94
+index 0000000..f97feaf
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,159 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -978,6 +978,13 @@ index 0000000..3f1ce94
 +extern int __ul_mwc_monotonic_ns (uint64_t *ns);
 +extern int __ul_mwc_clock (clock_t *cs);
 +extern int __ul_mwc_sleep_ns (uint64_t ns);
++
++/* P20: ABSTIME on CLOCK_ID as MWC counter ticks, for a condition wait's
++   mwc_deadline; 0 while MWC isn't in use.  Whether THREAD's mwc_deadline
++   has passed (core 0's switcher).  */
++extern uint64_t __ul_mwc_deadline_ticks (clockid_t clock_id,
++					 const struct timespec *abstime);
++extern int __ul_mwc_timed_out (pthread_t thread);
 +
 +/* exit (1) / _exit (2) and signals on aux threads, done by core 0.  */
 +extern void __ul_mwc_exit_if_aux (int how, int status);
@@ -1767,10 +1774,10 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..bcc639f 100644
+index eed3e61..6feb18e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-@@ -102,16 +102,81 @@ struct __pthread_thread
+@@ -102,16 +102,88 @@ struct __pthread_thread
    /* Is the thread suspended.  */
    unsigned int suspended : 1;
  
@@ -1816,6 +1823,13 @@ index eed3e61..bcc639f 100644
 +  struct __pthread_thread *mwc_next;
 +  int mwc_exited;
 +  int mwc_zombie;
++
++  /* 2026 (P20): a pthread_cond_timedwait deadline in MWC counter ticks,
++     to the microsecond, once MWC is in use; 0 for none (then condtimeout,
++     in centiseconds, is all there is).  Set with condtimeout; cleared by
++     every other wait that sets condtimeout.  Added at the end: nothing in
++     assembler refers to it.  */
++  unsigned long long mwc_deadline;
  };
  
  extern pthread_t __pthread_running_thread; /* Currently running thread */
@@ -1852,7 +1866,7 @@ index eed3e61..bcc639f 100644
  /* Print lots of general debugging info */
  /*#define PTHREAD_DEBUG*/
  /* Print debug info for the context switcher */
-@@ -180,10 +245,48 @@ struct __pthread_callevery_block
+@@ -180,10 +252,48 @@ struct __pthread_callevery_block
    volatile int pthread_callback_semaphore; /* Prevent a callback being set
      whilst servicing another callback.  */
    char filter_name[20];
@@ -1901,7 +1915,7 @@ index eed3e61..bcc639f 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -216,6 +319,11 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -216,6 +326,11 @@ extern stack_t __pthread_new_stack (pthread_t node);
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
  
@@ -4399,7 +4413,7 @@ index d2c4bf2..ada9df7 100644
  /* Set the cancelability state of the current thread */
  int
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/cond.c b/gcc4/recipe/files/gcc/libunixlib/pthread/cond.c
-index dc80526..3b4825c 100644
+index dc80526..ecaf435 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/cond.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/cond.c
 @@ -7,6 +7,8 @@
@@ -4472,7 +4486,7 @@ index dc80526..3b4825c 100644
  
    if (cond == NULL || mutex == NULL)
      return EINVAL;
-@@ -56,6 +106,40 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
+@@ -56,6 +106,45 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
    if (mutex->owner != __pthread_running_thread)
      return EINVAL;
  
@@ -4496,6 +4510,11 @@ index dc80526..3b4825c 100644
 +      if (err)
 +        return err;
 +    }
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* (Worked out before the hold is taken: it may make a SWI.)  */
++  uint64_t mwc_deadline
++    = abstime != NULL ? __ul_mwc_deadline_ticks (cond->clock_id, abstime) : 0;
++#endif
 +
 +  /* 2026 (peer review): with no other thread started, there is no one to
 +     signal and the scheduler doesn't run: return at once (a spurious
@@ -4513,12 +4532,24 @@ index dc80526..3b4825c 100644
    __pthread_disable_ints ();
  
    /* This call will not return an error unless mutex is NULL, which we've
-@@ -73,20 +157,8 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
+@@ -70,23 +159,20 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
+       /* No timeout */
+       __pthread_running_thread->state = STATE_COND_WAIT;
+       __pthread_running_thread->condtimeout = 0;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      __pthread_running_thread->mwc_deadline = 0;
++#endif
      }
    else
      {
 -      clock_t diff;
 -
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      /* P20: to the microsecond with MWC (the switcher, an aux thread's
++	 FutexWait and core 0's sleep use it); condtimeout stays as the
++	 backstop, a centisecond or so later.  */
++      __pthread_running_thread->mwc_deadline = mwc_deadline;
++#endif
        __pthread_running_thread->state = STATE_COND_TIMED_WAIT;
 -      if (cond->clock_id == CLOCK_MONOTONIC)
 -        {
@@ -4535,7 +4566,7 @@ index dc80526..3b4825c 100644
      }
  
    /* Add this thread to the linked list of threads that are waiting on
-@@ -106,16 +178,20 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
+@@ -106,16 +192,20 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
  
    __pthread_enable_ints ();
  
@@ -4562,7 +4593,7 @@ index dc80526..3b4825c 100644
      }
  
    return pthread_mutex_lock (mutex);
-@@ -139,8 +215,12 @@ pthread_cond_signal (pthread_cond_t *cond)
+@@ -139,8 +229,12 @@ pthread_cond_signal (pthread_cond_t *cond)
  #ifdef PTHREAD_DEBUG
        debug_printf ("-- pthread_cond_signal: Signalling thread %p, next waiting = %p\n", thread, thread->nextwait);
  #endif
@@ -4576,7 +4607,7 @@ index dc80526..3b4825c 100644
      }
  #ifdef PTHREAD_DEBUG
    else
-@@ -166,8 +246,16 @@ int pthread_cond_broadcast(pthread_cond_t *cond)
+@@ -166,8 +260,16 @@ int pthread_cond_broadcast(pthread_cond_t *cond)
    /* Set all threads waiting on the condition var to a runnable state */
    while (thread != NULL)
      {
@@ -4595,7 +4626,7 @@ index dc80526..3b4825c 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..10b64cd 100644
+index 4343190..9b1ee22 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -2,6 +2,9 @@
@@ -4691,7 +4722,7 @@ index 4343190..10b64cd 100644
        if (__pthread_running_thread->suspended)
  	continue;
  
-@@ -137,9 +177,14 @@ __pthread_context_switch (void)
+@@ -137,9 +177,19 @@ __pthread_context_switch (void)
          {
            /* Check that the condition variable wait has not timed out */
            iter = 0; /* Prevent deadlock error ocurring if we are waiting */
@@ -4701,14 +4732,19 @@ index 4343190..10b64cd 100644
 +             condtimeout, wrong across the wrap and for deadlines past
 +             2^31 cs).  */
 +          if (locked
-+	      && (int) ((unsigned long) clock ()
-+			- (unsigned long) __pthread_running_thread->condtimeout) > 0)
++	      && ((int) ((unsigned long) clock ()
++			 - (unsigned long) __pthread_running_thread->condtimeout) > 0
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++		  /* P20: a deadline to the microsecond, with MWC.  */
++		  || __ul_mwc_timed_out (__pthread_running_thread)
++#endif
++		  ))
              {
 -              /* Hmm, this will fail if the monotonic timer wraps around.  */
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +202,9 @@ __pthread_context_switch (void)
+@@ -157,6 +207,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -4718,7 +4754,7 @@ index 4343190..10b64cd 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,7 +213,13 @@ __pthread_context_switch (void)
+@@ -165,7 +218,13 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -5666,10 +5702,10 @@ index 0000000..cb1b5b6
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..7b18285
+index 0000000..b9f2ef1
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,1395 @@
+@@ -0,0 +1,1479 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -5920,6 +5956,21 @@ index 0000000..7b18285
 +  uint64_t v;
 +  __asm__ volatile ("isb\n\tmrrc p15, 1, %Q0, %R0, c14" : "=r" (v));
 +  return v;
++}
++
++static pthread_t aux_self (void);
++
++/* The counter on either core (P20): read directly on a worker, with
++   MWC_ReadCounter on core 0.  */
++static uint64_t
++now_ticks (void)
++{
++  if (aux_self ())
++    return read_counter ();
++  uint32_t lo, hi;
++  if (_swix (MWC_SWI (MWC_ReadCounter), _OUTR(0,1), &lo, &hi) != NULL)
++    return 0;
++  return ((uint64_t) hi << 32) | lo;
 +}
 +
 +/* On core 0, a SWI now and then while waiting for an aux thread: RISC OS
@@ -6327,6 +6378,45 @@ index 0000000..7b18285
 +	 + (uint64_t) ((uint32_t) d % 100) * __ul_mwc.freq / 100;
 +}
 +
++/* P20: a condition wait's deadline ABSTIME (on CLOCK_ID) in counter
++   ticks, to the microsecond, so a 1 ms timed wait lasts about 1 ms rather
++   than the 1-2 centiseconds condtimeout gives.  0 while MWC isn't in use
++   (no counter): condtimeout alone, as before.  */
++uint64_t
++__ul_mwc_deadline_ticks (clockid_t clock_id, const struct timespec *abstime)
++{
++  struct timespec now;
++  if (!__ul_mwc_on || clock_gettime (clock_id, &now) != 0)
++    return 0;
++  uint64_t c = now_ticks ();
++  if (c == 0)
++    return 0;
++  int64_t secs = (int64_t) abstime->tv_sec - now.tv_sec;
++  long nsecs = abstime->tv_nsec - now.tv_nsec;
++  if (nsecs < 0)
++    {
++      secs--;
++      nsecs += 1000000000L;
++    }
++  if (secs < 0)
++    return c;
++  if (secs > 10000000)		/* (as cond_deadline: 115 days at most) */
++    secs = 10000000, nsecs = 0;
++  return c + ns_to_ticks ((uint64_t) secs * 1000000000ull + nsecs);
++}
++
++/* Whether THREAD (in a timed condition wait) has passed its mwc_deadline:
++   core 0's switcher, for each such thread it looks at.  */
++int
++__ul_mwc_timed_out (pthread_t thread)
++{
++  uint64_t d = thread->mwc_deadline;
++  if (!__ul_mwc_on || d == 0)
++    return 0;
++  uint64_t c = now_ticks ();
++  return c != 0 && c >= d;
++}
++
 +/* Sleep NS nanoseconds on an aux thread (signals aren't delivered to aux
 +   threads, so it isn't cut short).  0 on core 0.  */
 +int
@@ -6364,16 +6454,19 @@ index 0000000..7b18285
 +
 +/* On core 0: sleep until an aux thread signals (core0_signal) or any
 +   interrupt, unless BUSY (called again after core0_sleeping is set, so a
-+   signal in between isn't lost) says there's something to do.  */
++   signal in between isn't lost) says there's something to do.  BUSY may
++   give a deadline in counter ticks (P20), passed to MWC_Core0Wait.  */
 +static void
-+core0_sleep (int (*busy) (void *), void *arg)
++core0_sleep (int (*busy) (uint64_t *))
 +{
++  uint64_t deadline = 0;
 +  __atomic_store_n (&core0_sleeping, 1, __ATOMIC_SEQ_CST);
 +  unsigned int v = __atomic_load_n (&core0_poll, __ATOMIC_SEQ_CST);
-+  if (!busy (arg))
++  if (!busy (&deadline))
 +    {
 +      __ul_mwc_core0_sleeps++;
-+      (void) _swix (MWC_SWI (MWC_Core0Wait), _INR(0,3), &core0_poll, v, 0, 0);
++      (void) _swix (MWC_SWI (MWC_Core0Wait), _INR(0,3), &core0_poll, v,
++		    (uint32_t) deadline, (uint32_t) (deadline >> 32));
 +    }
 +  __atomic_store_n (&core0_sleeping, 0, __ATOMIC_SEQ_CST);
 +}
@@ -6435,7 +6528,8 @@ index 0000000..7b18285
 +  int st = self->state;
 +  uint64_t deadline = 0;
 +  if (st == STATE_COND_TIMED_WAIT)
-+    deadline = clock_to_ticks (self->condtimeout);
++    deadline = self->mwc_deadline ? self->mwc_deadline	/* (P20) */
++	       : clock_to_ticks (self->condtimeout);
 +  while (self->state == st && st != STATE_RUNNING)
 +    {
 +      int r = futex_wait ((volatile void *) &self->state, st,
@@ -6853,9 +6947,9 @@ index 0000000..7b18285
 +}
 +
 +static int
-+threads_left (void *arg)
++threads_left (uint64_t *deadline)
 +{
-+  (void) arg;
++  (void) deadline;
 +  return __ul_global.pthread_num_running_threads == 0
 +	 || rt.fwd_sigs || rt.exit_req || fault_word;
 +}
@@ -6870,7 +6964,7 @@ index 0000000..7b18285
 +  while (__ul_global.pthread_num_running_threads > 0)
 +    {
 +      if (core0_can_sleep ())
-+	core0_sleep (threads_left, NULL);	/* (P19) */
++	core0_sleep (threads_left);	/* (P19) */
 +      core0_let_callbacks_run ();
 +      pthread_yield ();
 +    }
@@ -6880,23 +6974,49 @@ index 0000000..7b18285
 +}
 +
 +/* P19: whether the idle thread has anything to do, or another core-0
-+   thread could run: then it mustn't sleep.  */
++   thread could run: then it mustn't sleep.
++   P20: a thread in a timed wait no longer counts as able to run.  The
++   first such deadline goes to *DEADLINE, and the idle thread sleeps if
++   it is more than a centisecond away.  MWC_Core0Wait only notices a
++   deadline when an interrupt ends the WFI, and the OS's centisecond
++   ticker is the interrupt sure to come; so a nearer deadline is watched
++   by the idle loop and the switcher instead, to the microsecond.  */
 +static int
-+core0_busy (void *arg)
++core0_busy (uint64_t *deadline)
 +{
-+  (void) arg;
 +  if (fault_word || rt.fwd_sigs || rt.exit_req
 +      || __ul_global.pthread_num_running_threads == 0)
 +    return 1;
 +  /* (With the hold: the switcher frees ended threads from the list.)  */
-+  int busy = 0;
++  int busy = 0, timed = 0;
++  uint64_t first = 0;
 +  __pthread_disable_ints ();
 +  for (pthread_t t = __pthread_thread_list; t && !busy; t = t->next)
-+    if (t != rt.idle && !t->suspended
-+	&& (t->state >= STATE_RUNNING || t->state == STATE_COND_TIMED_WAIT))
-+      busy = 1;
++    {
++      if (t == rt.idle || t->suspended)
++	continue;
++      if (t->state >= STATE_RUNNING)
++	busy = 1;
++      else if (t->state == STATE_COND_TIMED_WAIT)
++	{
++	  uint64_t d = t->mwc_deadline ? t->mwc_deadline
++		       : clock_to_ticks (t->condtimeout);
++	  if (!timed || d < first)
++	    first = d;
++	  timed = 1;
++	}
++    }
 +  __pthread_enable_ints ();
-+  return busy;
++  if (busy)
++    return 1;
++  if (timed)
++    {
++      uint64_t now = now_ticks ();
++      if (now == 0 || first <= now || first - now < __ul_mwc.freq / 100)
++	return 1;
++      *deadline = first;
++    }
++  return 0;
 +}
 +
 +static void *
@@ -6913,7 +7033,7 @@ index 0000000..7b18285
 +	 rather than spin.  A thread in a timed wait counts as able to run
 +	 (the switcher times it out), so it's never slept past.  */
 +      if (core0_can_sleep ())
-+	core0_sleep (core0_busy, NULL);
++	core0_sleep (core0_busy);
 +      core0_let_callbacks_run ();
 +      pthread_yield ();
 +    }
@@ -7066,10 +7186,10 @@ index 0000000..7b18285
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-index 37f75aa..4b2e0ae 100644
+index 37f75aa..99d6c9b 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-@@ -69,13 +69,29 @@ __pthread_new_node (pthread_t node)
+@@ -69,13 +69,30 @@ __pthread_new_node (pthread_t node)
    node->next = NULL;
    node->stack = NULL;
    node->keys = NULL;
@@ -7084,6 +7204,7 @@ index 37f75aa..4b2e0ae 100644
 +  node->mwc_next = NULL;
 +  node->mwc_exited = 0;
 +  node->mwc_zombie = 0;
++  node->mwc_deadline = 0;
    node->cleanupfns = NULL;
    node->state = STATE_RUNNING;
 +  /* 2026: these were left uninitialised, so pthread_getschedparam
@@ -7537,7 +7658,7 @@ index 5119f7e..1d61de3 100644
 +  return __ul_self ();
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c b/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
-index 68da1bb..df0e69e 100644
+index 68da1bb..6583870 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
 @@ -77,18 +77,54 @@
@@ -7647,7 +7768,7 @@ index 68da1bb..df0e69e 100644
  
    sem_free (sem);
    return 0;
-@@ -199,176 +220,266 @@ sem_unlink(const char *name)
+@@ -199,176 +220,269 @@ sem_unlink(const char *name)
    return (-1);
  }
  
@@ -7822,8 +7943,6 @@ index 68da1bb..df0e69e 100644
  
 -      __pthread_enable_ints();
 -      /* XXX What about signals? */
--
--      pthread_rwlock_unlock(&sem->usem_interlock);
 +      pthread_t self = __pthread_running_thread;
 +      __pthread_disable_ints ();
 +      if (sem_take (sem))
@@ -7843,9 +7962,13 @@ index 68da1bb..df0e69e 100644
 +      /* The context switcher wakes a thread when clock () is past
 +	 condtimeout, so this is WAIT_CS from now.  */
 +      self->condtimeout = clock () + wait_cs - 1;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      self->mwc_deadline = 0;	/* (P20: centiseconds here) */
++#endif
 +      self->state = STATE_COND_TIMED_WAIT;
 +      __pthread_enable_ints ();
-+
+ 
+-      pthread_rwlock_unlock(&sem->usem_interlock);
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +      __pthread_block ();	/* (P17: this thread may be on another core) */
 +#else
