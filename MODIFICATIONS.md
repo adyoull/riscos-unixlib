@@ -1581,6 +1581,29 @@ UnixLib's thread stacks come from `ARMEABISupport_StackOp`, which maps only the 
 - **`MWCModes` `core0`** (new), PASS. Core 0 joined 3 spinning aux threads in 200 ms: the idle thread went round 81–84 times and slept each time (in rc9 it spun). Making and joining a short aux thread took 296–416 µs; an 8 MB-stack one took 9 ms in `MWCStack` (about 28 ms in rc8).
 - **`MWCRun`** (16 checks), the other `MWCModes`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` all pass.
 
+### P20. Timed condition waits to the microsecond with MWC; core 0 sleeps through them (`pthread/cond.c`, `pthread/context.c`, `pthread/mwcrun.c`, `pthread/sem.c`, `pthread/newnode.c`, `incl-local/pthread.h`, `incl-local/internal/mwc.h`) - commit `1a4d8eb`
+
+**Problem.**
+- **Every timed wait was in centiseconds.** `pthread_cond_timedwait` rounded its deadline up to whole centiseconds (`condtimeout`), on core 0 and on aux threads alike. A 1 ms wait lasted 10–20 ms. FFmpeg's Reel mwc8 polls the HEVC block with 1 ms timed waits (`FFmpeg/handoffs/2026-12-01-ffmpeg-multicore-mwc8-block-kept-going-rc10.md`).
+- **Timed waits stopped core 0 sleeping (P19).** P19 counted a core-0 thread in a timed wait as able to run, so the idle thread spun for as long as one existed.
+
+**Change.**
+- **A deadline in counter ticks.** Once MWC is in use, `pthread_cond_timedwait` also works out its deadline in MWC counter ticks and keeps it in the thread (`mwc_deadline`, a new field at the end of the internal thread structure). The counter is read directly on a worker, and with `MWC_ReadCounter` on core 0. `condtimeout` is still set, as a backstop.
+- **On core 0,** the switcher times the wait out when either deadline has passed.
+- **On an aux thread,** `MWC_FutexWait` is given that deadline.
+- **Semaphore waits** still use centiseconds; they clear the field.
+- **The idle thread** no longer counts a timed wait as runnable.
+  - It takes the first deadline among core-0 timed waits, and sleeps in `MWC_Core0Wait` (with that deadline) while it is more than a centisecond away.
+  - Nearer deadlines are watched by its loop and the switcher instead. Core0Wait notices a deadline only when an interrupt ends its WFI, and only the OS's centisecond ticker is sure to come.
+- **Without MWC, or before the first aux thread,** waits are unchanged.
+
+**Verification.** Pi 4 with MWC 0.06:
+- **`MWCModes` `timedms`** (new), PASS:
+  - 200 waits of 1 ms on core 0 averaged 1004 µs with `CLOCK_MONOTONIC` and 1005 µs with `CLOCK_REALTIME`;
+  - on an aux thread they averaged 1214 µs;
+  - 50 ms waits on core 0 took 50004 µs, and core 0 slept 71 times during them.
+- **`MWCRun`**, the other `MWCModes` (including `core0`), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` all pass.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

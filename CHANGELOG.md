@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc11 (2026-12-01, pre-release, tag v5.0.3.13-rc11)
+
+5.0.3.13-rc10 plus P20. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.06 loaded: `MWCRun`, `MWCModes` (now with `timedms`), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **Short timed waits are accurate with MWC** (P20). Once a program has threads on other cores, a 1 ms `pthread_cond_timedwait` lasts about 1 ms (1.0 ms measured on the program's own core, 1.2 ms on another), not 10–20 ms.
+- **Core 0 sleeps through timed waits** too, while the first deadline is more than a centisecond away. In rc10 a thread in a timed wait kept it spinning.
+
 ## 5.0.3.13-rc10 (2026-12-01, pre-release, tag v5.0.3.13-rc10)
 
 5.0.3.13-rc9 plus P19. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.06 loaded: `MWCRun`, `MWCModes` (now with `core0`), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
