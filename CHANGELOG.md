@@ -5,6 +5,16 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc6 (2026-12-01, pre-release, tag v5.0.3.13-rc6)
+
+5.0.3.13-rc5 plus P15. libtool `-version-info` 11:0:6. On the owner's Pi 4 with MWC 0.01 loaded: `MWCStack` (new), `MWCAsk`, `ErrnoLoc`, `LockKeys` and `Preempt` pass.
+
+- **A thread asked for MWC gets its whole stack mapped when it is created (P15),** ready to run on another core. That is MWC's rule: every page must already be mapped.
+  - **Threads still all run on the program's own core.**
+  - **Programs that don't ask are unchanged.**
+  - **Cost, for threads that ask:** the stack (1 MB by default) is in RAM from the start, and `pthread_create` takes about 0.6 ms longer on a Pi 4.
+- New Pi test `MWCStack`.
+
 ## 5.0.3.13-rc5 (2026-12-01, pre-release, tag v5.0.3.13-rc5)
 
 5.0.3.13-rc4 plus P14. libtool `-version-info` 11:0:6 (5.0.3.13's new interfaces). On the owner's Pi 4 with MWC 0.01 loaded: `MWCAsk` (new), `ErrnoLoc`, `LockKeys` and `Preempt` pass.

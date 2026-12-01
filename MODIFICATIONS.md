@@ -1398,6 +1398,34 @@ times out only once resumed. **Verification.** Peer-reviewed. Pi test
   - **Threads asked for MWC:** run, join and detach as before.
 - **Also pass:** `ErrnoLoc`, `LockKeys` and `Preempt`.
 
+### P15. A thread for another core gets its whole stack mapped at creation (`pthread/mwc.c`, `pthread/create.c`, `incl-local/internal/mwc.h`, `vscript`) - commit `978cdb1`
+
+**Problem.** The third step towards MWC. MWC's rule (`Multicore/mwc/INTERFACE.md`) is that every page an aux thread touches must already be mapped, because a fault on a worker core stops the thread.
+
+UnixLib's thread stacks come from `ARMEABISupport_StackOp`, which maps only the top page at allocation. ARMEABISupport maps the rest a page at a time when each is first touched, by handling the abort on core 0. That path has known limits (M3, C10, `TouchRead`) and isn't multicore-safe.
+
+**Change.**
+- **The commit:** for a thread that is asked for MWC with MWC present (P14), `pthread_create` loads a byte of every page of its stack from ARM code, before the thread is linked into the thread list (`__ul_commit_stack`).
+  - The range comes from StackOp `GET_BOUNDS`: from the top page down to the first usable page. The guard page is never touched.
+  - It's a load, so nothing on the stack is written; the value the first touch returns is discarded.
+- **Threads still all run on core 0.**
+- **Programs that don't ask are unchanged:** one comparison.
+- **Cost for a thread that asks:**
+  - its whole stack is in RAM for the thread's life (1 MB by default, or the attribute's stacksize);
+  - `pthread_create` takes longer (589 µs against 16 on a Pi 4 for 1 MB), with switching held off as for the rest of `pthread_create`.
+- **Out of RAM while mapping:** ARMEABISupport's abort handler fails and the program gets a data abort in `pthread_create`, rather than EAGAIN (review). A "commit" StackOp in ARMEABISupport that returns an error would fix that; added to the list for Lee Noar.
+- **Left for gate 5:** other areas mapped on first touch (mmap pages given back with `madvise` MADV_DONTNEED/MADV_FREE).
+
+**Verification.**
+- **Peer-reviewed.** No defects. It checked against ARMEABISupport's source:
+  - `GET_BOUNDS` gives base + guard pages and an exclusive, page-aligned top;
+  - each first touch claims and maps a page;
+  - StackOp FREE unmaps and releases the whole block at thread clean-up.
+
+  It also asked for the out-of-RAM note and a relative threshold in the test.
+- **Pi 4 with MWC 0.01 test 9 loaded: new test `MWCStack`** (`mstktest`), PASS. Reading 200 deep stack pages costs 25 ns a page in a thread asked for MWC, against 2.2 µs a page (an abort each) in an ordinary thread.
+- **Also pass:** `MWCAsk`, `ErrnoLoc`, `LockKeys` and `Preempt`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
@@ -3225,6 +3253,8 @@ Outside `libunixlib/`, the repository has its own build and test kit:
 ## 8. Still to be done
 
 **Wide-character stdio is declared but not defined (2026-11-30).** `fwide`, `wprintf`, `fwprintf`, `vfwprintf`, `vwprintf`, `vswprintf`, `wscanf`, `fwscanf`, `swscanf`, `vfwscanf`, `vswscanf`, `vwscanf`, `getwchar`, `putwchar`, `fgetws` and `fputws` are in `<wchar.h>` but not in the library, so a program using them fails to link (`swprintf` is there). Found while checking the CuraEngine report; not yet asked for by a port.
+
+**ARMEABISupport: a "commit" stack operation (2026-12-01, P15).** For threads on other cores, UnixLib maps a thread's whole stack by touching every page. If RAM runs out the abort handler fails and the program gets a data abort, not an error. A StackOp that claims and maps a stack's pages and returns an error (the code is already there under `NO_STACK_ABORT_HANDLER`) would let `pthread_create` return EAGAIN. To ask Lee Noar, with the other ARMEABISupport points below.
 
 **ARMEABISupport: the first load from a fresh stack page gets 0 (Pi 4,
 RISC OS 5.31, ARMEABISupport 1.08, 2026-11-26).** Pi test `TouchRead`:
