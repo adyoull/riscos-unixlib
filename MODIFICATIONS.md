@@ -1689,6 +1689,45 @@ UnixLib's thread stacks come from `ARMEABISupport_StackOp`, which maps only the 
   - With P23 it came back after 1.0 ms, when the second waiter arrived.
 - **The rest of `up6test` and `up6test off`, `MWCModes` (including `suspend`, 5 runs), `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch`** all pass.
 
+### P24. The exit runs to its end on one thread; a second exit leaves at once; the exit's steps are traced (`unix/unix.c`, `pthread/mwcrun.c`, `pthread/upcall6.c`) - commit `0dba6ad`
+
+**Problem.** Strada's stage 2 (`UnixLib/handoffs/2026-12-02-strada-stage2-0.0.0.121-desktop-stopped-0950-no-fault.md`): the web task exited (its WebKit main thread is on another core), and `UnixLib$MWCTrace` showed `MWC_TaskExit` done. Then the task stayed paged in, running user code on core 0 without polling, for over 17 minutes, and the desktop stopped.
+
+Its memory, read through TestAgent while it was stuck, showed:
+- the core-0 idle thread, which runs an exit asked for by an aux thread: state "running", its last saved pc in the program's code, and in its error buffer "Internal error: abort on data transfer at &9B2CB6F4";
+- the pump (Main Thread): also "running";
+- a fontconfig thread in a condition wait.
+
+So the exit had been switched away from, and a fault had happened on core 0. Two weaknesses in the exit path fit this:
+- **Thread switches in the middle of the teardown.** UnixLib's switcher could still run between `MWC_TaskExit` and the end of the exit: a callback already set by the ticker, or the Wimp post-filter.
+  - If the exit was switched away from just as the ticker stopped, nothing switched back.
+  - The other thread then ran for ever. Here that was a pump whose `Wimp_PollIdle` fails after `Wimp_CloseDown`.
+- **A fault during the teardown** (`__free_process`, `__dynamic_area_exit`, or code they call) raised a signal whose default action called `__exit_status` again. That repeats a teardown already half done (freed RMA block, closed files, perhaps no heap), which can fault again, round and round.
+
+**Change.**
+- **From just after `MWC_TaskExit`,** `__exit_status` raises the switcher's semaphore for good (`__pthread_disable_ints`, never undone). So the rest of the exit runs on the thread that started it.
+  - Not in a fork/vfork child, whose semaphore is the parent's (`__pthread_ticker_owner`). The Pi's `ForkThreads` test failed without this exception.
+- **`__pthread_prog_fini` moves to the very end,** after `__env_riscos`. It stops the ticker and frees the RMA block that UnixLib's callback handler works from. A callback can't then reach that handler with the block already gone.
+- **A second `__exit_status` for the same process** (a fault while exiting) traces "exit: again", puts the RISC OS handlers back (`__env_riscos`) and calls `OS_Exit` with the status at once. A vfork child's exit has its own process block, so the parent's later exit isn't mistaken for a second one.
+- **The UpCall 6 handler** no longer walks the thread list (P23's wake) while switching is held off, since the list may be in the freed heap by then.
+- **With `UnixLib$MWCTrace` set,** each step of the exit is traced:
+  - "exit: asked for by an aux thread";
+  - "atexit and destructors" (with the thread), "… done";
+  - "streams closed";
+  - "status" (with the thread);
+  - "descriptors closed";
+  - "heap freed";
+  - "to SharedUnixLibrary";
+  - or "again".
+- **Without the variable,** nothing is written.
+
+**Verification.** Pi 4, MWC 0.12:
+- **`Stage2`** (`stg2test`, new mode `exitfn`: `exit (3)` from an aux thread, and an atexit handler that calls `Wimp_CloseDown`, as riscos-gtk's does): rc 3, and the trace shows every step. `exit`, `free` and `lock` give rc 3, 203 and 203.
+- **`ForkExec`, `ForkOnly`, `ForkThreads`, `ForkWorker`, `ExitJoin` and `EABIExit`/`EABIExitRunning`** all pass.
+  - Before the fork exception, `ForkThreads` and `ForkWorker` failed: the threads stopped after a child's exit.
+- **`MWCModes`** (including `suspend`), `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` all pass.
+- **Not reproduced:** the fault itself during an exit. Strada can now place it with the trace.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
