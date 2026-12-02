@@ -850,10 +850,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..f095b3f
+index 0000000..d75ceed
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,171 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -999,6 +999,7 @@ index 0000000..f095b3f
 +extern int __ul_mwc_thread_registers (pthread_t thread, int *regs);
 +extern void __ul_mwc_suspend_core0 (pthread_t thread);
 +extern int __ul_mwc_aux_self (void);
++extern int __ul_mwc_owner_gone (pthread_t thread);
 +
 +/* P21: for the UpCall 6 handler (pthread/upcall6.c).  */
 +extern int __ul_mwc_is_idle (pthread_t thread);
@@ -5448,7 +5449,7 @@ index 54bb6bf..51eabca 100644
      }
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c b/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
-index d3fe656..d2b26b1 100644
+index d3fe656..34d2437 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
 @@ -9,6 +9,7 @@
@@ -5471,7 +5472,27 @@ index d3fe656..d2b26b1 100644
        __pthread_disable_ints ();
  
        if (mutex->owner == NULL)
-@@ -232,7 +237,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+@@ -105,6 +110,19 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
+   debug_printf ("-- __pthread_lock_lock: %p type %d for %p\n", mutex, type, __pthread_running_thread);
+ #endif
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P25): held by a thread on another core that MWC_TaskExit has
++     killed (the program is exiting): it never lets go, so take it over
++     rather than wait for ever (a stdio stream's lock, say, during the
++     last steps of the exit).  */
++  if (mutex->owner != NULL && mutex->owner != __pthread_running_thread
++      && __ul_mwc_owner_gone (mutex->owner))
++    {
++      mutex->owner = NULL;
++      mutex->count = 0;
++    }
++#endif
++
+   if (mutex->owner == NULL || (mutex->type == LOCK_READ && type == LOCK_READ))
+     {
+       /* Mutex is currently available */
+@@ -232,7 +250,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
        if (write != NULL)
          {
            /* A writer was found, so give it a chance to run */
@@ -5483,7 +5504,7 @@ index d3fe656..d2b26b1 100644
          }
        else
          {
-@@ -241,7 +250,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+@@ -241,7 +263,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
  
            while (thread)
              {
@@ -5833,10 +5854,10 @@ index 0000000..cb1b5b6
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..b5d70a5
+index 0000000..bbff33d
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,1706 @@
+@@ -0,0 +1,1716 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -7542,6 +7563,16 @@ index 0000000..b5d70a5
 +__ul_mwc_aux_self (void)
 +{
 +  return __ul_mwc_on && aux_self () != NULL;
++}
++
++/* P25: whether THREAD, a mutex's owner, is a thread on another core that
++   MWC_TaskExit has killed (an exit is under way): it will never let go,
++   so the exit may take the mutex over.  */
++int
++__ul_mwc_owner_gone (pthread_t thread)
++{
++  return thread->mwc_aux && thread->mwc_handle == 0 && rt.failed
++	 && !__ul_mwc_on;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
 index 37f75aa..43c9b26 100644
@@ -17260,7 +17291,7 @@ index 9fe830b..b11c820 100644
      return __set_errno (EINVAL);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..953997e 100644
+index 7f47f19..101219f 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -24,6 +24,9 @@
@@ -17281,7 +17312,32 @@ index 7f47f19..953997e 100644
  
  static struct proc ___u;
  struct proc *__u = &___u;	/* current process */
-@@ -336,12 +340,24 @@ __unixinit (void)
+@@ -114,7 +118,23 @@ __free_process (struct __sul_process *process)
+ 
+ 	  file_desc = (struct __unixlib_fd *)((char *)(process->file_descriptors) + i * process->fdsize);
+ 	  if (file_desc->devicehandle)
+-	    __close (file_desc);
++	    {
++	      /* 2026 (P25): during an exit, a descriptor can be left half
++		 made by a thread on another core that MWC_TaskExit killed,
++		 with a handle that points nowhere (Strada's web task, 2 Dec:
++		 a data abort here, as its exit closed descriptors).  Skip a
++		 handle that isn't readable memory rather than fault.  */
++	      unsigned int flags = 0;
++	      if (_swix (OS_ValidateAddress, _INR(0,1) | _OUT(_FLAGS),
++			 file_desc->devicehandle,
++			 (char *) file_desc->devicehandle + 16, &flags) != NULL
++		  || (flags & _C))
++		{
++		  file_desc->devicehandle = NULL;
++		  continue;
++		}
++	      __close (file_desc);
++	    }
+ 	}
+ 
+       sulproc->sul_free (sulproc->pid, process->file_descriptors);
+@@ -336,12 +356,24 @@ __unixinit (void)
  void
  exit (int status)
  {
@@ -17306,7 +17362,7 @@ index 7f47f19..953997e 100644
  
    _Exit (status);
  }
-@@ -351,27 +367,102 @@ exit (int status)
+@@ -351,27 +383,102 @@ exit (int status)
  void
  _Exit (int status)
  {
@@ -17319,16 +17375,16 @@ index 7f47f19..953997e 100644
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  __ul_mwc_trace ("exit: streams closed", status, 0);
 +#endif
-+
+ 
+-  /* Only return codes between 0 and 127 are valid.  128 to 255 are
+-     reserved for the run-time library internals.  */
+-  status = status & 0x7f;
 +  /* 2026 (peer review): the low 8 bits, as POSIX has it; a UnixLib
 +     parent's waitpid sees all of them.  It used to keep only 0-127, so
 +     exit (128) reported success.  What RISC OS itself is given (where
 +     128-255 mean a death by signal) is limited in __exit_status.  */
 +  status = status & 0xff;
- 
--  /* Only return codes between 0 and 127 are valid.  128 to 255 are
--     reserved for the run-time library internals.  */
--  status = status & 0x7f;
++
 +  __exit_status (__W_EXITCODE (status, 0));
 +}
  
@@ -17415,7 +17471,7 @@ index 7f47f19..953997e 100644
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -381,11 +472,10 @@ _exit (int return_code)
+@@ -381,11 +488,10 @@ _exit (int return_code)
    /* Interval timers must be stopped.  */
    __stop_itimers ();
  
@@ -17428,7 +17484,7 @@ index 7f47f19..953997e 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +513,10 @@ _exit (int return_code)
+@@ -423,6 +529,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -17439,7 +17495,7 @@ index 7f47f19..953997e 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -434,9 +528,28 @@ _exit (int return_code)
+@@ -434,9 +544,28 @@ _exit (int return_code)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
    __free_process (sulproc);
