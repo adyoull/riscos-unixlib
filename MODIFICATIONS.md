@@ -1672,6 +1672,23 @@ UnixLib's thread stacks come from `ARMEABISupport_StackOp`, which maps only the 
 - **Before the two fixes above,** the malloc phase deadlocked in about one run in two.
 - **Regressions, all PASS:** `UpCall6`, `MWCRun`, the other `MWCModes` (`auxexit` and `exitmain` with the forward-word SWI), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt`, `FirstTouch`.
 
+### P23. UpCall 6: a new wait on a poll word lets other waiters on it go (`pthread/upcall6.c`) - commit `95f6b0f`
+
+**Problem.** Strada (`Web Browser/handoffs/2026-12-02-strada-v3drender-unixlib-sleep-on-two-gpu-threads-lost-wakeup.md`): with V3DRender's `sleep on` and GPU painting, two threads draw through one DRM file (the compositor and Skia's tile painter). While the page scrolled, the compositor's waits lasted 43–67 ms (23.9 fps, 52 frames over 50 ms; 48 fps with `sleep off`).
+- V3DRender keeps one poll word per file and clears it at the start of each wait.
+- So when the second thread began a wait after the compositor's job had set the word, the set was lost. The compositor, left out by P21, waited for UnixLib's 5 cs safety net.
+
+**Change.**
+- **On every UpCall 6 for a word** (before deciding whether to claim it), any other thread left out on the same word is made runnable. It runs again and repeats its ioctl, which finds its work done or waits again. A spare wake costs one request: microseconds.
+- **The safety net is 2 cs instead of 5 cs.** It still catches the case UnixLib can't see: another wait on the file clears the word and finds its own work done, so it makes no UpCall.
+- **A complete fix needs V3DRender** not to lose the set, for example by not clearing a word while a claimed wait on the file is outstanding. That has been suggested to V3DRender.
+
+**Verification.** Pi 4, MWC 0.09:
+- **`up6test` gains a shared-word case.** A thread is left out on a word. A second thread sets and clears the word (the lost wake), then makes its own UpCall on it.
+  - With rc13 (`up6old`) the first thread came back after 49.9 ms on average: the safety net, as Strada saw.
+  - With P23 it came back after 1.0 ms, when the second waiter arrived.
+- **The rest of `up6test` and `up6test off`, `MWCModes` (including `suspend`, 5 runs), `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch`** all pass.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
