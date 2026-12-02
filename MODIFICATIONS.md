@@ -1743,6 +1743,17 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 
 **Verification.** Pi 4, MWC 0.13: `Stage2` (all four modes), the fork and exit tests, `MWCModes` (including `suspend`), `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` all pass. The two takeovers themselves aren't reproduced on the Pi.
 
+### P26. The exit doesn't use the heap after freeing it (`pthread/ticker.c`) - commit `4e0636a`
+
+**Problem.** With rc15/rc16, closing Strada (stage 2 off, MWC 0.13) gave "Internal error: abort on data transfer" at `malloc_unlocked` + &BC, in the Wimp's error box. Then its web task held core 0 in SVC and the desktop stopped (`UnixLib/handoffs/2026-12-02-strada-unixlib-multicore-rc16-close-faults-and-stops.md`). rc14 closed cleanly.
+- P24 moved `__pthread_prog_fini` to after `__dynamic_area_exit` and `__env_riscos`, so that the ticker's RMA block is freed only once the RISC OS handlers are back.
+- `__pthread_prog_fini` first calls `__pthread_ticker_write_stats`, which read `UnixLib$TickerStats` with `getenv ()`. For a name with `$`, `getenv` frees its last buffer and mallocs a new one, even when the variable is unset.
+- With the heap in the wimpslot that went unnoticed. With the heap in a dynamic area (`<prog>$Heap`, as Strada's), the area is gone by then, so `malloc` aborted. The handlers were already RISC OS's, so the abort went to the Wimp. The exit never reached the ticker stop: the Filter Manager filters, pointing into the task's code, stayed registered, which fits the SVC hang.
+
+**Change.** `__pthread_ticker_write_stats` reads the variable with `OS_ReadVarVal` into a static buffer. Nothing in `__pthread_prog_fini` (stats, `__pthread_stop_ticker`, `__ul_upcall6_off`, `set_filters`, `__pthread_ticker_fini`, freeing the RMA block) now touches the heap. The exit order of P24 stays.
+
+**Verification.** Pi 4, MWC 0.13: `Stage2` with the heap in a dynamic area (`stg2test$Heap`, all four modes, now part of the `Stage2` obey file) and without, the fork and exit tests, `MWCModes`, `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass. The old fault itself wasn't rerun on the Pi (it could stop the machine).
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

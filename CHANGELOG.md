@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc17 (2026-12-02, pre-release, tag v5.0.3.13-rc17)
+
+5.0.3.13-rc16 plus P26. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.13 loaded: `Stage2` (now also with the heap in a dynamic area), the fork and exit tests, `MWCModes`, `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **Fixed: a threaded program with its heap in a dynamic area could fault in `malloc` as it exited, then stop the machine** (P26, a regression in rc15 and rc16). Seen closing Strada. The last step of the exit used the heap after it was freed.
+
 ## 5.0.3.13-rc16 (2026-12-02, pre-release, tag v5.0.3.13-rc16)
 
 5.0.3.13-rc15 plus P25. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.13 loaded: `Stage2`, the fork and exit tests, `MWCModes`, `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
