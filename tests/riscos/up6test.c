@@ -24,6 +24,7 @@ static volatile unsigned int word;
 static volatile int stop, pending;
 static volatile long long set_at;
 static volatile unsigned long counter;
+static volatile int yieldy, b_go, b_done;
 
 static long long
 now_ns (void)
@@ -49,12 +50,41 @@ gpu (void *arg)
   while (!stop)
     {
       counter++;
+      if (yieldy)
+	pthread_yield ();
       if (pending && now_ns () >= set_at)
 	{
 	  pending = 0;
 	  word = 1;
 	  pthread_yield ();
 	}
+    }
+  return NULL;
+}
+
+/* P23: a second waiter on the same word.  V3DRender clears the word at
+   the start of each wait, so a set that came for the first waiter can be
+   lost; this one sets and clears it (the lost wake), then makes its own
+   UpCall, which should let the first waiter go at once.  */
+static void *
+second (void *arg)
+{
+  (void) arg;
+  while (!stop)
+    {
+      if (!b_go)
+	{
+	  pthread_yield ();
+	  continue;
+	}
+      long long t0 = now_ns ();
+      while (now_ns () - t0 < 1000000)
+	pthread_yield ();
+      word = 1;
+      word = 0;
+      upcall6 (&word);
+      b_go = 0;
+      b_done++;
     }
   return NULL;
 }
@@ -108,8 +138,47 @@ main (int argc, char **argv)
       while (pending)
 	;
     }
+  /* P23: shared word, lost wake.  */
+  pthread_t tb;
+  long long shared_total = 0, shared_worst = 0;
+  int shared_claimed = 0;
+  if (!off)
+    {
+      yieldy = 1;
+      CHECK (pthread_create (&tb, NULL, second, NULL) == 0, "second waiter made");
+      for (int i = 0; i < 20; i++)
+	{
+	  word = 0;
+	  int d0 = b_done;
+	  long long t0 = now_ns ();
+	  b_go = 1;
+	  r = upcall6 (&word);
+	  long long dt = now_ns () - t0;
+	  if (r == 0)
+	    {
+	      shared_claimed++;
+	      shared_total += dt;
+	      if (dt > shared_worst)
+		shared_worst = dt;
+	    }
+	  while (b_done == d0)
+	    pthread_yield ();
+	}
+      yieldy = 0;
+    }
   stop = 1;
   pthread_join (t, NULL);
+  if (!off)
+    {
+      pthread_join (tb, NULL);
+      printf ("up6test: shared word: %d of 20 claimed, first waiter back in %lld us on average, %lld us at most\n",
+	      shared_claimed, shared_claimed ? shared_total / shared_claimed / 1000 : 0,
+	      shared_worst / 1000);
+      CHECK (shared_claimed == 20, "shared word: all claimed (%d)", shared_claimed);
+      CHECK (shared_claimed == 0 || shared_worst < 8000000,
+	     "shared word: the first waiter came back when the second waited, not at the safety net (%lld us at most)",
+	     shared_worst / 1000);
+    }
 
   unsigned int calls, claims;
   __ul_upcall6_counts (&calls, &claims);

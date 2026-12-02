@@ -32,7 +32,10 @@
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__) && !defined(PIC)
 
-#define UPCALL_LIMIT_CS 5	/* a safety net: the word should come first */
+/* A safety net: the word should come first.  2 cs, not 5 (P23): a wake
+   can still be lost when another wait on the same file clears the word
+   without an UpCall (its work was already done).  */
+#define UPCALL_LIMIT_CS 2
 
 #ifndef OS_SynchroniseCodeAreas
 #define OS_SynchroniseCodeAreas 0x6E
@@ -60,6 +63,17 @@ __ul_upcall6_wait (volatile unsigned int *word)
   struct ul_global *g = &__ul_global;
   struct __pthread_callevery_block *b = g->pthread_callevery_rma;
   pthread_t self = __pthread_running_thread;
+
+  /* P23: V3DRender clears a file's poll word at the start of each wait,
+     and threads using one file share it.  So a new UpCall on WORD means
+     it was just cleared, perhaps after a job set it for a thread already
+     left out on it: let those run again, to look at their fences (found
+     by Strada: its compositor's waits lasted until the safety net, about
+     50 ms, while Skia's tile painter waited on the same file).  */
+  if (g->pthread_system_running)
+    for (pthread_t t = __pthread_thread_list; t; t = t->next)
+      if (t != self && t->upcall_word == word)
+	t->upcall_word = NULL;
 
   if (!g->pthread_system_running || g->pthread_num_running_threads <= 1
       || b == NULL || b->pthread_worksemaphore || b->pthread_callback_semaphore
