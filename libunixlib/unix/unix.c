@@ -118,7 +118,23 @@ __free_process (struct __sul_process *process)
 
 	  file_desc = (struct __unixlib_fd *)((char *)(process->file_descriptors) + i * process->fdsize);
 	  if (file_desc->devicehandle)
-	    __close (file_desc);
+	    {
+	      /* 2026 (P25): during an exit, a descriptor can be left half
+		 made by a thread on another core that MWC_TaskExit killed,
+		 with a handle that points nowhere (Strada's web task, 2 Dec:
+		 a data abort here, as its exit closed descriptors).  Skip a
+		 handle that isn't readable memory rather than fault.  */
+	      unsigned int flags = 0;
+	      if (_swix (OS_ValidateAddress, _INR(0,1) | _OUT(_FLAGS),
+			 file_desc->devicehandle,
+			 (char *) file_desc->devicehandle + 16, &flags) != NULL
+		  || (flags & _C))
+		{
+		  file_desc->devicehandle = NULL;
+		  continue;
+		}
+	      __close (file_desc);
+	    }
 	}
 
       sulproc->sul_free (sulproc->pid, process->file_descriptors);

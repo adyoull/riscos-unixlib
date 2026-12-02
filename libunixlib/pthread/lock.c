@@ -110,6 +110,19 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
   debug_printf ("-- __pthread_lock_lock: %p type %d for %p\n", mutex, type, __pthread_running_thread);
 #endif
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P25): held by a thread on another core that MWC_TaskExit has
+     killed (the program is exiting): it never lets go, so take it over
+     rather than wait for ever (a stdio stream's lock, say, during the
+     last steps of the exit).  */
+  if (mutex->owner != NULL && mutex->owner != __pthread_running_thread
+      && __ul_mwc_owner_gone (mutex->owner))
+    {
+      mutex->owner = NULL;
+      mutex->count = 0;
+    }
+#endif
+
   if (mutex->owner == NULL || (mutex->type == LOCK_READ && type == LOCK_READ))
     {
       /* Mutex is currently available */

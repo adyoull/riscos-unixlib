@@ -1704,3 +1704,13 @@ __ul_mwc_aux_self (void)
 {
   return __ul_mwc_on && aux_self () != NULL;
 }
+
+/* P25: whether THREAD, a mutex's owner, is a thread on another core that
+   MWC_TaskExit has killed (an exit is under way): it will never let go,
+   so the exit may take the mutex over.  */
+int
+__ul_mwc_owner_gone (pthread_t thread)
+{
+  return thread->mwc_aux && thread->mwc_handle == 0 && rt.failed
+	 && !__ul_mwc_on;
+}

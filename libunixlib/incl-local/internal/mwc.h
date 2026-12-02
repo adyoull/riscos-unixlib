@@ -143,6 +143,7 @@ extern int __ul_mwc_resume_thread (pthread_t thread);
 extern int __ul_mwc_thread_registers (pthread_t thread, int *regs);
 extern void __ul_mwc_suspend_core0 (pthread_t thread);
 extern int __ul_mwc_aux_self (void);
+extern int __ul_mwc_owner_gone (pthread_t thread);
 
 /* P21: for the UpCall 6 handler (pthread/upcall6.c).  */
 extern int __ul_mwc_is_idle (pthread_t thread);
