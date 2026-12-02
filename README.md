@@ -157,7 +157,9 @@ module for RISC OS users (see its ReadMe).
   size; give worker threads a modest stack with `pthread_attr_setstacksize`
   (it's in RAM for the thread's life; 1 MB by default). Such threads get
   no signals (one they raise goes to the program's own core), can't be
-  cancelled asynchronously, and must call SWIs from ARM code, X forms.
+  cancelled asynchronously, and must call SWIs from ARM code, X forms. From rc13
+  (MWC 0.08 or later) `pthread_suspend_thread` and
+  `pthread_get_thread_registers` work on them too.
 - GPU waits (rc12): with V3DRender 0.52 or later and `*V3DRender sleep on`,
   a thread waiting for the GPU lets the program's other threads run. It
   needs a riscos-mesa with libdrm's EINTR retry (27test11 or later).

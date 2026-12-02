@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc13 (2026-12-02, pre-release, tag v5.0.3.13-rc13)
+
+5.0.3.13-rc12 plus P22. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.09 loaded: `MWCModes` (now with `suspend`), `UpCall6`, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **`pthread_suspend_thread`, `pthread_resume_thread` and `pthread_get_thread_registers` work for threads on other cores** (P22), with MWC 0.08 or later. This is for garbage collectors such as JavaScriptCore's. A thread is never left suspended while holding UnixLib's internal lock. Before, these gave ENOTSUP.
+- **With MWC 0.09,** an `exit` or a signal from a thread on another core also sets MWC's forward word, so a pump thread waiting in `Wimp_Poll` on it wakes for those too.
+
 ## 5.0.3.13-rc12 (2026-12-01, pre-release, tag v5.0.3.13-rc12)
 
 5.0.3.13-rc11 plus P21. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.06 loaded: `UpCall6` (new), `MWCRun`, `MWCModes`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.

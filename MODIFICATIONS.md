@@ -1644,6 +1644,34 @@ UnixLib's thread stacks come from `ARMEABISupport_StackOp`, which maps only the 
 - **Regressions, all PASS:** `MWCRun`, `MWCModes`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt`, `FirstTouch`.
 - **With V3DRender 0.52 and a real GPU program:** to be measured by riscos-mesa (ctxbench10, GW1).
 
+### P22. Suspending threads on other cores; exits and signals set MWC's forward word (`pthread/mwcrun.c`, `pthread/np.c`, `pthread/newnode.c`, `incl-local/pthread.h`, `incl-local/internal/mwc.h`) - commit `c2c44df`
+
+**Problem.** JavaScriptCore's collector suspends every thread that runs JavaScript and reads its registers (`pthread_suspend_thread`, `pthread_get_thread_registers`, `pthread_resume_thread`). Strada's stage 2 runs WebKit's main thread on another core, and for such a thread `pthread_suspend_thread` gave ENOTSUP (P17) (`Web Browser/handoffs/2026-12-01-strada-unixlib-multicore-suspend-aux-thread.md`). MWC 0.08 (interface level 6) added `MWC_ThreadSuspend` and `MWC_ThreadResume`, in the shape agreed in `UnixLib/handoffs/2026-12-01-unixlib-multicore-strada-suspend-shape-agreed.md`.
+
+**Change.**
+- **Suspending a thread on another core** calls `MWC_ThreadSuspend`, then "looks again" until MWC says the thread is off every core. A running thread stops at its next 1 ms tick; one in a forwarded SWI stops when the SWI returns.
+  - **The lock.** If the thread stopped holding UnixLib's big lock (malloc, stdio, mutexes), it is resumed and the suspend tried again, so the caller can't deadlock on its next malloc or printf. Holds last microseconds.
+  - **Nothing in the wait takes the lock,** because the thread can be stopped holding it at any moment until the suspend completes. On core 0 the wait is a SWI (callbacks, and MWC serving forwarded SWIs, run on its exit). On another core it's `MWC_Yield`.
+  - **On core 0, thread switching is held off meanwhile.** The switcher's semaphore is raised, without the lock, as some signal code does. Before this, UnixLib's own callback switched to the idle thread, which then waited forever for the lock that the stopping thread held: found on the Pi.
+  - MWC's state word isn't read to decide whether the thread has ended: it can pass through other values during a forwarded SWI (also found on the Pi). MWC's own error says so.
+- **UnixLib's suspend is a flag, not a count,** as on core 0. MWC is called only when it changes.
+- **`pthread_get_thread_registers`** copies r0–r15 from MWC's saved context while the thread is suspended, and gives EINVAL otherwise.
+- **A core-0 thread suspended from another core** is skipped by the switcher from its next switch. The caller waits until core 0 isn't running it (a tick or two), so its registers are in its saved context.
+- **Without MWC level 6:** ENOTSUP, as before.
+- **Exits and signals from aux threads (MWC level 7, MWC 0.09).** These reach core 0 through UnixLib's own poll word, not MWC's forwarding, so they didn't set MWC's new "forward word" (`MWC_SetForwardWord`), which a Wimp program's pump uses as its `Wimp_Poll` poll word. They now make one forwarded SWI (`OS_ReadMonotonicTime`), so the word is set and core 0 looks.
+- **Diagnostics:** when core 0's wait for the big lock is reported, the owner's MWC state, suspended flag, lock depth and saved pc and lr are printed too.
+
+**Verification.** Pi 4 with MWC 0.09:
+- **`MWCModes` `suspend`** (new), 44 checks, run 15 times: PASS every time. It covers:
+  - a spinning aux thread (stopped in 0.3–1 ms, still while suspended, sp in its stack, runs again after resume);
+  - one making forwarded SWIs nonstop (stopped in 30–84 µs);
+  - one doing malloc/free nonstop: 300 suspends with a malloc while suspended each time, never deadlocking (slowest 15–29 ms);
+  - one in a condition wait, signalled while suspended (it doesn't run until resumed);
+  - an aux thread suspending an aux thread, and a core-0 thread;
+  - EINVAL for suspending yourself.
+- **Before the two fixes above,** the malloc phase deadlocked in about one run in two.
+- **Regressions, all PASS:** `UpCall6`, `MWCRun`, the other `MWCModes` (`auxexit` and `exitmain` with the forward-word SWI), `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt`, `FirstTouch`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
