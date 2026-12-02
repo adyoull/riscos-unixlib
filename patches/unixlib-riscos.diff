@@ -7802,7 +7802,7 @@ index 3c9205e..57666d7 100644
  
    pthread_mutex_unlock (&once_mutex);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c b/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
-index 9457494..992cea6 100644
+index 9457494..ac233d8 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
 @@ -2,6 +2,9 @@
@@ -7967,7 +7967,7 @@ index 9457494..992cea6 100644
    __pthread_thread_list = __pthread_running_thread;
    gbl->pthread_num_running_threads = 1;
  }
-@@ -83,12 +205,30 @@ __pthread_prog_fini (void)
+@@ -83,12 +205,38 @@ __pthread_prog_fini (void)
    debug_printf ("-- __pthread_prog_fini: Program finalisation\n");
  #endif
  
@@ -7984,6 +7984,14 @@ index 9457494..992cea6 100644
 +      gbl->pthread_system_running = 0;
 +      return;
 +    }
++
++  /* 2026 (P27): once.  An exit that faulted part-way calls this again
++     (__exit_status), perhaps after it had already run, when the RMA block
++     below is already freed.  */
++  static int done;
++  if (done)
++    return;
++  done = 1;
 +
 +  /* 2026: before the ticker is stopped (UnixLib$TickerStats).  */
 +  __pthread_ticker_write_stats ();
@@ -17300,7 +17308,7 @@ index 9fe830b..b11c820 100644
      return __set_errno (EINVAL);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..101219f 100644
+index 7f47f19..5a60e15 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -24,6 +24,9 @@
@@ -17313,15 +17321,44 @@ index 7f47f19..101219f 100644
  #include <internal/machine-gmon.h>
  #include <pthread.h>
  
-@@ -47,6 +50,7 @@ static void __badr (void) __attribute__ ((__noreturn__));
+@@ -45,8 +48,36 @@ static void convert_command_line (struct proc *process, const char *cli,
  
+ static void __badr (void) __attribute__ ((__noreturn__));
+ 
++/* 2026 (P24, P27): the process whose __exit_status has begun (a vfork
++   child's exit has its own process block), and whether that exit has
++   reached the heap's removal.  */
++static struct __sul_process *exit_proc;
++static int exit_heap_gone, exit_agains;
++
++/* 2026 (P27): exit () or _Exit () reached again once the exit's teardown
++   has begun.  Strada's stage-2 exit (2 Dec, rc17): after "descriptors
++   closed", exit (1) was called (UnixLib's error, exception and OS_Exit
++   handlers all end in exit (EXIT_FAILURE)), ran the atexit handlers and
++   __stdioexit, and that called exit (1) again, 10,814 times, holding
++   core 0.  The streams and descriptors are gone by then: go straight to
++   the second-time path of __exit_status.  */
++static void
++exit_during_exit (int status, void *from)
++{
++  if (exit_proc == NULL || exit_proc != __ul_global.sulproc)
++    return;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  __ul_mwc_trace ("exit: exit () during the exit, from", status,
++		  (unsigned int) from);
++#else
++  (void) from;
++#endif
++  __exit_status (__W_EXITCODE (status & 0xff, 0));
++}
++
  /* Only called externally from here - see comment below */
  extern void __dsp_exit(void);
 +extern void __midi_exit(void);	/* 2026: sound/midi.c */
  
  static struct proc ___u;
  struct proc *__u = &___u;	/* current process */
-@@ -114,7 +118,23 @@ __free_process (struct __sul_process *process)
+@@ -114,7 +145,23 @@ __free_process (struct __sul_process *process)
  
  	  file_desc = (struct __unixlib_fd *)((char *)(process->file_descriptors) + i * process->fdsize);
  	  if (file_desc->devicehandle)
@@ -17346,10 +17383,11 @@ index 7f47f19..101219f 100644
  	}
  
        sulproc->sul_free (sulproc->pid, process->file_descriptors);
-@@ -336,12 +356,24 @@ __unixinit (void)
+@@ -336,12 +383,25 @@ __unixinit (void)
  void
  exit (int status)
  {
++  exit_during_exit (status, __builtin_return_address (0));	/* (P27) */
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  /* 2026 (P17): on another core, core 0 ends the program.  */
 +  __ul_mwc_exit_if_aux (1, status);
@@ -17371,10 +17409,11 @@ index 7f47f19..101219f 100644
  
    _Exit (status);
  }
-@@ -351,27 +383,102 @@ exit (int status)
+@@ -351,27 +411,118 @@ exit (int status)
  void
  _Exit (int status)
  {
++  exit_during_exit (status, __builtin_return_address (0));	/* (P27) */
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  __ul_mwc_exit_if_aux (2, status);	/* (P17) */
 +#endif
@@ -17384,16 +17423,16 @@ index 7f47f19..101219f 100644
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  __ul_mwc_trace ("exit: streams closed", status, 0);
 +#endif
- 
--  /* Only return codes between 0 and 127 are valid.  128 to 255 are
--     reserved for the run-time library internals.  */
--  status = status & 0x7f;
++
 +  /* 2026 (peer review): the low 8 bits, as POSIX has it; a UnixLib
 +     parent's waitpid sees all of them.  It used to keep only 0-127, so
 +     exit (128) reported success.  What RISC OS itself is given (where
 +     128-255 mean a death by signal) is limited in __exit_status.  */
 +  status = status & 0xff;
-+
+ 
+-  /* Only return codes between 0 and 127 are valid.  128 to 255 are
+-     reserved for the run-time library internals.  */
+-  status = status & 0x7f;
 +  __exit_status (__W_EXITCODE (status, 0));
 +}
  
@@ -17447,20 +17486,35 @@ index 7f47f19..101219f 100644
 +     has its own process block, so the parent's later exit isn't taken
 +     for a second one.  */
 +  {
-+    static struct __sul_process *exiting;
-+    if (sulproc != NULL && exiting == sulproc)
++    if (sulproc != NULL && exit_proc == sulproc)
 +      {
 +	int rc = WIFSIGNALED (return_code) ? (128 | WTERMSIG (return_code))
 +					   : (WEXITSTATUS (return_code) & 127);
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +	__ul_mwc_trace ("exit: again, so leaving at once", return_code, rc);
 +#endif
++	/* 2026 (P27): the first time back here, remove what would hold
++	   the machine or leak if left: the heap's dynamic areas (if the
++	   first exit didn't get that far), then, with the RISC OS handlers
++	   back, the thread ticker, its Filter Manager filters (rc16's stop:
++	   filters into a task that had gone) and UpCall 6 (all of it done
++	   at most once).  Not again if that faults.  */
++	if (++exit_agains == 1)
++	  {
++	    if (!exit_heap_gone)
++	      {
++		exit_heap_gone = 1;
++		__dynamic_area_exit ();
++	      }
++	    __env_riscos ();
++	    __pthread_prog_fini ();
++	  }
 +	__env_riscos ();
 +	_swix (OS_Exit, _INR(0,2), 0, 0x58454241, rc);	/* "ABEX" */
 +	for (;;)
 +	  ;
 +      }
-+    exiting = sulproc;
++    exit_proc = sulproc;
 +  }
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
@@ -17480,7 +17534,7 @@ index 7f47f19..101219f 100644
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -381,11 +488,10 @@ _exit (int return_code)
+@@ -381,11 +532,10 @@ _exit (int return_code)
    /* Interval timers must be stopped.  */
    __stop_itimers ();
  
@@ -17493,7 +17547,7 @@ index 7f47f19..101219f 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +529,10 @@ _exit (int return_code)
+@@ -423,6 +573,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -17504,7 +17558,7 @@ index 7f47f19..101219f 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -434,9 +544,28 @@ _exit (int return_code)
+@@ -434,9 +588,29 @@ _exit (int return_code)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
    __free_process (sulproc);
@@ -17514,6 +17568,7 @@ index 7f47f19..101219f 100644
 +  /* 2026 (Z2, from riscos-unixlib-web W18): the running thread's VFP
 +     context may be in the heap.  */
 +  __pthread_vfp_main_context ();
++  exit_heap_gone = 1;
    __dynamic_area_exit ();
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  __ul_mwc_trace ("exit: heap freed", 0, 0);
