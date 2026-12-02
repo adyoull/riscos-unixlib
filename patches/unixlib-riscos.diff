@@ -5833,10 +5833,10 @@ index 0000000..cb1b5b6
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..3e6a6b9
+index 0000000..b5d70a5
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,1704 @@
+@@ -0,0 +1,1706 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -7113,6 +7113,8 @@ index 0000000..3e6a6b9
 +	  raise (sig);
 +    }
 +  __atomic_thread_fence (__ATOMIC_ACQUIRE);
++  if (rt.exit_req)
++    trace ("exit: asked for by an aux thread", rt.exit_req, rt.exit_status);
 +  if (rt.exit_req == 1)
 +    exit (rt.exit_status);
 +  if (rt.exit_req == 2)
@@ -8922,10 +8924,10 @@ index 0000000..0350815
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/upcall6.c b/gcc4/recipe/files/gcc/libunixlib/pthread/upcall6.c
 new file mode 100644
-index 0000000..05232fd
+index 0000000..b0d06f9
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/upcall6.c
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,196 @@
 +/* 2026 (P21): OS_UpCall 6 for GPU waits: let another thread run while
 +   one waits for the GPU.  Copyright (c) 2026 UnixLib Developers.
 +
@@ -8998,7 +9000,9 @@ index 0000000..05232fd
 +     left out on it: let those run again, to look at their fences (found
 +     by Strada: its compositor's waits lasted until the safety net, about
 +     50 ms, while Skia's tile painter waited on the same file).  */
-+  if (g->pthread_system_running)
++  /* (Not while switching is held off: during an exit (P24) the thread
++     list may already be freed with the heap.)  */
++  if (g->pthread_system_running && b != NULL && !b->pthread_worksemaphore)
 +    for (pthread_t t = __pthread_thread_list; t; t = t->next)
 +      if (t != self && t->upcall_word == word)
 +	t->upcall_word = NULL;
@@ -17256,7 +17260,7 @@ index 9fe830b..b11c820 100644
      return __set_errno (EINVAL);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..78f24ae 100644
+index 7f47f19..953997e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -24,6 +24,9 @@
@@ -17277,18 +17281,32 @@ index 7f47f19..78f24ae 100644
  
  static struct proc ___u;
  struct proc *__u = &___u;	/* current process */
-@@ -336,6 +340,10 @@ __unixinit (void)
+@@ -336,12 +340,24 @@ __unixinit (void)
  void
  exit (int status)
  {
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  /* 2026 (P17): on another core, core 0 ends the program.  */
 +  __ul_mwc_exit_if_aux (1, status);
++  /* 2026 (P24): with UnixLib$MWCTrace set, each step of the exit is
++     traced (core 0 only; nothing otherwise), to place a program that
++     stops while exiting.  */
++  __ul_mwc_trace ("exit: atexit and destructors", status,
++		  (unsigned int) __pthread_running_thread);
 +#endif
    /* Execute atexit functions in the reverse order of their
       registration.
       Although this accesses globals, we don't want to disable threads
-@@ -351,27 +359,58 @@ exit (int status)
+      whilst calling the functions. Anything calling atexit from an already
+      registered function is on dodgy ground anyway. */
+   __cxa_finalize (NULL);
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  __ul_mwc_trace ("exit: atexit and destructors done", status, 0);
++#endif
+ 
+   _Exit (status);
+ }
+@@ -351,27 +367,102 @@ exit (int status)
  void
  _Exit (int status)
  {
@@ -17298,16 +17316,19 @@ index 7f47f19..78f24ae 100644
    /* Close all open streams, write out buffered output data and
       delete tmpfile() temporary files.  */
    __stdioexit ();
- 
--  /* Only return codes between 0 and 127 are valid.  128 to 255 are
--     reserved for the run-time library internals.  */
--  status = status & 0x7f;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  __ul_mwc_trace ("exit: streams closed", status, 0);
++#endif
++
 +  /* 2026 (peer review): the low 8 bits, as POSIX has it; a UnixLib
 +     parent's waitpid sees all of them.  It used to keep only 0-127, so
 +     exit (128) reported success.  What RISC OS itself is given (where
 +     128-255 mean a death by signal) is limited in __exit_status.  */
 +  status = status & 0xff;
-+
+ 
+-  /* Only return codes between 0 and 127 are valid.  128 to 255 are
+-     reserved for the run-time library internals.  */
+-  status = status & 0x7f;
 +  __exit_status (__W_EXITCODE (status, 0));
 +}
  
@@ -17347,13 +17368,59 @@ index 7f47f19..78f24ae 100644
 +     core 0 exits with the low bits.  */
 +  __ul_mwc_exit_if_aux (2, WIFSIGNALED (return_code) ? 128 + WTERMSIG (return_code)
 +			   : WEXITSTATUS (return_code));
++  __ul_mwc_trace ("exit: status", return_code,
++		  (unsigned int) __pthread_running_thread);
++#endif
++
++  /* 2026 (P24): a fault while exiting (in the steps below, or in what
++     they call) raises a signal whose default action exits again.  The
++     second time round the teardown can't be repeated (the thread ticker's
++     RMA block is freed, files closed, perhaps the heap gone), and going
++     through it again could fault again for ever, holding the machine
++     (Strada's stage-2 exit, 2 Dec).  So the second time, put the RISC OS
++     handlers back and leave at once.  Per process: a vfork child's exit
++     has its own process block, so the parent's later exit isn't taken
++     for a second one.  */
++  {
++    static struct __sul_process *exiting;
++    if (sulproc != NULL && exiting == sulproc)
++      {
++	int rc = WIFSIGNALED (return_code) ? (128 | WTERMSIG (return_code))
++					   : (WEXITSTATUS (return_code) & 127);
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	__ul_mwc_trace ("exit: again, so leaving at once", return_code, rc);
++#endif
++	__env_riscos ();
++	_swix (OS_Exit, _INR(0,2), 0, 0x58454241, rc);	/* "ABEX" */
++	for (;;)
++	  ;
++      }
++    exiting = sulproc;
++  }
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  __ul_mwc_task_exit ();
 +#endif
++  /* 2026 (P24): from here on no other thread runs: the rest of the exit
++     takes away what they'd need (the ticker, files, the heap).  A thread
++     switch in between (a callback already set by the ticker, say) could
++     leave the exit on a thread that never runs again, and the program
++     (a Wimp task whose pump thread then loops) holding the machine.  The
++     switcher's semaphore is raised for good; it's never lowered.  Not
++     in a fork ()/vfork () child: the semaphore is the parent's, whose
++     threads go on afterwards (found on the Pi: ForkThreads).  */
++  if (gbl->pthread_system_running && __pthread_ticker_owner ())
++    __pthread_disable_ints ();
 +
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -386,6 +425,7 @@ _exit (int return_code)
+@@ -381,11 +472,10 @@ _exit (int return_code)
+   /* Interval timers must be stopped.  */
+   __stop_itimers ();
+ 
+-  /* pthread timers must be stopped */
+-  __pthread_prog_fini ();
  
    /* De-register with DigitalRenderer in case of an exception */
    __dsp_exit();
@@ -17361,7 +17428,7 @@ index 7f47f19..78f24ae 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +463,10 @@ _exit (int return_code)
+@@ -423,6 +513,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -17372,16 +17439,35 @@ index 7f47f19..78f24ae 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -434,6 +478,9 @@ _exit (int return_code)
+@@ -434,9 +528,28 @@ _exit (int return_code)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
    __free_process (sulproc);
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  __ul_mwc_trace ("exit: descriptors closed", status, 0);
++#endif
 +  /* 2026 (Z2, from riscos-unixlib-web W18): the running thread's VFP
 +     context may be in the heap.  */
 +  __pthread_vfp_main_context ();
    __dynamic_area_exit ();
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  __ul_mwc_trace ("exit: heap freed", 0, 0);
++#endif
    __env_riscos ();
  
++  /* pthread timers must be stopped.  2026 (P24): last, once the RISC OS
++     handlers are back: it frees the RMA block that UnixLib's callback
++     handler works from, and a callback could otherwise still come to
++     that handler with the block gone.  Switching is held off above, so
++     the ticker running until here does nothing.  */
++  __pthread_prog_fini ();
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  __ul_mwc_trace ("exit: to SharedUnixLibrary", status, 0);
++#endif
++
+ #ifdef DEBUG
+   debug_printf ("-- __exit(): Calling sul_exit with return code=%d\n", status);
+ #endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
 index 606421f..7786bc1 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
