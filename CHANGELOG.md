@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc16 (2026-12-02, pre-release, tag v5.0.3.13-rc16)
+
+5.0.3.13-rc15 plus P25. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.13 loaded: `Stage2`, the fork and exit tests, `MWCModes`, `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **Hardened: an exit no longer waits for or faults on what threads on other cores left** when they were stopped (P25).
+  - A mutex one of them held is taken over.
+  - A descriptor left with a handle that points nowhere is skipped as files are closed. This was Strada's web task's fault in `close` during its exit.
+
 ## 5.0.3.13-rc15 (2026-12-02, pre-release, tag v5.0.3.13-rc15)
 
 5.0.3.13-rc14 plus P24. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.12 loaded: `Stage2` (with `exitfn`), the fork and exit tests (`ForkExec`, `ForkOnly`, `ForkThreads`, `ForkWorker`, `ExitJoin`, `EABIExit`), `MWCModes`, `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.

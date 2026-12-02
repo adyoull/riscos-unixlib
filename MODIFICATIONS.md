@@ -1728,6 +1728,21 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - **`MWCModes`** (including `suspend`), `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` all pass.
 - **Not reproduced:** the fault itself during an exit. Strada can now place it with the trace.
 
+### P25. An exit doesn't wait for, or fault on, what killed aux threads left (`pthread/lock.c`, `pthread/mwcrun.c`, `unix/unix.c`, `incl-local/internal/mwc.h`) - commit `2a477aa`
+
+**Problem.** `MWC_TaskExit` (in `__exit_status`) kills the task's threads on other cores wherever they are. What they held stays held:
+- **The big lock** was already handled: UnixLib releases it after TaskExit, and takes it over from a faulted or killed owner.
+- **A pthread mutex** owned by a killed thread was not: a later lock on core 0 would wait for ever. Multicore asked about this (`Multicore/handoffs/2026-12-02-strada-unixlib-0950-stop-is-the-web-task-exit.md`).
+- **Strada's 09:50 stop:** its web task's exit hit a data abort at `close` + &58. A descriptor's `devicehandle` was non-zero but pointed at unmapped memory, as `__free_process` closed descriptors (`UnixLib/handoffs/2026-12-02-strada-unixlib-0950-pcs-close-abort-rc15-merged.md`).
+
+**Change.**
+- **Mutexes.** `__pthread_lock_lock` takes a mutex over (owner and count cleared) when its owner is a thread on another core that `MWC_TaskExit` has killed (`__ul_mwc_owner_gone`). That's only possible during an exit.
+- **Descriptors.** `__free_process` checks each `devicehandle` with `OS_ValidateAddress` before closing it, and drops one that isn't readable instead of faulting.
+  - Together with P24, an exit now neither waits for ever nor faults on what a killed thread left half done.
+  - Ordinary descriptors are closed as before.
+
+**Verification.** Pi 4, MWC 0.13: `Stage2` (all four modes), the fork and exit tests, `MWCModes` (including `suspend`), `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` all pass. The two takeovers themselves aren't reproduced on the Pi.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
