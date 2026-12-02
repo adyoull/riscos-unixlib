@@ -219,6 +219,14 @@ __pthread_prog_fini (void)
       return;
     }
 
+  /* 2026 (P27): once.  An exit that faulted part-way calls this again
+     (__exit_status), perhaps after it had already run, when the RMA block
+     below is already freed.  */
+  static int done;
+  if (done)
+    return;
+  done = 1;
+
   /* 2026: before the ticker is stopped (UnixLib$TickerStats).  */
   __pthread_ticker_write_stats ();
 

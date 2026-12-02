@@ -48,6 +48,33 @@ static void convert_command_line (struct proc *process, const char *cli,
 
 static void __badr (void) __attribute__ ((__noreturn__));
 
+/* 2026 (P24, P27): the process whose __exit_status has begun (a vfork
+   child's exit has its own process block), and whether that exit has
+   reached the heap's removal.  */
+static struct __sul_process *exit_proc;
+static int exit_heap_gone, exit_agains;
+
+/* 2026 (P27): exit () or _Exit () reached again once the exit's teardown
+   has begun.  Strada's stage-2 exit (2 Dec, rc17): after "descriptors
+   closed", exit (1) was called (UnixLib's error, exception and OS_Exit
+   handlers all end in exit (EXIT_FAILURE)), ran the atexit handlers and
+   __stdioexit, and that called exit (1) again, 10,814 times, holding
+   core 0.  The streams and descriptors are gone by then: go straight to
+   the second-time path of __exit_status.  */
+static void
+exit_during_exit (int status, void *from)
+{
+  if (exit_proc == NULL || exit_proc != __ul_global.sulproc)
+    return;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  __ul_mwc_trace ("exit: exit () during the exit, from", status,
+		  (unsigned int) from);
+#else
+  (void) from;
+#endif
+  __exit_status (__W_EXITCODE (status & 0xff, 0));
+}
+
 /* Only called externally from here - see comment below */
 extern void __dsp_exit(void);
 extern void __midi_exit(void);	/* 2026: sound/midi.c */
@@ -356,6 +383,7 @@ __unixinit (void)
 void
 exit (int status)
 {
+  exit_during_exit (status, __builtin_return_address (0));	/* (P27) */
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   /* 2026 (P17): on another core, core 0 ends the program.  */
   __ul_mwc_exit_if_aux (1, status);
@@ -383,6 +411,7 @@ exit (int status)
 void
 _Exit (int status)
 {
+  exit_during_exit (status, __builtin_return_address (0));	/* (P27) */
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   __ul_mwc_exit_if_aux (2, status);	/* (P17) */
 #endif
@@ -449,20 +478,35 @@ __exit_status (int return_code)
      has its own process block, so the parent's later exit isn't taken
      for a second one.  */
   {
-    static struct __sul_process *exiting;
-    if (sulproc != NULL && exiting == sulproc)
+    if (sulproc != NULL && exit_proc == sulproc)
       {
 	int rc = WIFSIGNALED (return_code) ? (128 | WTERMSIG (return_code))
 					   : (WEXITSTATUS (return_code) & 127);
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 	__ul_mwc_trace ("exit: again, so leaving at once", return_code, rc);
 #endif
+	/* 2026 (P27): the first time back here, remove what would hold
+	   the machine or leak if left: the heap's dynamic areas (if the
+	   first exit didn't get that far), then, with the RISC OS handlers
+	   back, the thread ticker, its Filter Manager filters (rc16's stop:
+	   filters into a task that had gone) and UpCall 6 (all of it done
+	   at most once).  Not again if that faults.  */
+	if (++exit_agains == 1)
+	  {
+	    if (!exit_heap_gone)
+	      {
+		exit_heap_gone = 1;
+		__dynamic_area_exit ();
+	      }
+	    __env_riscos ();
+	    __pthread_prog_fini ();
+	  }
 	__env_riscos ();
 	_swix (OS_Exit, _INR(0,2), 0, 0x58454241, rc);	/* "ABEX" */
 	for (;;)
 	  ;
       }
-    exiting = sulproc;
+    exit_proc = sulproc;
   }
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
@@ -550,6 +594,7 @@ __exit_status (int return_code)
   /* 2026 (Z2, from riscos-unixlib-web W18): the running thread's VFP
      context may be in the heap.  */
   __pthread_vfp_main_context ();
+  exit_heap_gone = 1;
   __dynamic_area_exit ();
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   __ul_mwc_trace ("exit: heap freed", 0, 0);
