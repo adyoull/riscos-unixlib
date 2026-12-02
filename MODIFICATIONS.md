@@ -1754,6 +1754,25 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 
 **Verification.** Pi 4, MWC 0.13: `Stage2` with the heap in a dynamic area (`stg2test$Heap`, all four modes, now part of the `Stage2` obey file) and without, the fork and exit tests, `MWCModes`, `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass. The old fault itself wasn't rerun on the Pi (it could stop the machine).
 
+### P27. exit () during the exit's teardown leaves at once, and cleans up (`unix/unix.c`, `pthread/pthinit.c`) - commit `3338ff9`
+
+**Problem.** Strada's stage 2 with rc17 (`Multicore/handoffs/2026-12-02-strada-unixlib-multicore-rc17-stage2-exit-loops-atexit.md`). WebKit's main thread on another core ended the task (`_exit`, exit request 2). Core 0's idle thread ran `__exit_status`: TaskExit, then "descriptors closed". Then the trace showed "atexit and destructors 1" / "... done 1" 10,814 times, with no "streams closed" or "heap freed", and core 0 held in SVC.
+- UnixLib itself never calls `exit (1)`, but its error handler (after `SIGOSERROR`), exception handler and OS_Exit handler (`__h_exit`) all end in `exit (EXIT_FAILURE)`.
+- So something during the teardown entered one of those. `exit (1)` ran the atexit handlers (once), then `_Exit` → `__stdioexit`. With the descriptor table already freed, that entered such a handler again, and so on.
+- P24's second-time guard is in `__exit_status`, which `exit` never reached.
+- A cut-short exit also leaves the ticker's Filter Manager filters registered (rc16's stop).
+
+**Change.**
+- `exit ()` and `_Exit ()`, once this process's `__exit_status` has begun, go straight to it. Its second-time path puts the RISC OS handlers back and leaves.
+  - Traced as "exit: exit () during the exit, from" with the caller's address, to name the handler.
+  - An `exit` from an atexit handler during an ordinary `exit` isn't affected: the teardown hasn't begun then.
+- The second-time path, the first time it's taken, now also:
+  - removes the heap's dynamic areas, if the first exit hadn't got there;
+  - then, with the RISC OS handlers back, calls `__pthread_prog_fini`. That stops the ticker, removes its filters and UpCall 6, and frees the RMA block. It is now run at most once.
+  - Taken again after that, it only leaves.
+
+**Verification.** Pi 4, MWC 0.14: `Stage2` (with and without the heap in a dynamic area), the fork and exit tests, `MWCModes`, `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass. The re-entry itself isn't reproduced by a test: what Strada's exit entered is still to be found (the new trace line names it).
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
