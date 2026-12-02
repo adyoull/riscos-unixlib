@@ -6,7 +6,9 @@
 
    "stg2test free"  the aux thread faults holding nothing.
    "stg2test lock"  it faults holding UnixLib's big lock.
-   "stg2test exit"  it calls _exit (3) instead (no fault).  */
+   "stg2test exit"  it calls _exit (3) instead (no fault).
+   "stg2test exitfn" it calls exit (3); an atexit handler (as riscos-gtk's)
+                    calls Wimp_CloseDown first.  */
 
 #define _GNU_SOURCE 1
 #include <pthread.h>
@@ -32,6 +34,14 @@ extern void __pthread_disable_ints (void);
 #define MWC_SetForwardWord 24
 
 static const char *mode;
+static int wimp_handle;
+
+static void
+close_down (void)
+{
+  printf ("atexit: Wimp_CloseDown\n");
+  _swix (Wimp_CloseDown, _INR(0,1), wimp_handle, 0x4B534154);
+}
 
 static void *
 worker (void *arg)
@@ -41,6 +51,8 @@ worker (void *arg)
   __ul_mwc_trace ("stg2: worker acts", 0, 0);
   if (strcmp (mode, "exit") == 0)
     _exit (3);
+  if (strcmp (mode, "exitfn") == 0)
+    exit (3);
   /* Its guard page: a data abort (address 0 may be readable here, as
      the ZeroPain module allows).  */
   pthread_attr_t a;
@@ -68,6 +80,8 @@ main (int argc, char **argv)
       printf ("Wimp_Initialise failed\n");
       return 1;
     }
+  wimp_handle = handle;
+  atexit (close_down);
 
   volatile unsigned int *word = NULL;
   if (_swix (OS_Module, _IN(0) | _IN(3) | _OUT(2), 6, 4, &word) != NULL)

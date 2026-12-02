@@ -1,6 +1,7 @@
 | Strada's stage 2 in small: a Wimp task whose first thread is the pump
 | (Wimp_PollIdle on MWC 0.09's forward word) and whose busy thread runs on
-| another core. "exit": the aux thread calls _exit (3), rc 3. "free" and
+| another core. "exit": the aux thread calls _exit (3), rc 3. "exitfn":
+| it calls exit (3), and an atexit handler calls Wimp_CloseDown, rc 3. "free" and
 | "lock": it faults (holding nothing, or UnixLib's big lock); UnixLib
 | prints "Thread ... on another core: data abort" on the screen, then
 | "Fatal signal received: Segmentation fault", rc 203, and the desktop
@@ -9,5 +10,6 @@ RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
 Set UST$Dir <Obey$Dir>
 WimpSlot -min 16000K -max 16000K
 Run <UST$Dir>.stg2test exit
+Run <UST$Dir>.stg2test exitfn
 Run <UST$Dir>.stg2test free
 Run <UST$Dir>.stg2test lock

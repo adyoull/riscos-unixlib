@@ -70,7 +70,9 @@ __ul_upcall6_wait (volatile unsigned int *word)
      left out on it: let those run again, to look at their fences (found
      by Strada: its compositor's waits lasted until the safety net, about
      50 ms, while Skia's tile painter waited on the same file).  */
-  if (g->pthread_system_running)
+  /* (Not while switching is held off: during an exit (P24) the thread
+     list may already be freed with the heap.)  */
+  if (g->pthread_system_running && b != NULL && !b->pthread_worksemaphore)
     for (pthread_t t = __pthread_thread_list; t; t = t->next)
       if (t != self && t->upcall_word == word)
 	t->upcall_word = NULL;

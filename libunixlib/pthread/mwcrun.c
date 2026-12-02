@@ -1274,6 +1274,8 @@ poll_aux (void)
 	  raise (sig);
     }
   __atomic_thread_fence (__ATOMIC_ACQUIRE);
+  if (rt.exit_req)
+    trace ("exit: asked for by an aux thread", rt.exit_req, rt.exit_status);
   if (rt.exit_req == 1)
     exit (rt.exit_status);
   if (rt.exit_req == 2)
