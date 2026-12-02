@@ -6,6 +6,9 @@
 | prints "Thread ... on another core: data abort" on the screen, then
 | "Fatal signal received: Segmentation fault", rc 203, and the desktop
 | carries on. Needs MWC 0.09 or later for the forward word.
+| Then again with the heap in a dynamic area (stg2test$Heap), as Strada's:
+| before rc17 the exit used the heap after freeing it (a data abort in
+| malloc_unlocked, then the machine stopped).
 RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
 Set UST$Dir <Obey$Dir>
 WimpSlot -min 16000K -max 16000K
@@ -13,3 +16,9 @@ Run <UST$Dir>.stg2test exit
 Run <UST$Dir>.stg2test exitfn
 Run <UST$Dir>.stg2test free
 Run <UST$Dir>.stg2test lock
+Set stg2test$Heap ""
+Run <UST$Dir>.stg2test exit
+Run <UST$Dir>.stg2test exitfn
+Run <UST$Dir>.stg2test free
+Run <UST$Dir>.stg2test lock
+Unset stg2test$Heap

@@ -93,7 +93,7 @@ _swix (int swi, unsigned mask, ...)
       out[i] = va_arg (ap, int *);
   va_end (ap);
   swi &= ~0x20000;
-  if (swi != Wimp_ReadSysInfo)
+  if (swi != Wimp_ReadSysInfo && swi != OS_ReadVarVal)
     log_call (swi, in);
 
   switch (swi)
@@ -122,6 +122,16 @@ _swix (int swi, unsigned mask, ...)
     case Filter_DeRegisterPostFilter:
     case OS_SynchroniseCodeAreas:
       return NULL;
+    case OS_ReadVarVal:		/* (P26) instead of getenv () */
+      {
+	const char *v = fake_getenv ((const char *) (long) in[0]);
+	int len = v ? (int) strlen (v) : 0;
+	if (v == NULL || len > in[2])
+	  return &err;
+	memcpy ((char *) (long) in[1], v, len);
+	*out[2] = len;
+	return NULL;
+      }
     case OS_GetEnv:
       *out[0] = (int) (long) "SDFS::ePic.$.Apps.Games.!Warzone2100.tickprog -early";
       return NULL;

@@ -292,15 +292,24 @@ __pthread_ticker_write_stats (void)
 {
   const struct __pthread_callevery_block *b
     = __ul_global.pthread_callevery_rma;
-  const char *file = getenv ("UnixLib$TickerStats");
+  /* 2026 (P26): not getenv (): it mallocs (even when the variable is
+     unset), and this runs from the exit after the heap is freed
+     (__dynamic_area_exit): Strada's close faulted in malloc_unlocked,
+     then sat in SVC with its filters still pointing at its code.  */
+  static char file[256];
   static char line[400];
+  int flen = 0;
   char prog[48];
   const char *cmd = NULL;
   int handle = 0, version = 0, fh = 0, ext = 0, created = 0, n, i;
 
-  if (b == NULL || file == NULL || file[0] == '\0'
-      || !__pthread_ticker_owner ())
+  if (b == NULL || !__pthread_ticker_owner ())
     return;
+  if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$TickerStats",
+	     file, sizeof (file) - 1, 0, 3, &flen) != NULL
+      || flen <= 0 || flen >= (int) sizeof (file))
+    return;
+  file[flen] = '\0';
 
   /* The program name: the leaf of the first word of the command line
      (the whole path was cut short: "...!Warzone2100.warzone210").  */
