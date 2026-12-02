@@ -158,6 +158,10 @@ struct __pthread_thread
      clock () passes upcall_until.  NULL otherwise.  Added at the end.  */
   volatile unsigned int *upcall_word;
   clock_t upcall_until;
+
+  /* 2026 (P22): MWC's saved context (r0-r15 first) while this aux thread
+     is suspended (pthread_suspend_thread); NULL otherwise.  At the end.  */
+  const unsigned int *mwc_ctx;
 };
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */

@@ -132,9 +132,17 @@ pthread_suspend_thread(pthread_t thread)
   if (!thread || thread == __pthread_running_thread)
     return EINVAL;
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-  /* 2026 (P17): not for a thread on another core (MWC runs it).  */
+  /* 2026 (P22): a thread on another core is stopped by MWC (MWC 0.08,
+     level 6; ENOTSUP before).  A thread on this core suspended from
+     another core is skipped by the switcher from its next switch: wait
+     for that.  */
   if (thread->mwc_aux)
-    return ENOTSUP;
+    return __ul_mwc_suspend (thread);
+  if (__ul_mwc_aux_self ())
+    {
+      __ul_mwc_suspend_core0 (thread);
+      return 0;
+    }
 #endif
 
   thread->suspended = 1;
@@ -147,6 +155,10 @@ pthread_resume_thread(pthread_t thread)
 {
   if (!thread)
     return EINVAL;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (thread->mwc_aux)
+    return __ul_mwc_resume_thread (thread);	/* (P22) */
+#endif
 
   thread->suspended = 0;
 
@@ -159,7 +171,10 @@ pthread_get_thread_registers(pthread_t thread, mcontext_t *buffer)
   if (!thread || !buffer)
     return EINVAL;
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-  /* 2026 (P17): MWC keeps the registers of a thread on another core.  */
+  /* 2026 (P22): MWC keeps the registers of a thread on another core,
+     while it is suspended.  */
+  if (thread->mwc_aux)
+    return __ul_mwc_thread_registers (thread, (int *) buffer->gregs);
   if (thread->saved_context == NULL)
     return ENOTSUP;
 #endif

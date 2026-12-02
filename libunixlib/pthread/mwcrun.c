@@ -69,6 +69,8 @@
 #define MWC_ReadCounter  14
 #define MWC_SetThreadName 17
 #define MWC_Core0Wait    21	/* level 5 */
+#define MWC_ThreadSuspend 22	/* level 6 */
+#define MWC_ThreadResume 23	/* level 6 */
 
 #define FUTEX_WOKEN    0
 #define FUTEX_DIFFERED 1
@@ -305,6 +307,38 @@ core0_report_wait (unsigned int *start, unsigned int now, const char *what,
     }
 }
 
+static void
+print_hex (unsigned int v)
+{
+  char hex[12];
+  hex[0] = ' ';
+  hex[1] = '&';
+  for (int i = 0; i < 8; i++)
+    hex[2 + i] = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 15];
+  hex[10] = '\0';
+  __os_print (hex);
+}
+
+/* After a report of a wait for the big lock: what its owner (an aux
+   thread) is doing, without taking any lock (P22, test builds).  */
+static void
+report_owner (unsigned int owner)
+{
+  for (pthread_t t = aux_list; t; t = t->mwc_next)
+    if ((unsigned int) t == owner)
+      {
+	__os_print ("UnixLib: the owner: MWC state, suspended, count, pc, lr:");
+	print_hex (t->mwc_state ? (unsigned int) *t->mwc_state : 99);
+	print_hex (t->suspended);
+	print_hex (bkl.count);
+	const unsigned int *ctx = t->mwc_ctx;
+	print_hex (ctx ? ctx[15] : 0);
+	print_hex (ctx ? ctx[14] : 0);
+	__os_print ("\r\n");
+	return;
+      }
+}
+
 /* MWC's thread states 3 finished, 4 killed, 5 faulted; 6 and 7 (in a SWI
    on core 0) are still alive (found on the Pi: a join took 6 as ended).  */
 #define MWC_ENDED(s) ((s) >= 3 && (s) <= 5)
@@ -388,8 +422,11 @@ bkl_lock_core0 (int depth)
 	}
       if ((spins & 63) == 0)
 	{
+	  unsigned int was = start;
 	  core0_report_wait (&start, core0_let_callbacks_run (),
 			     "the big lock", expected);
+	  if (was != 2 && start == 2)
+	    report_owner (expected);
 	}
       else
 	__asm__ volatile ("yield" ::: "memory");
@@ -1126,6 +1163,18 @@ park_for_ever (void)
     (void) futex_wait (&rt.park_word, 0, 0, 0);
 }
 
+/* P22: with MWC 0.09 (level 7) a program can give MWC a "forward word"
+   (MWC_SetForwardWord) that is set when an aux thread forwards a SWI, so
+   a Wimp program's pump thread can use it as Wimp_Poll's poll word.
+   Exits and signals from aux threads reach core 0 another way, so make
+   one forwarded SWI for them too: the word is set, and core 0 looks.  */
+static void
+forward_nudge (void)
+{
+  if (__ul_mwc.level >= 7)
+    (void) _swix (OS_ReadMonotonicTime, 0);
+}
+
 /* exit (HOW 1) or _exit (HOW 2) on an aux thread: core 0 does it (an aux
    thread can't end the program), and this thread waits to be stopped
    with the rest.  Returns on core 0.  */
@@ -1137,6 +1186,7 @@ __ul_mwc_exit_if_aux (int how, int status)
   rt.exit_status = status;
   __atomic_store_n (&rt.exit_req, how, __ATOMIC_SEQ_CST);
   core0_signal ();
+  forward_nudge ();
   park_for_ever ();
 }
 
@@ -1152,6 +1202,7 @@ __ul_mwc_forward_signal (int sig)
     {
       __atomic_fetch_or (&rt.fwd_sigs, 1u << sig, __ATOMIC_SEQ_CST);
       core0_signal ();
+      forward_nudge ();
     }
   return 1;
 }
@@ -1499,4 +1550,155 @@ __ul_mwc_forwarding (void)
 	return 1;
     }
   return 0;
+}
+
+/* -------------------------------------------------------------------- */
+/* P22: suspending a thread on another core (MWC 0.08, level 6), for
+   pthread_suspend_thread, pthread_resume_thread and
+   pthread_get_thread_registers (JavaScriptCore's collector).  UnixLib's
+   suspend is a flag, not a count, as on core 0: MWC is called only when
+   it changes.  */
+
+/* Wait a moment, from either core, letting MWC serve a forwarded SWI.
+   Nothing here may take the big lock: while a suspend is pending, the
+   thread can be stopped holding it (at its next tick, or as a forwarded
+   SWI made with it held returns), and waiting for the lock here would
+   then never end (found on the Pi: pthread_yield on core 0 takes it).
+   So a SWI on core 0 (callbacks, and MWC's serving, run on its exit),
+   MWC_Yield on another core.  */
+static void
+suspend_wait (void)
+{
+  if (aux_self ())
+    mwc_yield ();
+  else
+    core0_let_callbacks_run ();
+}
+
+/* For tests: the last error MWC gave a suspend, and where (1: the
+   first call, 2: a look).  */
+unsigned int __ul_mwc_suspend_err, __ul_mwc_suspend_where;
+
+static int
+suspend_aux (pthread_t thread)
+{
+  _kernel_oserror *e;
+  for (;;)
+    {
+      /* (MWC says if it has ended: its state word isn't read here, as
+	 it can pass through other values while the thread is in a
+	 forwarded SWI; found on the Pi.)  */
+      if (thread->mwc_handle == 0 || thread->mwc_exited)
+	{
+	  __ul_mwc_suspend_err = thread->mwc_state ? *thread->mwc_state : 99;
+	  __ul_mwc_suspend_where = 0;
+	  return ESRCH;
+	}
+      unsigned int *ctx = NULL;
+      if ((e = _swix (MWC_SWI (MWC_ThreadSuspend), _INR(0,1) | _OUT(0),
+		      thread->mwc_handle, 0, &ctx)) != NULL)
+	{
+	  __ul_mwc_suspend_err = e->errnum;
+	  __ul_mwc_suspend_where = 1;
+	  return ESRCH;
+	}
+      /* Wait until it's off every core: it stops at its next 1 ms
+	 tick, or when core 0 has served its SWI.  */
+      while (ctx == NULL)
+	{
+	  suspend_wait ();
+	  if ((e = _swix (MWC_SWI (MWC_ThreadSuspend), _INR(0,1) | _OUT(0),
+			  thread->mwc_handle, 1, &ctx)) != NULL)
+	    {
+	      __ul_mwc_suspend_err = e->errnum;
+	      __ul_mwc_suspend_where = 2;
+	      (void) _swix (MWC_SWI (MWC_ThreadResume), _IN(0),
+			    thread->mwc_handle);
+	      return ESRCH;
+	    }
+	}
+      __atomic_thread_fence (__ATOMIC_SEQ_CST);
+      /* Stopped holding UnixLib's lock (malloc, stdio, mutexes): the
+	 caller would deadlock on its next use.  Let it run on, then try
+	 again; holds last microseconds.  */
+      if (bkl.owner != (unsigned int) thread)
+	{
+	  thread->mwc_ctx = ctx;
+	  thread->suspended = 1;
+	  return 0;
+	}
+      (void) _swix (MWC_SWI (MWC_ThreadResume), _IN(0), thread->mwc_handle);
+      suspend_wait ();
+    }
+}
+
+/* THREAD is an aux thread.  0, or an errno.  */
+int
+__ul_mwc_suspend (pthread_t thread)
+{
+  if (!__ul_mwc_on || __ul_mwc.level < 6)
+    return ENOTSUP;
+  if (thread == aux_self ())
+    return EINVAL;
+  if (thread->suspended)
+    return 0;
+  if (aux_self ())
+    return suspend_aux (thread);
+  /* On core 0, no thread switch until it's done: suspend_wait lets
+     callbacks run, and UnixLib's own would switch to another core-0
+     thread (the idle thread, say), which could then wait for ever for
+     the lock held by the thread being stopped (found on the Pi).  The
+     switcher's semaphore is raised without taking the lock, as some
+     signal code does.  */
+  __atomic_fetch_add (work_semaphore (), 1, __ATOMIC_SEQ_CST);
+  int r = suspend_aux (thread);
+  __atomic_fetch_sub (work_semaphore (), 1, __ATOMIC_SEQ_CST);
+  return r;
+}
+
+int
+__ul_mwc_resume_thread (pthread_t thread)
+{
+  if (!thread->suspended)
+    return 0;
+  thread->suspended = 0;
+  thread->mwc_ctx = NULL;
+  if (_swix (MWC_SWI (MWC_ThreadResume), _IN(0), thread->mwc_handle) != NULL)
+    return ESRCH;
+  return 0;
+}
+
+/* r0-r15 of a suspended aux thread, from MWC's saved context.  */
+int
+__ul_mwc_thread_registers (pthread_t thread, int *regs)
+{
+  const unsigned int *ctx = thread->mwc_ctx;
+  if (!thread->suspended || ctx == NULL)
+    return EINVAL;
+  memcpy (regs, ctx, 16 * sizeof (int));
+  return 0;
+}
+
+/* An aux thread suspends core-0 thread THREAD: the switcher skips it from
+   its next switch; wait until core 0 isn't running it (up to a tick or
+   two), so its registers are in its saved context.  */
+#pragma push_macro ("__pthread_running_thread")
+#undef __pthread_running_thread
+extern pthread_t __pthread_running_thread;
+void
+__ul_mwc_suspend_core0 (pthread_t thread)
+{
+  thread->suspended = 1;
+  __atomic_thread_fence (__ATOMIC_SEQ_CST);
+  while (*(pthread_t volatile *) &__pthread_running_thread == thread)
+    mwc_yield ();
+  __atomic_thread_fence (__ATOMIC_SEQ_CST);
+}
+#pragma pop_macro ("__pthread_running_thread")
+
+/* Whether the caller is an aux thread (np.c).  */
+int
+__ul_mwc_aux_self (void)
+{
+  return __ul_mwc_on && aux_self () != NULL;
 }

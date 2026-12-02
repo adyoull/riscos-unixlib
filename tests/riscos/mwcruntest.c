@@ -17,6 +17,8 @@
                go on afterwards.  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <swis.h>
+#include <ucontext.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdint.h>
@@ -440,6 +442,135 @@ sleeper (void *arg)
   return NULL;
 }
 
+/* ---- P22: suspend ---------------------------------------------------- */
+
+static volatile int sus_stop;
+static volatile unsigned long sus_count;
+static void *
+sus_spin (void *arg)
+{
+  (void) arg;
+  while (!sus_stop)
+    sus_count++;
+  return NULL;
+}
+
+static volatile unsigned long swi_count;
+static void *
+sus_swis (void *arg)
+{
+  (void) arg;
+  while (!sus_stop)
+    {
+      unsigned int t;
+      _swix (OS_ReadMonotonicTime, _OUT(0), &t);
+      swi_count++;
+    }
+  return NULL;
+}
+
+static volatile unsigned long heap_count;
+static void *
+sus_heap (void *arg)
+{
+  (void) arg;
+  while (!sus_stop)
+    {
+      void *p = malloc (64 + (heap_count & 255));
+      free (p);
+      heap_count++;
+    }
+  return NULL;
+}
+
+static pthread_mutex_t sus_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t sus_c = PTHREAD_COND_INITIALIZER;
+static volatile int sus_go, sus_woke;
+static void *
+sus_waiter (void *arg)
+{
+  (void) arg;
+  pthread_mutex_lock (&sus_m);
+  while (!sus_go)
+    pthread_cond_wait (&sus_c, &sus_m);
+  pthread_mutex_unlock (&sus_m);
+  sus_woke = 1;
+  return NULL;
+}
+
+static void
+ms_sleep (int ms)
+{
+  struct timespec ts = { 0, ms * 1000000L };
+  nanosleep (&ts, NULL);
+}
+
+/* Suspend T, check COUNTER stays still for 20 ms and the registers look
+   right, resume, check it moves.  */
+static void
+check_suspend (const char *what, pthread_t t, volatile unsigned long *counter)
+{
+  long long t0 = now_ns ();
+  int e = pthread_suspend_thread (t);
+  long long dt = now_ns () - t0;
+  {
+    extern unsigned int __ul_mwc_suspend_err, __ul_mwc_suspend_where;
+    CHECK (e == 0, "%s: suspend gave %d (MWC error &%X at %u)", what, e,
+	   __ul_mwc_suspend_err, __ul_mwc_suspend_where);
+  }
+  unsigned long c1 = *counter;
+  ms_sleep (20);
+  unsigned long c2 = *counter;
+  CHECK (c1 == c2, "%s: still while suspended (%lu then %lu)", what, c1, c2);
+  mcontext_t mc;
+  memset (&mc, 0, sizeof mc);
+  CHECK (pthread_get_thread_registers (t, &mc) == 0, "%s: registers", what);
+  pthread_attr_t a;
+  void *lo = NULL;
+  size_t sz = 0;
+  if (pthread_getattr_np (t, &a) == 0)
+    {
+      pthread_attr_getstack (&a, &lo, &sz);
+      pthread_attr_destroy (&a);
+    }
+  unsigned int sp = (unsigned int) mc.gregs[13], pc = (unsigned int) mc.gregs[15];
+  CHECK (sz == 0 || (sp >= (unsigned int) lo && sp <= (unsigned int) lo + sz),
+	 "%s: sp %08x in its stack %p+%u", what, sp, lo, (unsigned) sz);
+  CHECK (pc != 0, "%s: pc %08x", what, pc);
+  CHECK (pthread_resume_thread (t) == 0, "%s: resume", what);
+  ms_sleep (20);
+  CHECK (*counter != c2, "%s: runs again after resume", what);
+  printf ("suspend: %s: stopped in %lld us; sp %08x pc %08x\n", what, dt / 1000, sp, pc);
+}
+
+static pthread_t sus_target;
+static volatile unsigned long core0_count;
+static void *
+core0_spin (void *arg)
+{
+  (void) arg;
+  while (!sus_stop)
+    core0_count++;
+  return NULL;
+}
+static volatile int aux_result = -1;
+static void *
+aux_suspender (void *arg)
+{
+  pthread_t t = *(pthread_t *) arg;
+  int r = pthread_suspend_thread (t);
+  unsigned long c1 = core0_count;
+  struct timespec ts = { 0, 20000000 };
+  nanosleep (&ts, NULL);
+  unsigned long c2 = core0_count;
+  mcontext_t mc;
+  int g = pthread_get_thread_registers (t, &mc);
+  int q = pthread_resume_thread (t);
+  aux_result = (r == 0 && c1 == c2 && g == 0 && q == 0) ? 0
+	       : 1 + (r != 0) * 2 + (c1 != c2) * 4 + (g != 0) * 8;
+  return NULL;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -563,6 +694,92 @@ main (int argc, char **argv)
 	  if (__ul_mwc.level >= 5)
 	    CHECK (sleeps > 0, "core 0 slept during the 50 ms waits (%u loops, %u sleeps)", loops, sleeps);
 	}
+      printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+      return fails != 0;
+    }
+  if (strcmp (mode, "suspend") == 0)
+    {
+      /* P22: pthread_suspend_thread on threads on other cores (MWC 0.08,
+	 level 6): spinning, making forwarded SWIs, using the heap (the
+	 lock), in a condition wait; from this core and from another; and
+	 a thread on this core suspended from another core.  */
+      if (!mwc || __ul_mwc.level < 6)
+	{
+	  make (&t[0], sus_spin, NULL);
+	  int e = pthread_suspend_thread (t[0]);
+	  printf ("suspend: MWC level %u: %d\n", mwc ? __ul_mwc.level : 0, e);
+	  if (mwc)
+	    CHECK (e == ENOTSUP, "before level 6: ENOTSUP (%d)", e);
+	  sus_stop = 1;
+	  pthread_join (t[0], NULL);
+	  printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+	  return fails != 0;
+	}
+      CHECK (pthread_suspend_thread (pthread_self ()) == EINVAL, "self: EINVAL");
+      make (&t[0], sus_spin, NULL);
+      make (&t[1], sus_swis, NULL);
+      make (&t[2], sus_heap, NULL);
+      ms_sleep (20);
+      for (int i = 0; i < 3; i++)
+	check_suspend ("spinning", t[0], &sus_count);
+      check_suspend ("forwarded SWIs", t[1], &swi_count);
+      /* The heap: the caller then uses the heap itself; a thread stopped
+	 holding the lock would deadlock it.  */
+      int bad = 0;
+      long long worst = 0;
+      for (int i = 0; i < 300; i++)
+	{
+	  long long t0 = now_ns ();
+	  if (pthread_suspend_thread (t[2]) != 0)
+	    bad++;
+	  long long dt = now_ns () - t0;
+	  if (dt > worst)
+	    worst = dt;
+	  void *p = malloc (100);
+	  free (p);
+	  if (pthread_resume_thread (t[2]) != 0)
+	    bad++;
+	  /* Let it run (and take the lock) before the next suspend.  */
+	  for (unsigned long h0 = heap_count; heap_count - h0 < 50 && !sus_stop; )
+	    ;
+	}
+      CHECK (bad == 0, "heap: %d suspends or resumes failed", bad);
+      printf ("suspend: heap user: 300 suspends, malloc while suspended, slowest %lld us\n", worst / 1000);
+      check_suspend ("heap user", t[2], &heap_count);
+
+      /* Suspended in a condition wait, then signalled: it mustn't run
+	 until resumed.  */
+      make (&t[3], sus_waiter, NULL);
+      ms_sleep (20);
+      CHECK (pthread_suspend_thread (t[3]) == 0, "waiter: suspend");
+      pthread_mutex_lock (&sus_m);
+      sus_go = 1;
+      pthread_cond_broadcast (&sus_c);
+      pthread_mutex_unlock (&sus_m);
+      ms_sleep (30);
+      CHECK (sus_woke == 0, "waiter: didn't run while suspended");
+      CHECK (pthread_resume_thread (t[3]) == 0, "waiter: resume");
+      CHECK (pthread_join (t[3], NULL) == 0 && sus_woke == 1, "waiter: ran after resume");
+
+      /* From another core: an aux thread suspends a spinning aux thread,
+	 then a thread on this core.  */
+      make (&t[4], aux_suspender, &t[0]);
+      pthread_join (t[4], NULL);
+      CHECK (aux_result == 0, "aux suspends aux: %d", aux_result);
+      pthread_attr_t c0;
+      pthread_attr_init (&c0);
+      pthread_attr_setmwc_np (&c0, 0);
+      CHECK (pthread_create (&t[5], &c0, core0_spin, NULL) == 0, "core-0 spinner");
+      ms_sleep (30);
+      aux_result = -1;
+      make (&t[4], aux_suspender, &t[5]);
+      pthread_join (t[4], NULL);
+      CHECK (aux_result == 0, "aux suspends a core-0 thread: %d", aux_result);
+
+      sus_stop = 1;
+      for (int i = 0; i < 3; i++)
+	pthread_join (t[i], NULL);
+      pthread_join (t[5], NULL);
       printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
       return fails != 0;
     }

@@ -137,6 +137,13 @@ extern uint64_t __ul_mwc_deadline_ticks (clockid_t clock_id,
 					 const struct timespec *abstime);
 extern int __ul_mwc_timed_out (pthread_t thread);
 
+/* P22: suspending threads across cores (pthread/np.c).  */
+extern int __ul_mwc_suspend (pthread_t thread);
+extern int __ul_mwc_resume_thread (pthread_t thread);
+extern int __ul_mwc_thread_registers (pthread_t thread, int *regs);
+extern void __ul_mwc_suspend_core0 (pthread_t thread);
+extern int __ul_mwc_aux_self (void);
+
 /* P21: for the UpCall 6 handler (pthread/upcall6.c).  */
 extern int __ul_mwc_is_idle (pthread_t thread);
 extern int __ul_mwc_forwarding (void);
