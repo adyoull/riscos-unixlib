@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc21 (2026-12-03, pre-release, tag v5.0.3.13-rc21)
+
+5.0.3.13-rc20 plus P30. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.18 loaded: `UpCall6` (with the new `fwd` case), `Stage2`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **With MWC 0.18 or later, UnixLib's UpCall 6 handler knows exactly when a GPU wait was forwarded from another core** (P30). It uses MWC's new "serving" word instead of looking at the other cores' threads.
+
 ## 5.0.3.13-rc20 (2026-12-03, pre-release, tag v5.0.3.13-rc20)
 
 5.0.3.13-rc19 plus P29. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.16 loaded: `UpCall6`, `MWCModes`, `Stage2`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.

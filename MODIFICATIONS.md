@@ -1800,6 +1800,22 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 
 **Verification.** Pi 4, MWC 0.16: `UpCall6` (claims and the shared-word case as before), `MWCModes`, `Stage2`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
 
+### P30. MWC 0.18's serving word tells UpCall 6 a forwarded SWI exactly (`pthread/mwc.c`, `pthread/mwcrun.c`, `incl-local/internal/mwc.h`) - commit `4a8453d`
+
+**Why.** P29 made `__ul_upcall6_wait` check first whether the UpCall comes from a SWI forwarded from another core. That check scanned the aux threads for states 6 and 7. Multicore's MWC 0.18 (interface level 10) returns, in `MWC_Info` r9, the address of a word that holds the thread's handle while core 0 runs a forwarded SWI, and 0 otherwise (`Multicore/handoffs/2026-12-03-multicore-unixlib-0ad-mesa-mwc-0.18-serving-word.md`).
+
+**Change.** `__ul_mwc_detect` keeps r9 at level 10 or later in a new internal field at the end of `struct __ul_mwc` (`serving`). `__ul_mwc_forwarding ()` reads the word when it's there, and scans as before when it isn't.
+
+**Tried and not kept** (on the Pi, 3 Dec):
+1. **Claiming UpCall 6 whenever aux threads may need core 0** (V3DRender's option 2):
+   - **The trouble:** UpCall 6 is RISC OS's general "sleep" UpCall, not only V3DRender's. With that rule, an Obey file running several Wimp test programs stopped part-way, and once a ROM abort box appeared.
+   - **The condition for trying again:** only for UpCalls known to be V3DRender's.
+2. **Letting the idle thread sleep while a thread is left out for UpCall 6:** with `UnixLib$MWCTrace` on, `stg2test exitfn` stopped in its exit every time; without the change, it never did.
+
+**Verification.** Pi 4, MWC 0.18:
+- `up6test fwd` (new): 200 UpCalls from an aux thread with a core-0 thread runnable; the handler saw all 200 and claimed none.
+- `UpCall6` (claims, shared word, off), `Stage2` (with the trace on), `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
