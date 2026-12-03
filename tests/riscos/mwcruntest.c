@@ -14,7 +14,11 @@
      fault     an aux thread reads its stack's guard page: a message
                naming it, then the program ends with SIGSEGV.
      system    system () while aux threads run: they are held off it and
-               go on afterwards.  */
+               go on afterwards.
+     sockerr   a failing socket call (a non-blocking recv, recvmsg and read
+               with nothing to read) and a failing open, on an aux thread
+               and here: each must give -1 and its errno (EWOULDBLOCK,
+               ENOENT), never errno 0 (Strada's stage 2, 3 Dec).  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <swis.h>
@@ -27,6 +31,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
 
 /* incl-local/internal/mwc.h (keep in step) */
 struct __ul_mwc
@@ -571,6 +578,92 @@ aux_suspender (void *arg)
   return NULL;
 }
 
+/* ---- sockerr: errors from failing SWIs on an aux thread -------------- */
+
+static int sock_fd = -1;
+
+/* Each failing call 200 times; returns the number of wrong results.  */
+static int
+sock_errors (const char *where)
+{
+  int wrong = 0, n = 0;
+  char buf[64];
+  for (int i = 0; i < 200; i++)
+    {
+      errno = 12345;
+      ssize_t r = recv (sock_fd, buf, sizeof buf, 0);
+      int e = errno;
+      if (r != -1 || (e != EWOULDBLOCK && e != EAGAIN))
+	{
+	  if (wrong++ < 3)
+	    printf ("WRONG: %s: recv gave %d, errno %d\n", where, (int) r, e);
+	}
+      struct iovec iov = { buf, sizeof buf };
+      struct msghdr mh;
+      memset (&mh, 0, sizeof mh);
+      mh.msg_iov = &iov;
+      mh.msg_iovlen = 1;
+      errno = 12345;
+      r = recvmsg (sock_fd, &mh, 0);
+      e = errno;
+      if (r != -1 || (e != EWOULDBLOCK && e != EAGAIN))
+	{
+	  if (wrong++ < 3)
+	    printf ("WRONG: %s: recvmsg gave %d, errno %d\n", where, (int) r, e);
+	}
+      errno = 12345;
+      r = read (sock_fd, buf, sizeof buf);
+      e = errno;
+      if (r != -1 || (e != EWOULDBLOCK && e != EAGAIN))
+	{
+	  if (wrong++ < 3)
+	    printf ("WRONG: %s: read gave %d, errno %d\n", where, (int) r, e);
+	}
+      errno = 12345;
+      int fd = open ("/nonexistent/sockerr/file", O_RDONLY);
+      e = errno;
+      if (fd != -1 || e != ENOENT)
+	{
+	  if (wrong++ < 3)
+	    printf ("WRONG: %s: open gave %d, errno %d\n", where, fd, e);
+	  if (fd >= 0)
+	    close (fd);
+	}
+      n += 4;
+    }
+  printf ("sockerr: %s: %d failing calls, %d wrong\n", where, n, wrong);
+  return wrong;
+}
+
+/* What code built with UnixLib's headers before P13 reads: the global
+   errno itself (its errno.h had "extern int errno;").  */
+static int
+old_header_errno (void)
+{
+#undef errno
+  extern int errno;
+  int e = errno;
+#define errno (*__errno_location ())
+  return e;
+}
+
+static void *
+sock_aux (void *arg)
+{
+  (void) arg;
+  if (tp ())
+    {
+      /* Not a check: shows what a library built with old headers sees.  */
+      char buf[8];
+      errno = 0;
+      int r = recv (sock_fd, buf, sizeof buf, 0);
+      int e = errno, old = old_header_errno ();
+      printf ("sockerr: aux thread: recv %d: errno %d; the global errno, as "
+	      "old headers read it, %d\n", r, e, old);
+    }
+  return (void *) (long) sock_errors (tp () ? "aux thread" : "aux thread (on this core)");
+}
+
 int
 main (int argc, char **argv)
 {
@@ -593,6 +686,29 @@ main (int argc, char **argv)
   pthread_t t[8];
   void *r;
 
+  if (strcmp (mode, "sockerr") == 0)
+    {
+      int sv[2];
+      if (socketpair (AF_INET, SOCK_STREAM, 0, sv) != 0)
+	{
+	  printf ("socketpair failed, errno %d\nFAIL\n", errno);
+	  return 1;
+	}
+      sock_fd = sv[1];
+      int fl = fcntl (sock_fd, F_GETFL);
+      fcntl (sock_fd, F_SETFL, fl | O_NONBLOCK);
+      int bad = sock_errors ("this core");
+      /* Two aux threads at once, while this thread also fails calls.  */
+      make (&t[0], sock_aux, NULL);
+      make (&t[1], sock_aux, NULL);
+      bad += sock_errors ("this core, aux threads running");
+      pthread_join (t[0], &r);
+      bad += (int) (long) r;
+      pthread_join (t[1], &r);
+      bad += (int) (long) r;
+      printf ("%s\n", bad ? "FAIL" : "PASS");
+      return bad != 0;
+    }
   if (strcmp (mode, "exitmain") == 0)
     {
       for (int i = 0; i < 3; i++)

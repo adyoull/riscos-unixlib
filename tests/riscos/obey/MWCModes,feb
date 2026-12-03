@@ -9,6 +9,8 @@
 |            prints the idle thread's loops and sleeps. Must print PASS.
 |  timedms:  1 ms timed waits last about 1 ms with MWC, on this core and
 |            another; core 0 sleeps in 50 ms ones. Must print PASS.
+|  sockerr:  failing socket calls and open on aux threads give errno
+|            EWOULDBLOCK and ENOENT, never 0 (Strada stage 2, 3 Dec).
 |  suspend:  pthread_suspend_thread on threads on other cores (MWC 0.08,
 |            level 6). Must print PASS.
 |  auxexit:  an aux thread calls exit (3); the program ends at once.
@@ -26,6 +28,7 @@ Run <UST$Dir>.mwcruntest optin
 Run <UST$Dir>.mwcruntest core0
 Run <UST$Dir>.mwcruntest timedms
 Run <UST$Dir>.mwcruntest suspend
+Run <UST$Dir>.mwcruntest sockerr
 Run <UST$Dir>.mwcruntest auxexit
 Echo auxexit ended
 Run <UST$Dir>.mwcruntest fault
