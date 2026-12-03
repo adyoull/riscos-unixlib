@@ -1787,6 +1787,19 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - `mwcruntest slotgrow` (new, in `MWCModes`): rc18 SIGSEGV twice; with P28, 384 blocks filled, PASS, twice.
 - `Stage2` (with and without a dynamic-area heap), the fork and exit tests, `MWCModes` (including `sockerr`), `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
 
+### P29. UpCall 6 from a forwarded SWI returns before touching any thread (`pthread/upcall6.c`) - commit `3ba26eb`
+
+**Problem.** 0 A.D. with riscos-mesa 28test7 (GL thread on an MWC worker, `V3DM$GLQueue 64`) crashed once in two runs (`0AD/handoffs/2026-12-03-0ad-mesa-28test7-queue-works-busy-checks-600us-and-one-crash.md`):
+- **The fault:** SIGSEGV at `pthread_yield` + &CC, which is `__pthread_yield_return`'s `pop {fp, pc}`, on the main thread's stack, while UnixLib named "MWC idle" as the running thread.
+- **What was waiting:** the main thread was in Mesa's queue-full `pthread_cond_timedwait`. The GL thread on the worker was forwarding GPU busy checks (V3DRender, which may make UpCall 6).
+- **Multicore's point:** MWC serves forwarded SWIs in a transient callback on core 0, which can run whenever core 0 returns to user mode, including inside UnixLib's user-mode thread code. `__ul_upcall6_wait` walked the thread list and changed other threads' `upcall_word` (P23) before checking `__ul_mwc_forwarding ()`.
+
+**Change.** The "forwarded from another core, or the idle thread is running" check is now the first thing `__ul_upcall6_wait` does. A forwarded SWI's UpCall 6 then touches nothing and is passed on, as before.
+
+**Status.** This removes the one place where UnixLib's UpCall 6 handler acted on core-0 thread state for a forwarded SWI. That makes it a likely contributor, but the crash wasn't reproduced, so it isn't proven to be the cause.
+
+**Verification.** Pi 4, MWC 0.16: `UpCall6` (claims and the shared-word case as before), `MWCModes`, `Stage2`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

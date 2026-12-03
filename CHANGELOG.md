@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc20 (2026-12-03, pre-release, tag v5.0.3.13-rc20)
+
+5.0.3.13-rc19 plus P29. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.16 loaded: `UpCall6`, `MWCModes`, `Stage2`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **Hardened: a GPU wait forwarded from another core no longer touches core 0's threads** (P29). UnixLib's UpCall 6 handler now passes such a wait on before looking at anything. This is a likely contributor to a crash seen once in 0 A.D. with Mesa's GL thread on a worker core, though that crash isn't reproduced.
+
 ## 5.0.3.13-rc19 (2026-12-03, pre-release, tag v5.0.3.13-rc19)
 
 5.0.3.13-rc18 plus P28. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.14 loaded: `MWCModes` (with the new `slotgrow` and `sockerr` cases), `Stage2`, the fork and exit tests, `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
