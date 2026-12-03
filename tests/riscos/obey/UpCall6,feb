@@ -1,7 +1,9 @@
 | P21: UnixLib's OS_UpCall 6 handler (GPU waits that let other threads
-| run). Must print PASS twice: claimed waits, then with UnixLib$UpCall6=0
-| nothing claimed.
+| run). Must print PASS three times: claimed waits, then with UnixLib$UpCall6=0
+| nothing claimed; then (MWC) UpCalls made from another core are never
+| claimed (P29/P30).
 Set UST$Dir <Obey$Dir>
 WimpSlot -min 4000K -max 4000K
 Run <UST$Dir>.up6test
 Run <UST$Dir>.up6test off
+Run <UST$Dir>.up6test fwd

@@ -42,6 +42,8 @@ __ul_mwc_detect (const char *info_name)
       __ul_mwc.reg = r.r[6];
       __ul_mwc.chunk = r.r[7];
       __ul_mwc.level = r.r[8];
+      __ul_mwc.serving = (unsigned int) r.r[8] >= 10
+			 ? (volatile unsigned int *) r.r[9] : NULL;
       /* Level 1 or later (later levels only add), a register we know,
 	 and at least one worker core.  */
       present = (unsigned int) r.r[8] >= 1 && (r.r[6] == 0 || r.r[6] == 1)

@@ -39,6 +39,9 @@ struct __ul_mwc
   int reg;		/* r6: 0 TPIDRURO, 1 TPIDRURW */
   unsigned int chunk;	/* r7: MWC's SWI chunk */
   unsigned int level;	/* r8: interface level */
+  /* 2026 (P30): r9 at level 10 (MWC 0.18): the serving word, non-zero
+     while core 0 runs a SWI forwarded from another core.  NULL before.  */
+  volatile unsigned int *serving;
 };
 
 extern struct __ul_mwc __ul_mwc;

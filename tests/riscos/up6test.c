@@ -6,8 +6,13 @@
    calls OS_SetCallBack instead).
 
    "up6test"      claimed waits, then single-thread and word-set cases.
-   "up6test off"  with UnixLib$UpCall6 = 0: never claimed.  */
+   "up6test off"  with UnixLib$UpCall6 = 0: never claimed.
+   "up6test fwd"  (P29/P30, needs MWC) a thread on another core makes the
+                  UpCall (forwarded: MWC runs it on core 0 in a callback)
+                  while a core-0 thread could run: never claimed, and the
+                  core-0 threads are left alone.  */
 
+#define _GNU_SOURCE
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,11 +94,59 @@ second (void *arg)
   return NULL;
 }
 
+/* P29/P30: the UpCall made from another core, forwarded.  */
+static volatile int fwd_claimed, fwd_done, fwd_odd;
+static void *
+fwd_caller (void *arg)
+{
+  (void) arg;
+  for (int i = 0; i < 200; i++)
+    {
+      word = 0;
+      int r = upcall6 (&word);
+      if (r == 0)
+	fwd_claimed++;
+      else if (r != 6)
+	fwd_odd++;
+    }
+  fwd_done = 1;
+  return NULL;
+}
+
+static int
+fwd_mode (void)
+{
+  pthread_t g, a;
+  pthread_attr_t at;
+  CHECK (pthread_create (&g, NULL, gpu, NULL) == 0, "core-0 thread made");
+  pthread_attr_init (&at);
+  pthread_attr_setmwc_np (&at, 1);
+  CHECK (pthread_create (&a, &at, fwd_caller, NULL) == 0, "aux thread made");
+  unsigned long c0 = counter;
+  while (!fwd_done)
+    pthread_yield ();
+  pthread_join (a, NULL);
+  stop = 1;
+  pthread_join (g, NULL);
+  unsigned int calls, claims;
+  __ul_upcall6_counts (&calls, &claims);
+  printf ("up6test fwd: 200 UpCalls from another core: %d claimed, %d odd; "
+	  "the core-0 thread counted %lu meanwhile; handler: %u calls, %u claimed\n",
+	  fwd_claimed, fwd_odd, counter - c0, calls, claims);
+  CHECK (fwd_claimed == 0 && claims == 0, "never claimed (%d, %u)", fwd_claimed, claims);
+  CHECK (fwd_odd == 0, "passed on as unclaimed (%d)", fwd_odd);
+  CHECK (counter - c0 > 0, "the core-0 thread ran meanwhile");
+  printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+  return fails != 0;
+}
+
 int
 main (int argc, char **argv)
 {
   int off = argc > 1 && strcmp (argv[1], "off") == 0;
   setvbuf (stdout, NULL, _IOLBF, 0);
+  if (argc > 1 && strcmp (argv[1], "fwd") == 0)
+    return fwd_mode ();
   if (off)
     _swix (OS_SetVarVal, _INR(0,4), "UnixLib$UpCall6", "0", 1, 0, 0);
 

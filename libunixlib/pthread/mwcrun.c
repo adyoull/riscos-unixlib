@@ -1559,6 +1559,11 @@ __ul_mwc_forwarding (void)
 {
   if (!__ul_mwc_on)
     return 0;
+  /* P30: MWC 0.18 says it directly (exact: 0 when one of this program's
+     core-0 threads made the SWI, whatever the aux threads are doing).  */
+  if (__ul_mwc.serving != NULL)
+    return *__ul_mwc.serving != 0;
+  /* Before level 10: an aux thread forwarding a SWI (states 6 and 7).  */
   for (pthread_t t = aux_list; t; t = t->mwc_next)
     {
       volatile int *st = t->mwc_state;
