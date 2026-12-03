@@ -1773,6 +1773,20 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 
 **Verification.** Pi 4, MWC 0.14: `Stage2` (with and without the heap in a dynamic area), the fork and exit tests, `MWCModes`, `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass. The re-entry itself isn't reproduced by a test: what Strada's exit entered is still to be found (the new trace line names it).
 
+### P28. The heap growing the wimpslot from an aux thread asks MWC to re-capture it (`sys/stackalloc.c`, `pthread/mwcrun.c`, `incl-local/internal/mwc.h`) - commit `276023c`
+
+**Problem.** riscos-mesa's 20.3.5-28test3 runs Mesa's GL thread on an MWC worker (`UnixLib/handoffs/2026-12-03-mesa-0ad-glthread-prototype-28test3.md`). Its first run, with an 8000K slot, stopped with a data abort on core 2:
+- pc in `sysmalloc`, lr in `__stackalloc_incr_wimpslot`;
+- the address was just past the old slot, FSR &807 (a translation fault).
+
+`malloc` on the worker had grown the wimpslot (`Wimp_SlotSize`, forwarded to core 0), but the new memory wasn't mapped for the worker. MWC 0.14 doesn't retry translation faults. Reproduced with a new test: an aux thread filling 24 MB in 64 KB blocks with a 2000K slot gets SIGSEGV on rc18.
+
+**Change.** After `__stackalloc_incr_wimpslot` grows the slot on an aux thread, it calls `MWC_Refresh` (interface level 1; forwarded to core 0 like the slot change), which re-captures the task's application space before the new memory is used. On core 0, or without MWC, nothing changes. An error from it is ignored, which is the old behaviour.
+
+**Verification.** Pi 4, MWC 0.14:
+- `mwcruntest slotgrow` (new, in `MWCModes`): rc18 SIGSEGV twice; with P28, 384 blocks filled, PASS, twice.
+- `Stage2` (with and without a dynamic-area heap), the fork and exit tests, `MWCModes` (including `sockerr`), `MWCRun`, `UpCall6`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
