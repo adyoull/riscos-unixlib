@@ -65,6 +65,7 @@
 #define MWC_Park         9
 #define MWC_Resume       10
 #define MWC_TaskExit     11
+#define MWC_Refresh      12
 #define MWC_SetFaultWord 13
 #define MWC_ReadCounter  14
 #define MWC_SetThreadName 17
@@ -1178,6 +1179,19 @@ forward_nudge (void)
 /* exit (HOW 1) or _exit (HOW 2) on an aux thread: core 0 does it (an aux
    thread can't end the program), and this thread waits to be stopped
    with the rest.  Returns on core 0.  */
+/* 2026 (P28): the heap grew the wimpslot from an aux thread (Wimp_SlotSize
+   forwarded to core 0).  MWC didn't map the new memory for the worker:
+   the first touch of it was a translation fault, which MWC 0.14 doesn't
+   retry (riscos-mesa's GL thread on a worker, 3 Dec: sysmalloc, FSR &807).
+   Ask MWC to re-capture the task's slot (MWC_Refresh, also forwarded)
+   before the new memory is used.  An error is ignored: the old behaviour.  */
+void
+__ul_mwc_slot_grown (void)
+{
+  if (__ul_mwc_on && aux_self ())
+    (void) _swix (MWC_SWI (MWC_Refresh), 0);
+}
+
 void
 __ul_mwc_exit_if_aux (int how, int status)
 {

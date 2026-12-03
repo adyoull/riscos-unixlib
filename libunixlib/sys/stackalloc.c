@@ -28,6 +28,9 @@
 
 #include <internal/os.h>
 #include <internal/unix.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#include <internal/mwc.h>
+#endif
 #include <pthread.h>
 
 /* #define DEBUG 1 */
@@ -87,6 +90,9 @@ __stackalloc_incr_wimpslot (unsigned int incr)
 
   /* Application space limit has been successfully increased.  */
   mem->appspace_limit = new_wimpslot;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  __ul_mwc_slot_grown ();
+#endif
 
   /* But check that application space has been increased by enough.  */
   if (mem->appspace_himem + incr > mem->appspace_limit)

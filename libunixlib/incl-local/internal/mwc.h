@@ -151,6 +151,7 @@ extern int __ul_mwc_forwarding (void);
 
 /* exit (1) / _exit (2) and signals on aux threads, done by core 0.  */
 extern void __ul_mwc_exit_if_aux (int how, int status);
+extern void __ul_mwc_slot_grown (void);
 extern int __ul_mwc_forward_signal (int sig);
 
 /* Exit, exec, vfork (core 0).  */

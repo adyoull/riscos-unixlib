@@ -18,7 +18,11 @@
      sockerr   a failing socket call (a non-blocking recv, recvmsg and read
                with nothing to read) and a failing open, on an aux thread
                and here: each must give -1 and its errno (EWOULDBLOCK,
-               ENOENT), never errno 0 (Strada's stage 2, 3 Dec).  */
+               ENOENT), never errno 0 (Strada's stage 2, 3 Dec).
+     slotgrow  an aux thread mallocs and fills 24 MB in 64 KB blocks, so
+               the heap grows the wimpslot from the worker (riscos-mesa's
+               GL thread, 3 Dec: a translation fault in sysmalloc).  Run
+               it with a small slot.  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <swis.h>
@@ -664,6 +668,28 @@ sock_aux (void *arg)
   return (void *) (long) sock_errors (tp () ? "aux thread" : "aux thread (on this core)");
 }
 
+/* ---- slotgrow: the heap grows the wimpslot from an aux thread -------- */
+
+static void *
+slot_grower (void *arg)
+{
+  (void) arg;
+  int blocks = 0;
+  unsigned int sum = 0;
+  for (int i = 0; i < 384; i++)
+    {
+      unsigned char *b = malloc (64 * 1024);
+      if (b == NULL)
+	break;
+      memset (b, i & 0xff, 64 * 1024);
+      sum += b[i * 97 % (64 * 1024)];
+      blocks++;
+    }
+  printf ("slotgrow: %s: %d blocks of 64 KB filled (sum %u)\n",
+	  tp () ? "aux thread" : "this core", blocks, sum);
+  return (void *) (long) blocks;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -686,6 +712,14 @@ main (int argc, char **argv)
   pthread_t t[8];
   void *r;
 
+  if (strcmp (mode, "slotgrow") == 0)
+    {
+      make (&t[0], slot_grower, NULL);
+      pthread_join (t[0], &r);
+      int ok = (int) (long) r == 384;
+      printf ("%s\n", ok ? "PASS" : "FAIL");
+      return !ok;
+    }
   if (strcmp (mode, "sockerr") == 0)
     {
       int sv[2];
