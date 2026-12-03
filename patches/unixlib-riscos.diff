@@ -8987,10 +8987,10 @@ index 0000000..98ff522
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/upcall6.c b/gcc4/recipe/files/gcc/libunixlib/pthread/upcall6.c
 new file mode 100644
-index 0000000..b0d06f9
+index 0000000..54555fb
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/upcall6.c
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,203 @@
 +/* 2026 (P21): OS_UpCall 6 for GPU waits: let another thread run while
 +   one waits for the GPU.  Copyright (c) 2026 UnixLib Developers.
 +
@@ -9057,6 +9057,17 @@ index 0000000..b0d06f9
 +  struct __pthread_callevery_block *b = g->pthread_callevery_rma;
 +  pthread_t self = __pthread_running_thread;
 +
++  /* 2026 (P29): first, a SWI forwarded from another core.  MWC serves it
++     in a transient callback on core 0, which can run whenever core 0
++     returns to user mode, including in the middle of UnixLib's own
++     user-mode thread code (pthread_yield, a condition wait), where the
++     thread list and __pthread_running_thread may be half changed.  Such
++     a wait isn't a core-0 thread's to give up, and nothing here should be
++     touched for it: not even the P23 loop below (Multicore's suggestion,
++     after 0 A.D.'s crash at V3DM$GLQueue 64, 3 Dec).  */
++  if (__ul_mwc_forwarding () || (self != NULL && __ul_mwc_is_idle (self)))
++    return 0;
++
 +  /* P23: V3DRender clears a file's poll word at the start of each wait,
 +     and threads using one file share it.  So a new UpCall on WORD means
 +     it was just cleared, perhaps after a job set it for a thread already
@@ -9076,10 +9087,6 @@ index 0000000..b0d06f9
 +      || ((unsigned int) word & 3) != 0 || *word != 0)
 +    return 0;
 +  self->upcall_word = NULL;
-+  /* A SWI forwarded from another core is run here by MWC, while the
-+     core-0 thread it interrupted looks like the caller: leave it.  */
-+  if (__ul_mwc_is_idle (self) || __ul_mwc_forwarding ())
-+    return 0;
 +  /* Only worth it if another thread here can run now.  */
 +  int other = 0;
 +  for (pthread_t t = __pthread_thread_list; t && !other; t = t->next)
