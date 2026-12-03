@@ -850,10 +850,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..6442edf
+index 0000000..6a6a1b9
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,175 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -895,6 +895,9 @@ index 0000000..6442edf
 +  int reg;		/* r6: 0 TPIDRURO, 1 TPIDRURW */
 +  unsigned int chunk;	/* r7: MWC's SWI chunk */
 +  unsigned int level;	/* r8: interface level */
++  /* 2026 (P30): r9 at level 10 (MWC 0.18): the serving word, non-zero
++     while core 0 runs a SWI forwarded from another core.  NULL before.  */
++  volatile unsigned int *serving;
 +};
 +
 +extern struct __ul_mwc __ul_mwc;
@@ -5614,10 +5617,10 @@ index b83909d..c2f1b70 100644
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
 new file mode 100644
-index 0000000..cb1b5b6
+index 0000000..f5b1692
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,237 @@
 +/* 2026 (P14): asking for threads on other cores (MWC).
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -5662,6 +5665,8 @@ index 0000000..cb1b5b6
 +      __ul_mwc.reg = r.r[6];
 +      __ul_mwc.chunk = r.r[7];
 +      __ul_mwc.level = r.r[8];
++      __ul_mwc.serving = (unsigned int) r.r[8] >= 10
++			 ? (volatile unsigned int *) r.r[9] : NULL;
 +      /* Level 1 or later (later levels only add), a register we know,
 +	 and at least one worker core.  */
 +      present = (unsigned int) r.r[8] >= 1 && (r.r[6] == 0 || r.r[6] == 1)
@@ -5855,10 +5860,10 @@ index 0000000..cb1b5b6
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..46fbd22
+index 0000000..c9712c3
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,1730 @@
+@@ -0,0 +1,1735 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -7420,6 +7425,11 @@ index 0000000..46fbd22
 +{
 +  if (!__ul_mwc_on)
 +    return 0;
++  /* P30: MWC 0.18 says it directly (exact: 0 when one of this program's
++     core-0 threads made the SWI, whatever the aux threads are doing).  */
++  if (__ul_mwc.serving != NULL)
++    return *__ul_mwc.serving != 0;
++  /* Before level 10: an aux thread forwarding a SWI (states 6 and 7).  */
 +  for (pthread_t t = aux_list; t; t = t->mwc_next)
 +    {
 +      volatile int *st = t->mwc_state;
