@@ -28,6 +28,9 @@
 #include <internal/symlinks.h>
 #include <unixlib/local.h>
 #include <sys/param.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#include <internal/mwc.h>
+#endif
 #include <pthread.h>
 
 #include <stdio.h>
@@ -313,6 +316,17 @@ munmap (void * addr, size_t len)
 	}
     }
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P31): during an exit, count the munmaps, and trace the first
+     few (UnixLib$MWCTrace), before ARMEABISupport does them.  */
+  if (__ul_exit_begun)
+    {
+      __ul_exit_munmaps++;
+      __ul_exit_munmap_bytes += len;
+      if (__ul_exit_munmaps <= 16)
+	__ul_mwc_trace ("exit: munmap", (unsigned int) addr, len);
+    }
+#endif
   err = _swix(ARMEABISupport_MMapOp, _INR(0,2), ARMEABISUPPORT_MMAPOP_UNMAP,
 						addr,
 						len);

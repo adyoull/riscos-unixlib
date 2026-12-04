@@ -8,7 +8,10 @@
    "stg2test lock"  it faults holding UnixLib's big lock.
    "stg2test exit"  it calls _exit (3) instead (no fault).
    "stg2test exitfn" it calls exit (3); an atexit handler (as riscos-gtk's)
-                    calls Wimp_CloseDown first.  */
+                    calls Wimp_CloseDown first.
+   "stg2test exitmap" as exitfn, and the atexit handler also munmaps two
+                    1 MB mappings (P31: with UnixLib$MWCTrace set, the
+                    trace names them and counts them).  */
 
 #define _GNU_SOURCE 1
 #include <pthread.h>
@@ -17,6 +20,7 @@
 #include <string.h>
 #include <swis.h>
 #include <unistd.h>
+#include <sys/mman.h>
 
 /* incl-local/internal/mwc.h (keep in step) */
 struct __ul_mwc
@@ -36,9 +40,14 @@ extern void __pthread_disable_ints (void);
 static const char *mode;
 static int wimp_handle;
 
+static void *maps[2];
+
 static void
 close_down (void)
 {
+  for (int i = 0; i < 2; i++)
+    if (maps[i] != NULL)
+      printf ("atexit: munmap %p: %d\n", maps[i], munmap (maps[i], 1 << 20));
   printf ("atexit: Wimp_CloseDown\n");
   _swix (Wimp_CloseDown, _INR(0,1), wimp_handle, 0x4B534154);
 }
@@ -51,7 +60,7 @@ worker (void *arg)
   __ul_mwc_trace ("stg2: worker acts", 0, 0);
   if (strcmp (mode, "exit") == 0)
     _exit (3);
-  if (strcmp (mode, "exitfn") == 0)
+  if (strcmp (mode, "exitfn") == 0 || strcmp (mode, "exitmap") == 0)
     exit (3);
   /* Its guard page: a data abort (address 0 may be readable here, as
      the ZeroPain module allows).  */
@@ -81,6 +90,16 @@ main (int argc, char **argv)
       return 1;
     }
   wimp_handle = handle;
+  if (strcmp (mode, "exitmap") == 0)
+    for (int i = 0; i < 2; i++)
+      {
+	maps[i] = mmap (NULL, 1 << 20, PROT_READ | PROT_WRITE,
+			MAP_PRIVATE | MAP_ANON, -1, 0);
+	if (maps[i] == MAP_FAILED)
+	  maps[i] = NULL;
+	else
+	  memset (maps[i], 1, 1 << 20);
+      }
   atexit (close_down);
 
   volatile unsigned int *word = NULL;

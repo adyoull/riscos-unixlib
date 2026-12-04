@@ -166,6 +166,11 @@ extern int __ul_mwc_parked (void);
 /* Test builds: a line in the file UnixLib$MWCTrace names, if set (core
    0 only).  */
 extern void __ul_mwc_trace (const char *what, unsigned int a, unsigned int b);
+/* 2026 (P31): set once exit (), _Exit () or __exit_status () starts;
+   munmaps from then on are counted (and the first few traced) with
+   UnixLib$MWCTrace set, for Multicore's close lock (4 Dec).  */
+extern volatile int __ul_exit_begun;
+extern unsigned int __ul_exit_munmaps, __ul_exit_munmap_bytes;
 
 /* sysconf (_SC_NPROCESSORS_ONLN) with UnixLib$MWC=1: workers + 1, or 0.  */
 extern int __ul_mwc_processors (void);

@@ -53,6 +53,10 @@ static void __badr (void) __attribute__ ((__noreturn__));
    reached the heap's removal.  */
 static struct __sul_process *exit_proc;
 static int exit_heap_gone, exit_agains;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+volatile int __ul_exit_begun;	/* (P31) */
+unsigned int __ul_exit_munmaps, __ul_exit_munmap_bytes;
+#endif
 
 /* 2026 (P27): exit () or _Exit () reached again once the exit's teardown
    has begun.  Strada's stage-2 exit (2 Dec, rc17): after "descriptors
@@ -387,6 +391,7 @@ exit (int status)
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   /* 2026 (P17): on another core, core 0 ends the program.  */
   __ul_mwc_exit_if_aux (1, status);
+  __ul_exit_begun = 1;		/* (P31) */
   /* 2026 (P24): with UnixLib$MWCTrace set, each step of the exit is
      traced (core 0 only; nothing otherwise), to place a program that
      stops while exiting.  */
@@ -400,7 +405,8 @@ exit (int status)
      registered function is on dodgy ground anyway. */
   __cxa_finalize (NULL);
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-  __ul_mwc_trace ("exit: atexit and destructors done", status, 0);
+  __ul_mwc_trace ("exit: atexit and destructors done", status,
+		  __ul_exit_munmaps);	/* (P31) munmaps so far */
 #endif
 
   _Exit (status);
@@ -414,6 +420,7 @@ _Exit (int status)
   exit_during_exit (status, __builtin_return_address (0));	/* (P27) */
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   __ul_mwc_exit_if_aux (2, status);	/* (P17) */
+  __ul_exit_begun = 1;		/* (P31) */
 #endif
   /* Close all open streams, write out buffered output data and
      delete tmpfile() temporary files.  */
@@ -466,6 +473,7 @@ __exit_status (int return_code)
 			   : WEXITSTATUS (return_code));
   __ul_mwc_trace ("exit: status", return_code,
 		  (unsigned int) __pthread_running_thread);
+  __ul_exit_begun = 1;		/* (P31) */
 #endif
 
   /* 2026 (P24): a fault while exiting (in the steps below, or in what
@@ -608,6 +616,10 @@ __exit_status (int return_code)
      the ticker running until here does nothing.  */
   __pthread_prog_fini ();
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* (P31) What was unmapped since the exit began.  ARMEABISupport frees
+     the rest of the task's mappings itself, after this.  */
+  __ul_mwc_trace ("exit: munmaps during the exit (count, bytes)",
+		  __ul_exit_munmaps, __ul_exit_munmap_bytes);
   __ul_mwc_trace ("exit: to SharedUnixLibrary", status, 0);
 #endif
 
