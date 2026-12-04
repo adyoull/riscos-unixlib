@@ -1833,6 +1833,25 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - **`stg2test exitmap` (new):** its atexit handler munmaps two 1 MB mappings, and the trace shows both and "2, &200000".
 - **The rest:** `Stage2`, `UpCall6` (with `fwd`), `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
 
+### P32. The exit trace names each atexit handler, destructor and .fini_array entry, and which task (`stdlib/atexit.c`, `pthread/mwcrun.c`) - commit `eed98c1`
+
+**Why.** Strada's 18:07 close lock happened with no worker threads (`Multicore/handoffs/2026-12-04-strada-multicore-unixlib-lock-1807-workers-off-in-destructors.md`):
+- **Where it stopped:** one task's trace ended inside its atexit handlers and C++ static destructors, before "done".
+- **Where core 0 was:** Multicore's watchdog put it in the kernel's page-remap cache and TLB maintenance.
+- **The ask:** name each handler as it runs. Several tasks also wrote to one trace file, and nothing said which line was whose.
+
+**Change.**
+- **`__cxa_finalize`:** during an exit (P31's flag, called for the whole program), it traces "exit: atexit handler (function, argument)" before each call, up to 256. That covers `atexit` functions and the C++ static destructors registered through `__cxa_atexit`.
+- **The `.fini_array` runner:** it traces "exit: .fini_array entry (function, index)".
+- **Every trace line now starts with whose it is:**
+  - **`t` and the low 16 bits of the Wimp task handle paged in** (`Wimp_ReadSysInfo 5`);
+  - **or `p` and UnixLib's pid,** when there's no task: after `Wimp_CloseDown`, or a command-line program.
+- **Map the function addresses with the program's link map,** adding its load offset if it is relocated.
+
+**Verification.** Pi 4, MWC 0.30:
+- **`stg2test exitmap` with the trace:** the trace names the program's three atexit functions, including the test's own handler, and its `.fini_array` entry. Lines carry `t3A0C` until the handler's `Wimp_CloseDown`, then `p3295`.
+- **The rest:** `Stage2`, `UpCall6` (with `fwd`), `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
