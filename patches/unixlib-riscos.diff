@@ -850,10 +850,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..6a6a1b9
+index 0000000..7c669fc
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,180 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -1022,6 +1022,11 @@ index 0000000..6a6a1b9
 +/* Test builds: a line in the file UnixLib$MWCTrace names, if set (core
 +   0 only).  */
 +extern void __ul_mwc_trace (const char *what, unsigned int a, unsigned int b);
++/* 2026 (P31): set once exit (), _Exit () or __exit_status () starts;
++   munmaps from then on are counted (and the first few traced) with
++   UnixLib$MWCTrace set, for Multicore's close lock (4 Dec).  */
++extern volatile int __ul_exit_begun;
++extern unsigned int __ul_exit_munmaps, __ul_exit_munmap_bytes;
 +
 +/* sysconf (_SC_NPROCESSORS_ONLN) with UnixLib$MWC=1: workers + 1, or 0.  */
 +extern int __ul_mwc_processors (void);
@@ -14672,10 +14677,10 @@ index cdee4d5..5d987c6 100644
    sulproc->sul_exec (sulproc->pid, cli,
  		     (void *) __ul_memory.stack_limit,
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
-index 14d4f3e..b204c38 100644
+index 14d4f3e..ab1b4b6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
-@@ -5,28 +5,57 @@
+@@ -5,28 +5,60 @@
  /* sys/mman.c: Written by Peter Burwood, 1 November 1996, June 1997  */
  /* sys/mman-armeabi.c: Adapted from the above by Lee Noar, March 2021  */
  
@@ -14702,6 +14707,9 @@ index 14d4f3e..b204c38 100644
 +#include <internal/symlinks.h>
 +#include <unixlib/local.h>
 +#include <sys/param.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#include <internal/mwc.h>
++#endif
  #include <pthread.h>
  
  #include <stdio.h>
@@ -14733,7 +14741,7 @@ index 14d4f3e..b204c38 100644
  static char coredump_dir[256];
  
  void
-@@ -100,6 +129,35 @@ __munmap_all (void)
+@@ -100,6 +132,35 @@ __munmap_all (void)
     deallocates any previous mapping for the affected region.  */
  void *
  mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
@@ -14769,7 +14777,7 @@ index 14d4f3e..b204c38 100644
  {
    struct ul_global *gbl = &__ul_global;
  
-@@ -114,34 +172,70 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -114,34 +175,70 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
    /* We don't support MAP_PRIVATE. However, we will just use MAP_SHARED instead
       rather than changing all the user code calling us.  */
  
@@ -14847,7 +14855,7 @@ index 14d4f3e..b204c38 100644
  
    while (count < mapped_size)
      {
-@@ -150,8 +244,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -150,8 +247,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
        if (size < 0)
  	{
  	  int save_errno = errno;
@@ -14859,7 +14867,7 @@ index 14d4f3e..b204c38 100644
  	  return (void *) __set_errno (save_errno);
  	}
        else if (size == 0)
-@@ -159,7 +255,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -159,7 +258,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
  
        count += size;
      }
@@ -14868,7 +14876,7 @@ index 14d4f3e..b204c38 100644
  
    /* Ref: http://linux.die.net/man/2/mmap
     * "For a file that is not a multiple of the page size, the remaining memory
-@@ -169,7 +265,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -169,7 +268,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
    if (mapped_size - len > 0)
      memset (result + len, 0, mapped_size - len);
  
@@ -14877,7 +14885,7 @@ index 14d4f3e..b204c38 100644
  }
  
  /* Deallocate any mapping for the region starting at ADDR and extending LEN
-@@ -200,18 +296,20 @@ munmap (void * addr, size_t len)
+@@ -200,21 +299,34 @@ munmap (void * addr, size_t len)
      {
        /* The start of a previously allocated block was passed in, is it a file
         * mapping?  */
@@ -14903,7 +14911,21 @@ index 14d4f3e..b204c38 100644
  	}
      }
  
-@@ -232,8 +330,9 @@ mprotect (void * addr __attribute__ ((__unused__)),
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P31): during an exit, count the munmaps, and trace the first
++     few (UnixLib$MWCTrace), before ARMEABISupport does them.  */
++  if (__ul_exit_begun)
++    {
++      __ul_exit_munmaps++;
++      __ul_exit_munmap_bytes += len;
++      if (__ul_exit_munmaps <= 16)
++	__ul_mwc_trace ("exit: munmap", (unsigned int) addr, len);
++    }
++#endif
+   err = _swix(ARMEABISupport_MMapOp, _INR(0,2), ARMEABISUPPORT_MMAPOP_UNMAP,
+ 						addr,
+ 						len);
+@@ -232,8 +344,9 @@ mprotect (void * addr __attribute__ ((__unused__)),
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -14914,7 +14936,7 @@ index 14d4f3e..b204c38 100644
  
    _kernel_oserror *err;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,3), ARMEABISUPPORT_MMAPOP_PROTECT,
-@@ -250,7 +349,7 @@ mprotect (void * addr __attribute__ ((__unused__)),
+@@ -250,7 +363,7 @@ mprotect (void * addr __attribute__ ((__unused__)),
     file it maps.  Filesystem operations on a file being mapped are
     unpredictable before this is done.  */
  int
@@ -14923,7 +14945,7 @@ index 14d4f3e..b204c38 100644
  {
    const struct ul_global *gbl = &__ul_global;
  
-@@ -262,6 +361,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -262,6 +375,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
    off_t offset;
    int prot, flags, fd;
  
@@ -14931,7 +14953,7 @@ index 14d4f3e..b204c38 100644
    if ((size_t)addr & (gbl->pagesize - 1))
      return __set_errno (EINVAL);
  
-@@ -282,9 +382,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -282,9 +396,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
    if (addr + len > mmap_addr + size)
      return __set_errno (ENOMEM);
  
@@ -14942,7 +14964,7 @@ index 14d4f3e..b204c38 100644
      return __set_errno (EINVAL);
  
    /* If no length specified, flush the whole mapping.  */
-@@ -294,10 +392,29 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -294,10 +406,29 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
        addr = mmap_addr;
      }
  
@@ -14975,7 +14997,7 @@ index 14d4f3e..b204c38 100644
  
    return fail ? __set_errno (EIO) : 0;
  }
-@@ -349,6 +466,49 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
+@@ -349,6 +480,49 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
    return err ? (void *)__ul_seterr (err, __errno_from_armeabisupport(err->errnum)) : result;
  }
  
@@ -15025,7 +15047,7 @@ index 14d4f3e..b204c38 100644
  int shm_open(const char *name, int oflag, mode_t mode)
  {
    _kernel_oserror *err;
-@@ -359,7 +519,10 @@ int shm_open(const char *name, int oflag, mode_t mode)
+@@ -359,7 +533,10 @@ int shm_open(const char *name, int oflag, mode_t mode)
  						       mode,
  						       &fd);
  
@@ -15037,7 +15059,7 @@ index 14d4f3e..b204c38 100644
  }
  
  int shm_unlink(const char *name)
-@@ -403,6 +566,9 @@ int __errno_from_armeabisupport (int errnum)
+@@ -403,6 +580,9 @@ int __errno_from_armeabisupport (int errnum)
    case ARMEABISUPPORT_ERROR_ENOMEM:
      error = ENOMEM;
      break;
@@ -15047,7 +15069,7 @@ index 14d4f3e..b204c38 100644
    default:
      error = EOPSYS;
      break;
-@@ -410,3 +576,500 @@ int __errno_from_armeabisupport (int errnum)
+@@ -410,3 +590,500 @@ int __errno_from_armeabisupport (int errnum)
  
    return error;
  }
@@ -17364,7 +17386,7 @@ index 9fe830b..b11c820 100644
      return __set_errno (EINVAL);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..5a60e15 100644
+index 7f47f19..d700959 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -24,6 +24,9 @@
@@ -17377,7 +17399,7 @@ index 7f47f19..5a60e15 100644
  #include <internal/machine-gmon.h>
  #include <pthread.h>
  
-@@ -45,8 +48,36 @@ static void convert_command_line (struct proc *process, const char *cli,
+@@ -45,8 +48,40 @@ static void convert_command_line (struct proc *process, const char *cli,
  
  static void __badr (void) __attribute__ ((__noreturn__));
  
@@ -17386,6 +17408,10 @@ index 7f47f19..5a60e15 100644
 +   reached the heap's removal.  */
 +static struct __sul_process *exit_proc;
 +static int exit_heap_gone, exit_agains;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++volatile int __ul_exit_begun;	/* (P31) */
++unsigned int __ul_exit_munmaps, __ul_exit_munmap_bytes;
++#endif
 +
 +/* 2026 (P27): exit () or _Exit () reached again once the exit's teardown
 +   has begun.  Strada's stage-2 exit (2 Dec, rc17): after "descriptors
@@ -17414,7 +17440,7 @@ index 7f47f19..5a60e15 100644
  
  static struct proc ___u;
  struct proc *__u = &___u;	/* current process */
-@@ -114,7 +145,23 @@ __free_process (struct __sul_process *process)
+@@ -114,7 +149,23 @@ __free_process (struct __sul_process *process)
  
  	  file_desc = (struct __unixlib_fd *)((char *)(process->file_descriptors) + i * process->fdsize);
  	  if (file_desc->devicehandle)
@@ -17439,7 +17465,7 @@ index 7f47f19..5a60e15 100644
  	}
  
        sulproc->sul_free (sulproc->pid, process->file_descriptors);
-@@ -336,12 +383,25 @@ __unixinit (void)
+@@ -336,12 +387,27 @@ __unixinit (void)
  void
  exit (int status)
  {
@@ -17447,6 +17473,7 @@ index 7f47f19..5a60e15 100644
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  /* 2026 (P17): on another core, core 0 ends the program.  */
 +  __ul_mwc_exit_if_aux (1, status);
++  __ul_exit_begun = 1;		/* (P31) */
 +  /* 2026 (P24): with UnixLib$MWCTrace set, each step of the exit is
 +     traced (core 0 only; nothing otherwise), to place a program that
 +     stops while exiting.  */
@@ -17460,18 +17487,20 @@ index 7f47f19..5a60e15 100644
       registered function is on dodgy ground anyway. */
    __cxa_finalize (NULL);
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-+  __ul_mwc_trace ("exit: atexit and destructors done", status, 0);
++  __ul_mwc_trace ("exit: atexit and destructors done", status,
++		  __ul_exit_munmaps);	/* (P31) munmaps so far */
 +#endif
  
    _Exit (status);
  }
-@@ -351,27 +411,118 @@ exit (int status)
+@@ -351,27 +417,120 @@ exit (int status)
  void
  _Exit (int status)
  {
 +  exit_during_exit (status, __builtin_return_address (0));	/* (P27) */
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  __ul_mwc_exit_if_aux (2, status);	/* (P17) */
++  __ul_exit_begun = 1;		/* (P31) */
 +#endif
    /* Close all open streams, write out buffered output data and
       delete tmpfile() temporary files.  */
@@ -17479,16 +17508,16 @@ index 7f47f19..5a60e15 100644
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  __ul_mwc_trace ("exit: streams closed", status, 0);
 +#endif
-+
+ 
+-  /* Only return codes between 0 and 127 are valid.  128 to 255 are
+-     reserved for the run-time library internals.  */
+-  status = status & 0x7f;
 +  /* 2026 (peer review): the low 8 bits, as POSIX has it; a UnixLib
 +     parent's waitpid sees all of them.  It used to keep only 0-127, so
 +     exit (128) reported success.  What RISC OS itself is given (where
 +     128-255 mean a death by signal) is limited in __exit_status.  */
 +  status = status & 0xff;
- 
--  /* Only return codes between 0 and 127 are valid.  128 to 255 are
--     reserved for the run-time library internals.  */
--  status = status & 0x7f;
++
 +  __exit_status (__W_EXITCODE (status, 0));
 +}
  
@@ -17530,6 +17559,7 @@ index 7f47f19..5a60e15 100644
 +			   : WEXITSTATUS (return_code));
 +  __ul_mwc_trace ("exit: status", return_code,
 +		  (unsigned int) __pthread_running_thread);
++  __ul_exit_begun = 1;		/* (P31) */
 +#endif
 +
 +  /* 2026 (P24): a fault while exiting (in the steps below, or in what
@@ -17590,7 +17620,7 @@ index 7f47f19..5a60e15 100644
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -381,11 +532,10 @@ _exit (int return_code)
+@@ -381,11 +540,10 @@ _exit (int return_code)
    /* Interval timers must be stopped.  */
    __stop_itimers ();
  
@@ -17603,7 +17633,7 @@ index 7f47f19..5a60e15 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +573,10 @@ _exit (int return_code)
+@@ -423,6 +581,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -17614,7 +17644,7 @@ index 7f47f19..5a60e15 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -434,9 +588,29 @@ _exit (int return_code)
+@@ -434,9 +596,33 @@ _exit (int return_code)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
    __free_process (sulproc);
@@ -17638,6 +17668,10 @@ index 7f47f19..5a60e15 100644
 +     the ticker running until here does nothing.  */
 +  __pthread_prog_fini ();
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* (P31) What was unmapped since the exit began.  ARMEABISupport frees
++     the rest of the task's mappings itself, after this.  */
++  __ul_mwc_trace ("exit: munmaps during the exit (count, bytes)",
++		  __ul_exit_munmaps, __ul_exit_munmap_bytes);
 +  __ul_mwc_trace ("exit: to SharedUnixLibrary", status, 0);
 +#endif
 +
