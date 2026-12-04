@@ -5865,10 +5865,10 @@ index 0000000..f5b1692
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..c9712c3
+index 0000000..06b7865
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,1735 @@
+@@ -0,0 +1,1753 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -6013,9 +6013,27 @@ index 0000000..c9712c3
 +    }
 +  if (trace_state != 2 || __ul_mwc_thread () != NULL)
 +    return;
-+  char line[96];
++  char line[112];
 +  int n = 0;
-+  while (*what && n < 60)
++  /* 2026 (P32): which task, as several programs (or one program's
++     tasks, as Strada's) can share the trace file: "t" and the low 16 bits
++     of the Wimp task handle paged in, else "p" and UnixLib's pid.  */
++  {
++    unsigned int id = 0;
++    char kind = 't';
++    if (_swix (Wimp_ReadSysInfo, _IN(0) | _OUT(0), 5, &id) != NULL
++	|| id == 0)
++      {
++	kind = 'p';
++	id = __ul_global.sulproc != NULL
++	     ? (unsigned int) __ul_global.sulproc->pid : 0;
++      }
++    line[n++] = kind;
++    for (int i = 0; i < 4; i++)
++      line[n++] = "0123456789ABCDEF"[(id >> (12 - 4 * i)) & 15];
++    line[n++] = ' ';
++  }
++  while (*what && n < 66)
 +    line[n++] = *what++;
 +  unsigned int v[2] = { a, b };
 +  for (int k = 0; k < 2; k++)
@@ -12227,10 +12245,20 @@ index 46a40ba..5b5ca17 100644
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/atexit.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/atexit.c
-index 79e92bd..5b53d27 100644
+index 79e92bd..af7d269 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/atexit.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/atexit.c
-@@ -79,11 +79,28 @@ __cxa_atexit(void (*destructor)(void *),
+@@ -16,6 +16,9 @@
+ #endif
+ 
+ #include <internal/linklist.h>
++#if defined (__ARM_EABI__) && !defined (__TARGET_SCL__)
++#include <internal/mwc.h>
++#endif
+ 
+ typedef struct atexit_entry
+ {
+@@ -79,11 +82,28 @@ __cxa_atexit(void (*destructor)(void *),
  void
  __cxa_finalize(void *dso_handle)
  {
@@ -12261,7 +12289,7 @@ index 79e92bd..5b53d27 100644
  
    /* __cxa_atexit adds handlers to the front of the list, so running through
     * it forwards here means that we process the handlers in reverse order as
-@@ -96,10 +113,16 @@ __cxa_finalize(void *dso_handle)
+@@ -96,10 +116,29 @@ __cxa_finalize(void *dso_handle)
     */
    while (entry)
      {
@@ -12279,10 +12307,23 @@ index 79e92bd..5b53d27 100644
 +
 +      if (call)
 +	{
++#if defined (__ARM_EABI__) && !defined (__TARGET_SCL__)
++	  /* 2026 (P32): during an exit, name each handler before it runs
++	     (UnixLib$MWCTrace), so a program that stops in one shows which
++	     (Strada's close lock, 4 Dec).  */
++	  static unsigned int traced;
++	  if (dso_handle == NULL && __ul_exit_begun && traced < 256)
++	    {
++	      traced++;
++	      __ul_mwc_trace ("exit: atexit handler (function, argument)",
++			      (unsigned int) entry->func,
++			      (unsigned int) entry->arg);
++	    }
++#endif
  #ifndef __TARGET_SCL__
  	  __funcall ((*entry->func), (entry->arg));
  #else
-@@ -108,6 +131,8 @@ __cxa_finalize(void *dso_handle)
+@@ -108,6 +147,8 @@ __cxa_finalize(void *dso_handle)
  	}
        entry = next;
      }
@@ -12291,7 +12332,7 @@ index 79e92bd..5b53d27 100644
  }
  
  #ifndef __TARGET_SCL__
-@@ -117,3 +142,42 @@ atexit (void (*atexit_function) (void))
+@@ -117,3 +158,48 @@ atexit (void (*atexit_function) (void))
    return __cxa_atexit ((void (*) (void *))atexit_function, NULL, NULL);
  }
  #endif
@@ -12319,7 +12360,13 @@ index 79e92bd..5b53d27 100644
 +      void (*fn) (void) = *--p;
 +
 +      if (fn != NULL && fn != (void (*) (void)) -1)
-+	fn ();
++	{
++	  /* (P32) As the atexit handlers.  */
++	  __ul_mwc_trace ("exit: .fini_array entry (function, index)",
++			  (unsigned int) fn,
++			  (unsigned int) (p - fini_array_start));
++	  fn ();
++	}
 +    }
 +}
 +
