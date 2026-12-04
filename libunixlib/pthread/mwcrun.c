@@ -142,9 +142,27 @@ __ul_mwc_trace (const char *what, unsigned int a, unsigned int b)
     }
   if (trace_state != 2 || __ul_mwc_thread () != NULL)
     return;
-  char line[96];
+  char line[112];
   int n = 0;
-  while (*what && n < 60)
+  /* 2026 (P32): which task, as several programs (or one program's
+     tasks, as Strada's) can share the trace file: "t" and the low 16 bits
+     of the Wimp task handle paged in, else "p" and UnixLib's pid.  */
+  {
+    unsigned int id = 0;
+    char kind = 't';
+    if (_swix (Wimp_ReadSysInfo, _IN(0) | _OUT(0), 5, &id) != NULL
+	|| id == 0)
+      {
+	kind = 'p';
+	id = __ul_global.sulproc != NULL
+	     ? (unsigned int) __ul_global.sulproc->pid : 0;
+      }
+    line[n++] = kind;
+    for (int i = 0; i < 4; i++)
+      line[n++] = "0123456789ABCDEF"[(id >> (12 - 4 * i)) & 15];
+    line[n++] = ' ';
+  }
+  while (*what && n < 66)
     line[n++] = *what++;
   unsigned int v[2] = { a, b };
   for (int k = 0; k < 2; k++)

@@ -16,6 +16,9 @@
 #endif
 
 #include <internal/linklist.h>
+#if defined (__ARM_EABI__) && !defined (__TARGET_SCL__)
+#include <internal/mwc.h>
+#endif
 
 typedef struct atexit_entry
 {
@@ -123,6 +126,19 @@ __cxa_finalize(void *dso_handle)
 
       if (call)
 	{
+#if defined (__ARM_EABI__) && !defined (__TARGET_SCL__)
+	  /* 2026 (P32): during an exit, name each handler before it runs
+	     (UnixLib$MWCTrace), so a program that stops in one shows which
+	     (Strada's close lock, 4 Dec).  */
+	  static unsigned int traced;
+	  if (dso_handle == NULL && __ul_exit_begun && traced < 256)
+	    {
+	      traced++;
+	      __ul_mwc_trace ("exit: atexit handler (function, argument)",
+			      (unsigned int) entry->func,
+			      (unsigned int) entry->arg);
+	    }
+#endif
 #ifndef __TARGET_SCL__
 	  __funcall ((*entry->func), (entry->arg));
 #else
@@ -166,7 +182,13 @@ __run_fini_array (void)
       void (*fn) (void) = *--p;
 
       if (fn != NULL && fn != (void (*) (void)) -1)
-	fn ();
+	{
+	  /* (P32) As the atexit handlers.  */
+	  __ul_mwc_trace ("exit: .fini_array entry (function, index)",
+			  (unsigned int) fn,
+			  (unsigned int) (p - fini_array_start));
+	  fn ();
+	}
     }
 }
 
