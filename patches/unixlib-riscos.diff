@@ -17433,7 +17433,7 @@ index 9fe830b..b11c820 100644
      return __set_errno (EINVAL);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..d700959 100644
+index 7f47f19..1f23496 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -24,6 +24,9 @@
@@ -17512,7 +17512,7 @@ index 7f47f19..d700959 100644
  	}
  
        sulproc->sul_free (sulproc->pid, process->file_descriptors);
-@@ -336,12 +387,27 @@ __unixinit (void)
+@@ -336,12 +387,48 @@ __unixinit (void)
  void
  exit (int status)
  {
@@ -17527,6 +17527,27 @@ index 7f47f19..d700959 100644
 +  __ul_mwc_trace ("exit: atexit and destructors", status,
 +		  (unsigned int) __pthread_running_thread);
 +#endif
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P33): an experiment for Strada's close lock (4 Dec), opt-in:
++     with UnixLib$ExitTicker set to 0, the thread ticker (and its Wimp
++     filters and UpCall 6 handler) stops here, before the atexit handlers
++     and destructors run, instead of at the end of the exit.  Threads
++     then switch only when one waits or yields; a handler that busy-waits
++     for another thread without yielding would hang.  */
++  {
++    char v[4];
++    int len = 0;
++    if (__ul_global.pthread_system_running && __pthread_ticker_owner ()
++	&& _swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$ExitTicker",
++		  v, sizeof (v) - 1, 0, 3, &len) == NULL
++	&& len == 1 && v[0] == '0')
++      {
++	__pthread_stop_ticker ();
++	__ul_mwc_trace ("exit: ticker stopped before the atexit handlers",
++			0, 0);
++      }
++  }
++#endif
    /* Execute atexit functions in the reverse order of their
       registration.
       Although this accesses globals, we don't want to disable threads
@@ -17540,7 +17561,7 @@ index 7f47f19..d700959 100644
  
    _Exit (status);
  }
-@@ -351,27 +417,120 @@ exit (int status)
+@@ -351,27 +438,120 @@ exit (int status)
  void
  _Exit (int status)
  {
@@ -17564,11 +17585,11 @@ index 7f47f19..d700959 100644
 +     exit (128) reported success.  What RISC OS itself is given (where
 +     128-255 mean a death by signal) is limited in __exit_status.  */
 +  status = status & 0xff;
-+
-+  __exit_status (__W_EXITCODE (status, 0));
-+}
  
 -  _exit (__W_EXITCODE (status, 0));
++  __exit_status (__W_EXITCODE (status, 0));
++}
++
 +/* POSIX _exit: 'status' is a plain exit code, as for exit().
 +   2026: in GCCSDK UnixLib _exit itself took a wait status
 +   (<sys/wait.h> encoding), so a program's _exit(1) was reported to its
@@ -17667,7 +17688,7 @@ index 7f47f19..d700959 100644
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -381,11 +540,10 @@ _exit (int return_code)
+@@ -381,11 +561,10 @@ _exit (int return_code)
    /* Interval timers must be stopped.  */
    __stop_itimers ();
  
@@ -17680,7 +17701,7 @@ index 7f47f19..d700959 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +581,10 @@ _exit (int return_code)
+@@ -423,6 +602,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -17691,7 +17712,7 @@ index 7f47f19..d700959 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -434,9 +596,33 @@ _exit (int return_code)
+@@ -434,9 +617,33 @@ _exit (int return_code)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
    __free_process (sulproc);
