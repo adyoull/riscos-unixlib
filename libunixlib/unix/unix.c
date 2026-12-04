@@ -398,6 +398,27 @@ exit (int status)
   __ul_mwc_trace ("exit: atexit and destructors", status,
 		  (unsigned int) __pthread_running_thread);
 #endif
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P33): an experiment for Strada's close lock (4 Dec), opt-in:
+     with UnixLib$ExitTicker set to 0, the thread ticker (and its Wimp
+     filters and UpCall 6 handler) stops here, before the atexit handlers
+     and destructors run, instead of at the end of the exit.  Threads
+     then switch only when one waits or yields; a handler that busy-waits
+     for another thread without yielding would hang.  */
+  {
+    char v[4];
+    int len = 0;
+    if (__ul_global.pthread_system_running && __pthread_ticker_owner ()
+	&& _swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$ExitTicker",
+		  v, sizeof (v) - 1, 0, 3, &len) == NULL
+	&& len == 1 && v[0] == '0')
+      {
+	__pthread_stop_ticker ();
+	__ul_mwc_trace ("exit: ticker stopped before the atexit handlers",
+			0, 0);
+      }
+  }
+#endif
   /* Execute atexit functions in the reverse order of their
      registration.
      Although this accesses globals, we don't want to disable threads
