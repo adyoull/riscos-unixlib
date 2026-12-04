@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc24 (2026-12-04, pre-release, tag v5.0.3.13-rc24)
+
+5.0.3.13-rc23 plus P33. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.30 loaded: `Stage2`, `UpCall6`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **New, opt-in: with `UnixLib$ExitTicker` set to `0`, the thread ticker stops before a program's atexit handlers and destructors run,** instead of at the end of the exit (P33). This is an experiment for a lock during Strada's close. Without the variable nothing changes.
+
 ## 5.0.3.13-rc23 (2026-12-04, pre-release, tag v5.0.3.13-rc23)
 
 5.0.3.13-rc22 plus P32. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.30 loaded: `Stage2`, `UpCall6`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
