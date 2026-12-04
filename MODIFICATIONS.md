@@ -1816,6 +1816,23 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - `up6test fwd` (new): 200 UpCalls from an aux thread with a core-0 thread runnable; the handler saw all 200 and claimed none.
 - `UpCall6` (claims, shared word, off), `Stage2` (with the trace on), `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
 
+### P31. The exit trace counts and names munmaps made during the exit (`sys/mman-armeabi.c`, `unix/unix.c`, `incl-local/internal/mwc.h`) - commit `1570dd0`
+
+**Why.** Multicore's MWC 0.26 watchdog caught Strada's close lock (`Multicore/handoffs/2026-12-04-multicore-strada-unixlib-mesa-close-lock-last-seen-armeabisupport-pmp.md`): core 0 stopped for good in ARMEABISupport, right after an `OS_DynamicArea 21` (a PMP page operation), i.e. its mmap/munmap code. They asked whether the munmaps made during the close could be logged.
+
+**Change.**
+- A flag is set when `exit ()`, `_Exit ()` or `__exit_status ()` starts.
+- From then on, UnixLib's `munmap` counts each call and its length. With `UnixLib$MWCTrace` set it also traces the first 16 calls ("exit: munmap" address, length) before calling ARMEABISupport.
+- The running count goes on the "exit: atexit and destructors done" line. A new line, "exit: munmaps during the exit (count, bytes)", comes just before "exit: to SharedUnixLibrary".
+- Without the trace variable, the cost is one flag test and two additions per munmap during an exit.
+- **How to read it:**
+  - if a stop comes before "to SharedUnixLibrary", it was in the program's own teardown, and the last munmap lines say which;
+  - if it comes after, UnixLib was finished. What remains is ARMEABISupport freeing the task's mappings (and stacks) itself, at task end.
+
+**Verification.** Pi 4, MWC 0.26:
+- **`stg2test exitmap` (new):** its atexit handler munmaps two 1 MB mappings, and the trace shows both and "2, &200000".
+- **The rest:** `Stage2`, `UpCall6` (with `fwd`), `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

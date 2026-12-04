@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc22 (2026-12-04, pre-release, tag v5.0.3.13-rc22)
+
+5.0.3.13-rc21 plus P31. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.26 loaded: `Stage2` (with the new `exitmap` case), `UpCall6`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **With `UnixLib$MWCTrace` set, the exit trace now counts the `munmap` calls made during the exit, and names the first 16** (P31). This is to find what a program unmaps as it closes, for a lock seen in ARMEABISupport during Strada's close.
+
 ## 5.0.3.13-rc21 (2026-12-03, pre-release, tag v5.0.3.13-rc21)
 
 5.0.3.13-rc20 plus P30. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.18 loaded: `UpCall6` (with the new `fwd` case), `Stage2`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
