@@ -127,6 +127,7 @@ __pthread_protect_unsafe:
 	TEQ	a2, #0
 	BEQ	2f
 	STMFD	sp!, {a4, lr}
+	MOV	a1, lr			@ (P42) the caller, for UnixLib$LockStats
 	BL	__ul_bkl_protect_slow
 	LDMFD	sp!, {a4, lr}
 	TEQ	a1, #0

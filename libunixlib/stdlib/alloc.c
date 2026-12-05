@@ -4030,6 +4030,21 @@ struct __ul_tcache
 
 static int tc_state;		/* 0 not read, 1 off, 2 on */
 
+/* (P42) Counts for UnixLib$LockStats: hits, misses, blocks kept, and
+   frees not kept because the class was full, the block too big, or
+   mmapped.  Only counted when the stats are on.  */
+extern int __ul_lock_stats_on;
+static unsigned int tc_n[6];
+#define TC_COUNT_EV(i) \
+  do { if (__ul_lock_stats_on) __atomic_fetch_add (&tc_n[i], 1, __ATOMIC_RELAXED); } while (0)
+
+void
+__ul_tcache_stats (unsigned int *out)
+{
+  for (int i = 0; i < 6; i++)
+    out[i] = tc_n[i];
+}
+
 /* The calling aux thread, if it has (or may have) a cache.  */
 static __inline pthread_t
 tc_thread (void)
@@ -4063,7 +4078,10 @@ tc_get (struct __ul_tcache *tc, size_t bytes)
     {
       tc->head[idx] = *(void **) m;
       tc->count[idx]--;
+      TC_COUNT_EV (0);
     }
+  else
+    TC_COUNT_EV (1);
   return m;
 }
 
@@ -4072,8 +4090,13 @@ static __inline int
 tc_put (struct __ul_tcache *tc, void *mem)
 {
   mchunkptr p = mem2chunk (mem);
-  if (tc == NULL || chunk_is_mmapped (p))
+  if (tc == NULL)
     return 0;
+  if (chunk_is_mmapped (p))
+    {
+      TC_COUNT_EV (5);
+      return 0;
+    }
   CHUNK_SIZE_T size = chunksize (p);
   unsigned int idx, limit;
   if (size < MINSIZE)
@@ -4088,7 +4111,10 @@ tc_put (struct __ul_tcache *tc, void *mem)
       /* (P40) The largest class it can serve.  Not blocks much bigger
 	 than the last class (dlmalloc may give a few bytes more).  */
       if (size < tc_lbound[0] || size > TC_LMAX_CHUNK + 64)
-	return 0;
+	{
+	  TC_COUNT_EV (4);
+	  return 0;
+	}
       unsigned int k = TC_LBINS - 1;
       while (tc_lbound[k] > size)
 	k--;
@@ -4096,10 +4122,14 @@ tc_put (struct __ul_tcache *tc, void *mem)
       limit = TC_LCOUNT;
     }
   if (tc->count[idx] >= limit)
-    return 0;
+    {
+      TC_COUNT_EV (3);
+      return 0;
+    }
   *(void **) mem = tc->head[idx];
   tc->head[idx] = mem;
   tc->count[idx]++;
+  TC_COUNT_EV (2);
   return 1;
 }
 

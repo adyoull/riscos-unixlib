@@ -229,6 +229,12 @@ __pthread_prog_fini (void)
 
   /* 2026: before the ticker is stopped (UnixLib$TickerStats).  */
   __pthread_ticker_write_stats ();
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  {
+    extern void __ul_lock_stats_write (void);
+    __ul_lock_stats_write ();	/* (P42) */
+  }
+#endif
 
   /* pthread timers must be stopped */
   if (gbl->pthread_system_running)

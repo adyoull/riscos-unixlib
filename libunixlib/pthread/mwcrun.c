@@ -466,14 +466,17 @@ bkl_core0_sem_falls (int newsem)
    on the big lock.  */
 #define BKL_AUX_SPINS 4000
 
-static void
+/* Takes the lock for SELF; returns how many times it slept for it
+   (P42), or -1 if SELF already held it.  */
+static int
 bkl_lock_aux (pthread_t self)
 {
   unsigned int me = (unsigned int) self;
+  int sleeps = 0;
   if (bkl.owner == me)
     {
       bkl.count++;
-      return;
+      return -1;
     }
   /* 2026 (P36): spin for a few microseconds before sleeping, reading the
      word (no store, so the line isn't fought over) and trying only when
@@ -491,7 +494,7 @@ bkl_lock_aux (pthread_t self)
 				       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
 	{
 	  bkl.count = 1;
-	  return;
+	  return sleeps;
 	}
       unsigned int limit = expected == BKL_CORE0 ? 100 : BKL_AUX_SPINS;
       while (spins < limit
@@ -505,7 +508,10 @@ bkl_lock_aux (pthread_t self)
       __atomic_fetch_add (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
       unsigned int v = __atomic_load_n (&bkl.owner, __ATOMIC_SEQ_CST);
       if (v != 0)
-	(void) futex_wait (&bkl.owner, (int) v, 0, 0);
+	{
+	  (void) futex_wait (&bkl.owner, (int) v, 0, 0);
+	  sleeps++;
+	}
       __atomic_fetch_sub (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
       spins = 0;
     }
@@ -520,6 +526,155 @@ bkl_unlock_aux (pthread_t self)
     bkl_release ();
 }
 
+/* 2026 (P42): with UnixLib$LockStats naming a file, count the big lock's
+   outermost takings by aux threads by the code that took it (the caller
+   of __pthread_disable_ints or of a PTHREAD_UNSAFE function's
+   protection), with the times each had to sleep for it, and write the
+   busiest to the file at exit (__ul_lock_stats_write, with the malloc
+   cache's counts).  Updated with the lock held.  For finding which
+   library calls threads on other cores still queue for (CuraEngine,
+   5 Dec).  */
+#define LS_SLOTS 128
+static int ls_state;		/* 0 not read, 1 off, 2 on */
+static char ls_file[200];
+static struct { unsigned int caller, count, sleeps; } ls_tab[LS_SLOTS];
+static unsigned int ls_total, ls_sleeps, ls_lost;
+
+int __ul_lock_stats_on;		/* read by the malloc cache (stdlib/alloc.c) */
+
+static void
+ls_read (void)
+{
+  int len = 0;
+  ls_state = 1;
+  if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$LockStats",
+	     ls_file, sizeof (ls_file) - 1, 0, 3, &len) == NULL
+      && len > 0 && len < (int) sizeof (ls_file))
+    {
+      ls_file[len] = '\0';
+      ls_state = 2;
+      __ul_lock_stats_on = 1;
+    }
+}
+
+static void
+ls_note (unsigned int caller, int sleeps)
+{
+  if (sleeps < 0)
+    return;			/* not the outermost taking */
+  ls_total++;
+  ls_sleeps += sleeps;
+  unsigned int h = (caller >> 2) % LS_SLOTS;
+  for (int i = 0; i < LS_SLOTS; i++, h = (h + 1) % LS_SLOTS)
+    if (ls_tab[h].caller == caller || ls_tab[h].caller == 0)
+      {
+	ls_tab[h].caller = caller;
+	ls_tab[h].count++;
+	ls_tab[h].sleeps += sleeps;
+	return;
+      }
+  ls_lost++;
+}
+
+static void
+ls_put (int fh, unsigned int *pos, const char *text)
+{
+  int n = 0;
+  while (text[n])
+    n++;
+  (void) _swix (OS_GBPB, _INR(0,4), 1, fh, text, n, *pos);
+  *pos += n;
+}
+
+static char *
+ls_hex (char *p, unsigned int v)
+{
+  *p++ = '&';
+  for (int i = 0; i < 8; i++)
+    *p++ = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 15];
+  return p;
+}
+
+static char *
+ls_dec (char *p, unsigned int v)
+{
+  char d[12];
+  int m = 0;
+  do
+    d[m++] = '0' + v % 10;
+  while ((v /= 10) != 0);
+  while (m)
+    *p++ = d[--m];
+  return p;
+}
+
+/* At exit (pthread/pthinit.c), with the file SWIs (no stdio, no heap).  */
+void
+__ul_lock_stats_write (void)
+{
+  extern void __ul_tcache_stats (unsigned int *out);
+  if (ls_state != 2)
+    return;
+  int fh = 0;
+  unsigned int ext = 0;
+  if (_swix (OS_Find, _INR(0,1) | _OUT(0), 0xCC, ls_file, &fh) != NULL
+      || fh == 0)
+    if (_swix (OS_Find, _INR(0,1) | _OUT(0), 0x8C, ls_file, &fh) != NULL
+	|| fh == 0)
+      return;
+  (void) _swix (OS_Args, _INR(0,1) | _OUT(2), 2, fh, &ext);
+  char line[160], *p;
+  unsigned int tc[6];
+  __ul_tcache_stats (tc);
+  p = line;
+  for (const char *t = "lockstats: aux takings "; *t; t++) *p++ = *t;
+  p = ls_dec (p, ls_total);
+  for (const char *t = ", slept "; *t; t++) *p++ = *t;
+  p = ls_dec (p, ls_sleeps);
+  for (const char *t = ", callers not counted "; *t; t++) *p++ = *t;
+  p = ls_dec (p, ls_lost);
+  *p++ = '\n';
+  *p = '\0';
+  ls_put (fh, &ext, line);
+  static const char *const tcn[6] = { "hits", "misses", "kept",
+				      "full", "too big", "mmapped" };
+  p = line;
+  for (const char *t = "malloc cache:"; *t; t++) *p++ = *t;
+  for (int i = 0; i < 6; i++)
+    {
+      *p++ = ' ';
+      for (const char *t = tcn[i]; *t; t++) *p++ = *t;
+      *p++ = ' ';
+      p = ls_dec (p, tc[i]);
+    }
+  *p++ = '\n';
+  *p = '\0';
+  ls_put (fh, &ext, line);
+  /* The busiest 40 callers, most first.  */
+  for (int k = 0; k < 40; k++)
+    {
+      int best = -1;
+      for (int i = 0; i < LS_SLOTS; i++)
+	if (ls_tab[i].count != 0
+	    && (best < 0 || ls_tab[i].count > ls_tab[best].count))
+	  best = i;
+      if (best < 0)
+	break;
+      p = line;
+      for (const char *t = "  caller "; *t; t++) *p++ = *t;
+      p = ls_hex (p, ls_tab[best].caller);
+      for (const char *t = " takings "; *t; t++) *p++ = *t;
+      p = ls_dec (p, ls_tab[best].count);
+      for (const char *t = " slept "; *t; t++) *p++ = *t;
+      p = ls_dec (p, ls_tab[best].sleeps);
+      *p++ = '\n';
+      *p = '\0';
+      ls_put (fh, &ext, line);
+      ls_tab[best].count = 0;
+    }
+  (void) _swix (OS_Find, _INR(0,1), 0, fh);
+}
+
 /* From __pthread_disable_ints and friends (_ints.s) once __ul_mwc_on is
    set.  On core 0 the switcher's semaphore is kept exactly as before; the
    lock is taken only in user mode (in SVC mode, as in a signal's set-up,
@@ -531,7 +686,14 @@ __ul_bkl_disable_slow (void)
   pthread_t aux = aux_self ();
   if (aux)
     {
-      bkl_lock_aux (aux);
+      int sl = bkl_lock_aux (aux);
+      if (ls_state != 1)
+	{
+	  if (ls_state == 0)
+	    ls_read ();
+	  if (ls_state == 2)
+	    ls_note ((unsigned int) __builtin_return_address (0), sl);
+	}
       return;
     }
   int sem = __atomic_add_fetch (work_semaphore (), 1, __ATOMIC_RELAXED);
@@ -557,14 +719,21 @@ __ul_bkl_enable_slow (void)
 /* 1 if this is the outermost hold: _ints.s then diverts the caller's
    return to __pthread_unprotect_unsafe.  */
 int
-__ul_bkl_protect_slow (void)
+__ul_bkl_protect_slow (unsigned int caller)
 {
   pthread_t aux = aux_self ();
   if (aux)
     {
       if (bkl.owner == (unsigned int) aux)
 	return 0;
-      bkl_lock_aux (aux);
+      int sl = bkl_lock_aux (aux);
+      if (ls_state != 1)
+	{
+	  if (ls_state == 0)
+	    ls_read ();
+	  if (ls_state == 2)
+	    ls_note (caller, sl);
+	}
       return 1;
     }
   int zero = 0;
