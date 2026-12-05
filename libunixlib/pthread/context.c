@@ -113,6 +113,17 @@ __pthread_context_switch (void)
       __pthread_ticker_recheck ();
   }
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P41): not away from a thread running exit () that can go on
+     (unix/unix.c); a wait still lets the others run.  */
+  {
+    pthread_t x = __ul_exit_thread;
+    if (x != NULL && x == __pthread_running_thread
+	&& x->state == STATE_RUNNING && !x->suspended)
+      return;
+  }
+#endif
+
   pthread_t next = __pthread_running_thread->next;
 
   /* 2026 (P17): with threads on other cores, freeing idle threads and

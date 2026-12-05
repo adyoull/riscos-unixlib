@@ -171,6 +171,10 @@ struct __pthread_thread
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */
 
+/* 2026 (P41): the core-0 thread running exit (), from the start of the
+   exit, or NULL.  The switcher doesn't preempt it (unix/unix.c).  */
+extern struct __pthread_thread *__ul_exit_thread;
+
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__) \
     && !defined(__UL_RAW_RUNNING_THREAD)
 /* 2026 (P17): library code reads "the running thread" through this, so a

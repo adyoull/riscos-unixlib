@@ -55,6 +55,7 @@ static struct __sul_process *exit_proc;
 static int exit_heap_gone, exit_agains;
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 volatile int __ul_exit_begun;	/* (P31) */
+struct __pthread_thread *__ul_exit_thread;	/* (P41) */
 unsigned int __ul_exit_munmaps, __ul_exit_munmap_bytes;
 #endif
 
@@ -416,6 +417,23 @@ exit (int status)
   /* 2026 (P17): on another core, core 0 ends the program.  */
   __ul_mwc_exit_if_aux (1, status);
   __ul_exit_begun = 1;		/* (P31) */
+  /* 2026 (P41): from here on the thread ticker doesn't take this core
+     away from the exit to run another thread of the program, which
+     still happens when this thread waits (a join, a mutex, a condition)
+     as before.  An atexit handler that closes the Wimp task (riscos-gtk's
+     does) could otherwise be preempted by a Wimp pump thread whose next
+     Wimp_Poll, no longer a task's, never returns: the program stopped
+     part-way through its exit with its files open, the desktop carrying
+     on (stg2test exitfn, 5 Dec; seen from the trace mid-write and from
+     MWCUpTrace).  UnixLib$ExitPin set to 0 keeps the old behaviour.  */
+  {
+    char v[4];
+    int len = 0;
+    if (!(_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$ExitPin",
+		 v, sizeof (v) - 1, 0, 3, &len) == NULL
+	  && len == 1 && v[0] == '0'))
+      __ul_exit_thread = __pthread_running_thread;
+  }
   /* 2026 (P24): with UnixLib$MWCTrace set, each step of the exit is
      traced (core 0 only; nothing otherwise), to place a program that
      stops while exiting.  */
