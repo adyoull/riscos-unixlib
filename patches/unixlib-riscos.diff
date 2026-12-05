@@ -2301,10 +2301,10 @@ index 7d5e3e9..7719f89 100644
  
  #endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/unistd.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/unistd.h
-index 81bf3f8..3d262f6 100644
+index 81bf3f8..8843756 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/unistd.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/unistd.h
-@@ -16,6 +16,14 @@ __BEGIN_DECLS
+@@ -16,6 +16,23 @@ __BEGIN_DECLS
  extern void __unlinksuffix (char *__file);
  
  extern void *__internal_sbrk (int __incr);
@@ -2316,6 +2316,15 @@ index 81bf3f8..3d262f6 100644
 +extern void __dynamic_area_extra_exit (void);
 +/* 2026: will __internal_sbrk (INCR) start a new heap area?  */
 +extern int __heap_needs_new_area (int __incr);
++/* 2026 (P37): large malloc blocks in dynamic areas of their own
++   (sys/brk.c).  The threshold in bytes (0: off), map ((void *) -1 if it
++   can't), unmap (0 or -1), resize in place ((void *) -1 if it can't),
++   and the number of such blocks now.  */
++extern unsigned int __heap_big_threshold (void);
++extern void *__heap_big_map (unsigned int __size);
++extern int __heap_big_unmap (void *__addr);
++extern void *__heap_big_remap (void *__addr, unsigned int __new_size);
++extern int __heap_big_blocks;
  
  __END_DECLS
  
@@ -12281,10 +12290,10 @@ index 7bb9f46..d41061e 100644
  			}
  			nread += p - buf;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..5b5ca17 100644
+index 46a40ba..3903e82 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-@@ -1300,6 +1300,15 @@ void     public_mSTATs(void);
+@@ -1300,6 +1300,21 @@ void     public_mSTATs(void);
  
  #define M_MMAP_MAX             -4
  
@@ -12293,14 +12302,32 @@ index 46a40ba..5b5ca17 100644
 +   and those were observed to leak (and not be released at program exit).
 +   Large blocks now come from the normal heap (the <prog>$Heap dynamic
 +   area), which UnixLib removes when the program exits.  */
++/* 2026 (P37): ... but with the heap in a dynamic area, a request of at
++   least __heap_big_threshold () bytes (16 MB) gets dynamic areas of its
++   own from UnixLib (sys/brk.c), removed by free () and at exit; not
++   ARMEABISupport's mmap.  Up to 32 such blocks at once.  If the areas
++   can't be made, the request comes from the heap as before.  */
 +#if defined(__ARM_EABI__) && !defined(DEFAULT_MMAP_MAX)
-+#define DEFAULT_MMAP_MAX       (0)
++#define DEFAULT_MMAP_MAX       (32)
++#define UL_BIG_AREAS 1
 +#endif
 +
  #ifndef DEFAULT_MMAP_MAX
  #if HAVE_MMAP
  #define DEFAULT_MMAP_MAX       (65536)
-@@ -2406,6 +2415,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2019,6 +2034,11 @@ static __inline void malloc_init_state(mstate av)
+   av->top_pad        = DEFAULT_TOP_PAD;
+   av->n_mmaps_max    = DEFAULT_MMAP_MAX;
+   av->mmap_threshold = DEFAULT_MMAP_THRESHOLD;
++#ifdef UL_BIG_AREAS
++  av->mmap_threshold = __heap_big_threshold ();
++  if (av->mmap_threshold == 0)
++    av->n_mmaps_max = 0;
++#endif
+   av->trim_threshold = DEFAULT_TRIM_THRESHOLD;
+ 
+ #if MORECORE_CONTIGUOUS
+@@ -2406,6 +2426,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    CHUNK_SIZE_T    sum;            /* for updating stats */
  
    size_t          pagemask  = av->pagesize - 1;
@@ -12309,7 +12336,19 @@ index 46a40ba..5b5ca17 100644
  
    /*
      If there is space available in fastbins, consolidate and retry
-@@ -2528,6 +2539,12 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2446,7 +2468,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+     /* Don't try if size wraps around 0 */
+     if ((CHUNK_SIZE_T)(size) > (CHUNK_SIZE_T)(nb)) {
+ 
++#ifdef UL_BIG_AREAS
++      mm = (char*)__heap_big_map(size);
++#else
+       mm = (char*)(MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE));
++#endif
+ 
+       if (mm != (char*)(MORECORE_FAILURE)) {
+ 
+@@ -2528,6 +2554,12 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    if (contiguous(av))
      size -= old_size;
  
@@ -12322,7 +12361,7 @@ index 46a40ba..5b5ca17 100644
    /*
      Round to a multiple of page size.
      If MORECORE is not contiguous, this ensures that we only call it
-@@ -2544,8 +2561,20 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2544,8 +2576,20 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
      below even if we cannot call MORECORE.
    */
  
@@ -12344,7 +12383,7 @@ index 46a40ba..5b5ca17 100644
  
    /*
      If have mmap, try using it as a backup when MORECORE fails or
-@@ -2557,7 +2586,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2557,7 +2601,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    */
  
  #if HAVE_MMAP
@@ -12357,7 +12396,7 @@ index 46a40ba..5b5ca17 100644
  
      /* Cannot merge with old top, so add its size back in */
      if (contiguous(av))
-@@ -2768,6 +2801,9 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2768,6 +2816,9 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
        }
      }
  
@@ -12367,7 +12406,31 @@ index 46a40ba..5b5ca17 100644
      /* Update statistics */
      sum = av->sbrked_mem;
      if (sum > (CHUNK_SIZE_T)(av->max_sbrked_mem))
-@@ -3905,6 +3941,14 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3358,7 +3409,11 @@ void free_unlocked (void *state, void * mem)
+       INTERNAL_SIZE_T offset = p->prev_size;
+       av->n_mmaps--;
+       av->mmapped_mem -= (size + offset);
++#ifdef UL_BIG_AREAS
++      ret = __heap_big_unmap((char*)p - offset);
++#else
+       ret = munmap((char*)p - offset, size + offset);
++#endif
+       /* munmap returns non-zero on failure */
+       assert(ret == 0);
+ #endif
+@@ -3645,7 +3700,11 @@ void *realloc_unlocked (void *state, void * oldmem, size_t bytes)
+     if (oldsize == newsize - offset)
+       return oldmem;
+ 
++#ifdef UL_BIG_AREAS
++    cp = (char*)__heap_big_remap((char*)oldp - offset, newsize);
++#else
+     cp = (char*)mremap((char*)oldp - offset, oldsize + offset, newsize, MREMAP_MAYMOVE);
++#endif
+ 
+     if (cp != (char*)MORECORE_FAILURE) {
+ 
+@@ -3905,6 +3964,14 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -14355,10 +14418,10 @@ index 0d6ed94..4e5fb4f 100644
  	SUB	sp, sp, #2*4
  	ADD	a2, sp, #4	@ Space for __ul_global.sulproc->sul_fork
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/brk.c b/gcc4/recipe/files/gcc/libunixlib/sys/brk.c
-index bce2b55..081d3a4 100644
+index bce2b55..1d76896 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/brk.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/brk.c
-@@ -59,6 +59,206 @@
+@@ -59,6 +59,444 @@
  
  #define align(x) ((x + 3) & ~3)
  
@@ -14549,6 +14612,242 @@ index bce2b55..081d3a4 100644
 +  return room;
 +}
 +
++/* 2026 (P37): large malloc blocks get dynamic areas of their own.
++
++   A block can't cross the gap between heap segments, so a large one
++   needed that much room directly after the heap: Strada's 128 MB zlib
++   buffer failed with other areas after the heap (5 Dec).  So malloc
++   (stdlib/alloc.c, dlmalloc's mmap path) gives a request of at least
++   __heap_big_threshold () bytes an area of its own, wherever RISC OS
++   puts it, or a few side by side when one area can't be that big (RISC
++   OS 5 caps an area at 128 MB, and a 128 MB block needs a page more).
++   free () removes them, realloc () resizes the last in place when it
++   can, and the exit removes any left (__dynamic_area_extra_exit).  If
++   the areas can't be made, malloc uses the heap as before.
++
++   Only with the heap in a dynamic area; not ARMEABISupport's mmap,
++   whose areas were left behind at exit (OpenTTD, 2026-10-01).
++   UnixLib$MallocArea sets the threshold in MB (1 to 1024, default 16);
++   0 turns it off.  Called with malloc's lock held, or at exit.
++
++   A forked child shares the parent's areas (__dynamic_area_refcount is
++   above 1 until it execs or exits): there, nothing is made, removed or
++   resized, so the child can't take away a block its parent still has,
++   or leave areas that no exit removes; its large requests use the heap.  */
++#define BIG_AREAS_MAX 64
++#define BIG_DEFAULT_MB 16
++
++struct big_area
++{
++  int num;
++  unsigned int base, size, max;
++  unsigned int block;		/* address of the block it is part of */
++};
++static struct big_area big_areas[BIG_AREAS_MAX];
++static int big_area_count;
++static char big_area_name[48];
++int __heap_big_blocks;
++
++unsigned int
++__heap_big_threshold (void)
++{
++  char v[16];
++  int len = 0;
++  unsigned int mb = BIG_DEFAULT_MB;
++
++  if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$MallocArea",
++	     v, sizeof (v) - 1, 0, 3, &len) == NULL
++      && len > 0 && len < (int) sizeof (v))
++    {
++      unsigned int u = 0;
++      int i;
++      for (i = 0; i < len && v[i] >= '0' && v[i] <= '9'; i++)
++	u = u * 10 + (v[i] - '0');
++      if (i > 0 && u <= 1024)
++	mb = u;
++    }
++  return mb << 20;
++}
++
++/* Remove areas FROM to the end of the list.  */
++static void
++big_remove_tail (int from)
++{
++  while (big_area_count > from)
++    {
++      big_area_count--;
++      _swix (OS_DynamicArea, _INR(0,1), 1, big_areas[big_area_count].num);
++    }
++}
++
++/* Make an area of up to WANT bytes' maximum at BASE (-1: where RISC OS
++   likes), holding nothing yet.  Returns its index, or -1.  */
++static int
++big_make_area (int base, unsigned int want)
++{
++  unsigned int got_base, max;
++  int num;
++
++  if (big_area_count >= BIG_AREAS_MAX)
++    return -1;
++  if (big_area_name[0] == '\0')
++    {
++      const char *name = NULL;
++      unsigned int i;
++      if (heap_list_init () != 0
++	  || _swix (OS_DynamicArea, _INR(0,1) | _OUT(8), 2,
++		    heap_areas[0].num, &name) != NULL)
++	name = NULL;
++      for (i = 0; name && name[i] >= ' ' && i < sizeof (big_area_name) - 7;
++	   i++)
++	big_area_name[i] = name[i];
++      strcpy (big_area_name + i, i ? " Block" : "Block");
++    }
++  /* Ask for WANT; if refused, less (RISC OS may cap it), down to 1 MB.  */
++  for (;;)
++    {
++      max = 0;
++      if (_swix (OS_DynamicArea, _INR(0,8) | _OUT(1) | _OUT(3) | _OUT(5),
++		 0, -1, 0, base, 0x80, want, 0, 0, big_area_name,
++		 &num, &got_base, &max) == NULL)
++	break;
++      want /= 2;
++      if (want < (1u << 20))
++	return -1;
++    }
++  if ((base != -1 && got_base != (unsigned int) base) || max == 0)
++    {
++      _swix (OS_DynamicArea, _INR(0,1), 1, num);
++      return -1;
++    }
++  big_areas[big_area_count].num = num;
++  big_areas[big_area_count].base = got_base;
++  big_areas[big_area_count].size = 0;
++  big_areas[big_area_count].max = max;
++  big_areas[big_area_count].block = 0;
++  return big_area_count++;
++}
++
++/* Change area I's size by DELTA bytes (page multiples).  0 or -1.  */
++static int
++big_change (int i, int delta)
++{
++  unsigned int moved = 0;
++
++  if (delta == 0)
++    return 0;
++  if (_swix (OS_ChangeDynamicArea, _INR(0,1) | _OUT(1), big_areas[i].num,
++	     delta, &moved) != NULL)
++    return -1;
++  big_areas[i].size += delta;
++  if (moved != (unsigned int) (delta < 0 ? -delta : delta))
++    {
++      /* Partly done: give back a partial growth.  */
++      unsigned int real = 0;
++      if (_swix (OS_DynamicArea, _INR(0,1) | _OUT(2), 2, big_areas[i].num,
++		 &real) == NULL)
++	big_areas[i].size = real;
++      return -1;
++    }
++  return 0;
++}
++
++void *
++__heap_big_map (unsigned int size)
++{
++  int first = big_area_count, i;
++  unsigned int start = 0, done = 0;
++
++  if (__ul_global.dynamic_num == -1 || size == 0
++      || __dynamic_area_refcount > 1)
++    return (void *) -1;
++  while (done < size)
++    {
++      unsigned int want = size - done;
++      i = big_make_area (done ? (int) (start + done) : -1, want);
++      if (i < 0)
++	goto fail;
++      if (done == 0)
++	start = big_areas[i].base;
++      /* Fill it (all of it, unless it's the last), so the next one
++	 follows on directly.  */
++      if (want > big_areas[i].max)
++	want = big_areas[i].max;
++      if (big_change (i, (int) want) != 0)
++	goto fail;
++      done += want;
++      if (done < size && big_areas[i].base + big_areas[i].max <= big_areas[i].base)
++	goto fail;		/* at the top of the address space */
++    }
++  for (i = first; i < big_area_count; i++)
++    big_areas[i].block = start;
++  __heap_big_blocks++;
++  return (void *) start;
++
++fail:
++  big_remove_tail (first);
++  return (void *) -1;
++}
++
++/* The first and one past the last index of BLOCK's areas, or -1.  */
++static int
++big_find (unsigned int block, int *end)
++{
++  int i, j;
++
++  for (i = 0; i < big_area_count; i++)
++    if (big_areas[i].block == block)
++      {
++	for (j = i; j < big_area_count && big_areas[j].block == block; j++)
++	  ;
++	*end = j;
++	return i;
++      }
++  return -1;
++}
++
++int
++__heap_big_unmap (void *addr)
++{
++  int i, end, j;
++
++  i = big_find ((unsigned int) addr, &end);
++  if (i < 0)
++    return -1;
++  /* In a forked child the entry stays too: after a vfork this list is
++     the parent's, and the parent's exit removes the areas.  */
++  if (__dynamic_area_refcount > 1)
++    return 0;
++  for (j = i; j < end; j++)
++    _swix (OS_DynamicArea, _INR(0,1), 1, big_areas[j].num);
++  memmove (&big_areas[i], &big_areas[end],
++	   (big_area_count - end) * sizeof (big_areas[0]));
++  big_area_count -= end - i;
++  __heap_big_blocks--;
++  return 0;
++}
++
++/* Only the block's last area changes, so the block stays where it is.  */
++void *
++__heap_big_remap (void *addr, unsigned int new_size)
++{
++  int i, end, last, j;
++  unsigned int before = 0;
++
++  i = big_find ((unsigned int) addr, &end);
++  if (i < 0 || __dynamic_area_refcount > 1)
++    return (void *) -1;
++  last = end - 1;
++  for (j = i; j < last; j++)
++    before += big_areas[j].size;
++  if (new_size <= before || new_size - before > big_areas[last].max)
++    return (void *) -1;
++  if (big_change (last, (int) (new_size - before)
++			- (int) big_areas[last].size) != 0)
++    return (void *) -1;
++  return addr;
++}
++
 +/* Called by __dynamic_area_exit: remove the heap's other areas (the
 +   current one, __ul_global.dynamic_num, is removed by the caller).  */
 +void
@@ -14560,12 +14859,14 @@ index bce2b55..081d3a4 100644
 +    if (heap_areas[i].num != __ul_global.dynamic_num)
 +      _swix (OS_DynamicArea, _INR(0,1), 1, heap_areas[i].num);
 +  heap_area_count = 0;
++  /* 2026 (P37): and large blocks' areas still allocated.  */
++  big_remove_tail (0);
 +}
 +
  /* brk function for dynamic areas.  */
  static int
  brk_da (unsigned int addr)
-@@ -89,35 +289,80 @@ brk_da (unsigned int addr)
+@@ -89,35 +527,80 @@ brk_da (unsigned int addr)
        return __set_errno (EINVAL);
      }
  
@@ -14661,7 +14962,7 @@ index bce2b55..081d3a4 100644
      }
  
    /* At this point, we know that we can always satisfy a request to
-@@ -139,8 +384,14 @@ brk_da (unsigned int addr)
+@@ -139,8 +622,14 @@ brk_da (unsigned int addr)
        mem->dabreak = addr;
  
        /* See if we can give some memory back to the system by
@@ -14678,7 +14979,7 @@ index bce2b55..081d3a4 100644
  
        /* Align size down to multiple of 32K, thereby sticking to the
  	 rule that we provide a small buffer space to reduce the number
-@@ -319,6 +570,50 @@ sbrk (intptr_t delta)
+@@ -319,6 +808,50 @@ sbrk (intptr_t delta)
      }
  }
  
@@ -14729,7 +15030,7 @@ index bce2b55..081d3a4 100644
  /* sbrk for internal UnixLib callers (i.e. malloc) that are aware that
     space allocated may not be contiguous.  No need to be thread safe
     as the internal callers should already have ensured that context switching
-@@ -363,8 +658,42 @@ __internal_sbrk (int incr)
+@@ -363,8 +896,42 @@ __internal_sbrk (int incr)
        /* Dynamic areas are in use.  */
        unsigned int oldbrk = mem->dabreak;
  
@@ -17571,7 +17872,7 @@ index 9fe830b..b11c820 100644
      return __set_errno (EINVAL);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..1f23496 100644
+index 7f47f19..f24bc58 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -24,6 +24,9 @@
@@ -17584,7 +17885,7 @@ index 7f47f19..1f23496 100644
  #include <internal/machine-gmon.h>
  #include <pthread.h>
  
-@@ -45,8 +48,40 @@ static void convert_command_line (struct proc *process, const char *cli,
+@@ -45,8 +48,64 @@ static void convert_command_line (struct proc *process, const char *cli,
  
  static void __badr (void) __attribute__ ((__noreturn__));
  
@@ -17596,6 +17897,30 @@ index 7f47f19..1f23496 100644
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +volatile int __ul_exit_begun;	/* (P31) */
 +unsigned int __ul_exit_munmaps, __ul_exit_munmap_bytes;
++#endif
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (P38): remove the heap's areas, and say in the exit trace whether
++   they went.  __dynamic_area_exit removes them only when no forked child
++   still shares them (__dynamic_area_refcount reaches 0); otherwise they
++   are kept, and the count says how many share them still.  Also how many
++   large blocks (P37) were still allocated.  For Strada's areas left
++   after one session (5 Dec).  */
++static void
++exit_trace_heap (int again)
++{
++  unsigned int big = (unsigned int) __heap_big_blocks;
++  __dynamic_area_exit ();
++  unsigned int left = __dynamic_area_refcount;
++  if (left == 0)
++    __ul_mwc_trace (again ? "exit again: heap freed (large blocks)"
++			  : "exit: heap freed (large blocks)", big, 0);
++  else
++    __ul_mwc_trace (again ? "exit again: heap kept, shared with a forked "
++			    "child (still sharing, large blocks)"
++			  : "exit: heap kept, shared with a forked child "
++			    "(still sharing, large blocks)", left, big);
++}
 +#endif
 +
 +/* 2026 (P27): exit () or _Exit () reached again once the exit's teardown
@@ -17625,7 +17950,7 @@ index 7f47f19..1f23496 100644
  
  static struct proc ___u;
  struct proc *__u = &___u;	/* current process */
-@@ -114,7 +149,23 @@ __free_process (struct __sul_process *process)
+@@ -114,7 +173,23 @@ __free_process (struct __sul_process *process)
  
  	  file_desc = (struct __unixlib_fd *)((char *)(process->file_descriptors) + i * process->fdsize);
  	  if (file_desc->devicehandle)
@@ -17650,7 +17975,7 @@ index 7f47f19..1f23496 100644
  	}
  
        sulproc->sul_free (sulproc->pid, process->file_descriptors);
-@@ -336,12 +387,48 @@ __unixinit (void)
+@@ -336,12 +411,48 @@ __unixinit (void)
  void
  exit (int status)
  {
@@ -17699,7 +18024,7 @@ index 7f47f19..1f23496 100644
  
    _Exit (status);
  }
-@@ -351,27 +438,120 @@ exit (int status)
+@@ -351,27 +462,124 @@ exit (int status)
  void
  _Exit (int status)
  {
@@ -17714,20 +18039,20 @@ index 7f47f19..1f23496 100644
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  __ul_mwc_trace ("exit: streams closed", status, 0);
 +#endif
- 
--  /* Only return codes between 0 and 127 are valid.  128 to 255 are
--     reserved for the run-time library internals.  */
--  status = status & 0x7f;
++
 +  /* 2026 (peer review): the low 8 bits, as POSIX has it; a UnixLib
 +     parent's waitpid sees all of them.  It used to keep only 0-127, so
 +     exit (128) reported success.  What RISC OS itself is given (where
 +     128-255 mean a death by signal) is limited in __exit_status.  */
 +  status = status & 0xff;
  
--  _exit (__W_EXITCODE (status, 0));
+-  /* Only return codes between 0 and 127 are valid.  128 to 255 are
+-     reserved for the run-time library internals.  */
+-  status = status & 0x7f;
 +  __exit_status (__W_EXITCODE (status, 0));
 +}
-+
+ 
+-  _exit (__W_EXITCODE (status, 0));
 +/* POSIX _exit: 'status' is a plain exit code, as for exit().
 +   2026: in GCCSDK UnixLib _exit itself took a wait status
 +   (<sys/wait.h> encoding), so a program's _exit(1) was reported to its
@@ -17796,7 +18121,11 @@ index 7f47f19..1f23496 100644
 +	    if (!exit_heap_gone)
 +	      {
 +		exit_heap_gone = 1;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++		exit_trace_heap (1);
++#else
 +		__dynamic_area_exit ();
++#endif
 +	      }
 +	    __env_riscos ();
 +	    __pthread_prog_fini ();
@@ -17826,7 +18155,7 @@ index 7f47f19..1f23496 100644
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -381,11 +561,10 @@ _exit (int return_code)
+@@ -381,11 +589,10 @@ _exit (int return_code)
    /* Interval timers must be stopped.  */
    __stop_itimers ();
  
@@ -17839,7 +18168,7 @@ index 7f47f19..1f23496 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +602,10 @@ _exit (int return_code)
+@@ -423,6 +630,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -17850,7 +18179,7 @@ index 7f47f19..1f23496 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -434,9 +617,33 @@ _exit (int return_code)
+@@ -434,9 +645,34 @@ _exit (int return_code)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
    __free_process (sulproc);
@@ -17861,9 +18190,10 @@ index 7f47f19..1f23496 100644
 +     context may be in the heap.  */
 +  __pthread_vfp_main_context ();
 +  exit_heap_gone = 1;
-   __dynamic_area_exit ();
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-+  __ul_mwc_trace ("exit: heap freed", 0, 0);
++  exit_trace_heap (0);
++#else
+   __dynamic_area_exit ();
 +#endif
    __env_riscos ();
  
