@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc31 (2026-12-05, pre-release, tag v5.0.3.13-rc31)
+
+5.0.3.13-rc30 plus P43. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded, the full set gives the same results as rc30.
+
+- **The malloc cache for threads on other cores is deeper, and moves blocks to and from the heap in batches** (P43).
+  - **What changed:** up to 64 blocks per size, and at most 1 MB per thread. A free that finds its size full gives half back in one go, and a miss fetches half a size's worth.
+  - **The gain:** 4 threads freeing in bursts went from 388 ms to 102 ms, with 14 times fewer takings of the library lock.
+
 ## 5.0.3.13-rc30 (2026-12-05, pre-release, tag v5.0.3.13-rc30)
 
 5.0.3.13-rc29 plus P42. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded, the full set gives the same results as rc29.

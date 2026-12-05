@@ -2069,6 +2069,32 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - **`mwcruntest 99`:** 303,580 takings, led by `pthread_mutex_lock`/`unlock` and `__pthread_lock_*` (86,064 with 6,022 sleeps; 85,493; 52,378 …).
 - **The rest of the set:** the same results as rc29.
 
+### P43. The aux-thread malloc cache is deeper, and moves blocks to and from the heap in batches (`stdlib/alloc.c`, `pthread/mwcrun.c`) - commit `5b8a69d`
+
+**Problem.** rc30's `UnixLib$LockStats` on CuraEngine (5 Dec), 4 threads, per slice:
+- **Takings:** 2.47 million takings of the big lock by aux threads, 1.74 million of them from `free` and 0.72 million from `malloc`. Mutexes accounted for about 3,000.
+- **The cache:** 1.93 million frees found their size already full (16 kept, or 4 above 512 bytes), against 91% hits.
+- **Why:** CuraEngine frees a layer's polylines and vectors in a burst, far more of one size than the cache kept, so most of the burst went one by one through the lock. The next layer's mallocs then missed.
+
+**Change** (as tcmalloc and jemalloc do):
+- **Deeper sizes:** each size keeps up to 64 blocks (chunks up to 264 bytes), 32 (to 520) or 8 (the larger classes), and at most 1 MB per thread in all.
+- **Batched frees:** a free that finds its size full gives half of that size back to the heap under **one** taking of the lock. If the thread's bytes are still over the limit, it also gives back from the largest sizes. Then it keeps the block.
+- **Batched mallocs:** a malloc that misses takes half a size's worth (32, 16 or 4 blocks) under its one taking.
+- **Larger classes:** a miss on a larger class asks the heap for the whole class size, so the block returns to the same class when freed.
+- **LockStats** also counts the blocks given back.
+
+**Verification.** Pi 4, MWC 0.36:
+- **`mwcruntest bursts`** (new): 4 aux threads each, 50 times, malloc 2,000 blocks of 8 bytes to 3 KB, then free them all.
+
+  | | time | big-lock takings | frees not kept / given back |
+  |---|---|---|---|
+  | rc30 | 388 ms | 446,165 | 348,888 frees not kept |
+  | P43 | **102 ms** | **31,773** | 16,743 batches of 283,520 blocks |
+  | P43, cache off | 216 ms | — | — |
+
+- **`tcache`, `mallocs`, `mallocsv`:** as rc30.
+- **The rest of the set:** the same results as rc30.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
