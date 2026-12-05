@@ -4141,7 +4141,7 @@ index fada843..df7f5da 100644
 -
  	.end
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/_ints.s b/gcc4/recipe/files/gcc/libunixlib/pthread/_ints.s
-index 5fabf36..470fa63 100644
+index 5fabf36..8bf05f4 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/_ints.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/_ints.s
 @@ -20,6 +20,16 @@
@@ -4196,7 +4196,7 @@ index 5fabf36..470fa63 100644
  #if __UNIXLIB_PARANOID
  semazero:
  	.asciz	"__pthread_enable_ints called with semaphore already 0 or lower"
-@@ -92,6 +116,24 @@ __pthread_protect_unsafe:
+@@ -92,6 +116,25 @@ __pthread_protect_unsafe:
  
  	LDR	a4, .L2				@ =__ul_global
   PICEQ "LDR	a4, [a1, a4]"
@@ -4211,6 +4211,7 @@ index 5fabf36..470fa63 100644
 +	TEQ	a2, #0
 +	BEQ	2f
 +	STMFD	sp!, {a4, lr}
++	MOV	a1, lr			@ (P42) the caller, for UnixLib$LockStats
 +	BL	__ul_bkl_protect_slow
 +	LDMFD	sp!, {a4, lr}
 +	TEQ	a1, #0
@@ -4221,7 +4222,7 @@ index 5fabf36..470fa63 100644
  	LDR	ip, [a4, #GBL_PTH_CALLEVERY_RMA]
  #ifdef __ARM_EABI__
  	ADD	a1, ip, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE
-@@ -154,6 +196,9 @@ __pthread_protect_unsafe:
+@@ -154,6 +197,9 @@ __pthread_protect_unsafe:
  	MOV	pc, lr
  .L2:
  	WORD	__ul_global
@@ -4231,7 +4232,7 @@ index 5fabf36..470fa63 100644
  
  #if __UNIXLIB_PARANOID
  noframe:
-@@ -181,6 +226,30 @@ __pthread_unprotect_unsafe:
+@@ -181,6 +227,30 @@ __pthread_unprotect_unsafe:
  	BEQ	__pthread_fatal_error
  	MOV	a3, #0
  	STR	a3, [ip, #GBL_PTH_RETURN_ADDRESS]
@@ -4262,7 +4263,7 @@ index 5fabf36..470fa63 100644
  #endif
  
  	@ Last use of ip as __ul_global before loading it as pthread_callevery_rma pointer
-@@ -208,11 +277,15 @@ __pthread_unprotect_unsafe:
+@@ -208,11 +278,15 @@ __pthread_unprotect_unsafe:
  	@ A callback occured whilst ints were disabled, so yield to
  	@ avoid hogging the processor.  We need to protect a1 and a2 here
  	@ as these can contain the return data from a function.
@@ -5898,10 +5899,10 @@ index 0000000..f5b1692
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..7507340
+index 0000000..34d23ef
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,1772 @@
+@@ -0,0 +1,1941 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -6370,14 +6371,17 @@ index 0000000..7507340
 +   on the big lock.  */
 +#define BKL_AUX_SPINS 4000
 +
-+static void
++/* Takes the lock for SELF; returns how many times it slept for it
++   (P42), or -1 if SELF already held it.  */
++static int
 +bkl_lock_aux (pthread_t self)
 +{
 +  unsigned int me = (unsigned int) self;
++  int sleeps = 0;
 +  if (bkl.owner == me)
 +    {
 +      bkl.count++;
-+      return;
++      return -1;
 +    }
 +  /* 2026 (P36): spin for a few microseconds before sleeping, reading the
 +     word (no store, so the line isn't fought over) and trying only when
@@ -6395,7 +6399,7 @@ index 0000000..7507340
 +				       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
 +	{
 +	  bkl.count = 1;
-+	  return;
++	  return sleeps;
 +	}
 +      unsigned int limit = expected == BKL_CORE0 ? 100 : BKL_AUX_SPINS;
 +      while (spins < limit
@@ -6409,7 +6413,10 @@ index 0000000..7507340
 +      __atomic_fetch_add (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
 +      unsigned int v = __atomic_load_n (&bkl.owner, __ATOMIC_SEQ_CST);
 +      if (v != 0)
-+	(void) futex_wait (&bkl.owner, (int) v, 0, 0);
++	{
++	  (void) futex_wait (&bkl.owner, (int) v, 0, 0);
++	  sleeps++;
++	}
 +      __atomic_fetch_sub (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
 +      spins = 0;
 +    }
@@ -6424,6 +6431,155 @@ index 0000000..7507340
 +    bkl_release ();
 +}
 +
++/* 2026 (P42): with UnixLib$LockStats naming a file, count the big lock's
++   outermost takings by aux threads by the code that took it (the caller
++   of __pthread_disable_ints or of a PTHREAD_UNSAFE function's
++   protection), with the times each had to sleep for it, and write the
++   busiest to the file at exit (__ul_lock_stats_write, with the malloc
++   cache's counts).  Updated with the lock held.  For finding which
++   library calls threads on other cores still queue for (CuraEngine,
++   5 Dec).  */
++#define LS_SLOTS 128
++static int ls_state;		/* 0 not read, 1 off, 2 on */
++static char ls_file[200];
++static struct { unsigned int caller, count, sleeps; } ls_tab[LS_SLOTS];
++static unsigned int ls_total, ls_sleeps, ls_lost;
++
++int __ul_lock_stats_on;		/* read by the malloc cache (stdlib/alloc.c) */
++
++static void
++ls_read (void)
++{
++  int len = 0;
++  ls_state = 1;
++  if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$LockStats",
++	     ls_file, sizeof (ls_file) - 1, 0, 3, &len) == NULL
++      && len > 0 && len < (int) sizeof (ls_file))
++    {
++      ls_file[len] = '\0';
++      ls_state = 2;
++      __ul_lock_stats_on = 1;
++    }
++}
++
++static void
++ls_note (unsigned int caller, int sleeps)
++{
++  if (sleeps < 0)
++    return;			/* not the outermost taking */
++  ls_total++;
++  ls_sleeps += sleeps;
++  unsigned int h = (caller >> 2) % LS_SLOTS;
++  for (int i = 0; i < LS_SLOTS; i++, h = (h + 1) % LS_SLOTS)
++    if (ls_tab[h].caller == caller || ls_tab[h].caller == 0)
++      {
++	ls_tab[h].caller = caller;
++	ls_tab[h].count++;
++	ls_tab[h].sleeps += sleeps;
++	return;
++      }
++  ls_lost++;
++}
++
++static void
++ls_put (int fh, unsigned int *pos, const char *text)
++{
++  int n = 0;
++  while (text[n])
++    n++;
++  (void) _swix (OS_GBPB, _INR(0,4), 1, fh, text, n, *pos);
++  *pos += n;
++}
++
++static char *
++ls_hex (char *p, unsigned int v)
++{
++  *p++ = '&';
++  for (int i = 0; i < 8; i++)
++    *p++ = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 15];
++  return p;
++}
++
++static char *
++ls_dec (char *p, unsigned int v)
++{
++  char d[12];
++  int m = 0;
++  do
++    d[m++] = '0' + v % 10;
++  while ((v /= 10) != 0);
++  while (m)
++    *p++ = d[--m];
++  return p;
++}
++
++/* At exit (pthread/pthinit.c), with the file SWIs (no stdio, no heap).  */
++void
++__ul_lock_stats_write (void)
++{
++  extern void __ul_tcache_stats (unsigned int *out);
++  if (ls_state != 2)
++    return;
++  int fh = 0;
++  unsigned int ext = 0;
++  if (_swix (OS_Find, _INR(0,1) | _OUT(0), 0xCC, ls_file, &fh) != NULL
++      || fh == 0)
++    if (_swix (OS_Find, _INR(0,1) | _OUT(0), 0x8C, ls_file, &fh) != NULL
++	|| fh == 0)
++      return;
++  (void) _swix (OS_Args, _INR(0,1) | _OUT(2), 2, fh, &ext);
++  char line[160], *p;
++  unsigned int tc[6];
++  __ul_tcache_stats (tc);
++  p = line;
++  for (const char *t = "lockstats: aux takings "; *t; t++) *p++ = *t;
++  p = ls_dec (p, ls_total);
++  for (const char *t = ", slept "; *t; t++) *p++ = *t;
++  p = ls_dec (p, ls_sleeps);
++  for (const char *t = ", callers not counted "; *t; t++) *p++ = *t;
++  p = ls_dec (p, ls_lost);
++  *p++ = '\n';
++  *p = '\0';
++  ls_put (fh, &ext, line);
++  static const char *const tcn[6] = { "hits", "misses", "kept",
++				      "full", "too big", "mmapped" };
++  p = line;
++  for (const char *t = "malloc cache:"; *t; t++) *p++ = *t;
++  for (int i = 0; i < 6; i++)
++    {
++      *p++ = ' ';
++      for (const char *t = tcn[i]; *t; t++) *p++ = *t;
++      *p++ = ' ';
++      p = ls_dec (p, tc[i]);
++    }
++  *p++ = '\n';
++  *p = '\0';
++  ls_put (fh, &ext, line);
++  /* The busiest 40 callers, most first.  */
++  for (int k = 0; k < 40; k++)
++    {
++      int best = -1;
++      for (int i = 0; i < LS_SLOTS; i++)
++	if (ls_tab[i].count != 0
++	    && (best < 0 || ls_tab[i].count > ls_tab[best].count))
++	  best = i;
++      if (best < 0)
++	break;
++      p = line;
++      for (const char *t = "  caller "; *t; t++) *p++ = *t;
++      p = ls_hex (p, ls_tab[best].caller);
++      for (const char *t = " takings "; *t; t++) *p++ = *t;
++      p = ls_dec (p, ls_tab[best].count);
++      for (const char *t = " slept "; *t; t++) *p++ = *t;
++      p = ls_dec (p, ls_tab[best].sleeps);
++      *p++ = '\n';
++      *p = '\0';
++      ls_put (fh, &ext, line);
++      ls_tab[best].count = 0;
++    }
++  (void) _swix (OS_Find, _INR(0,1), 0, fh);
++}
++
 +/* From __pthread_disable_ints and friends (_ints.s) once __ul_mwc_on is
 +   set.  On core 0 the switcher's semaphore is kept exactly as before; the
 +   lock is taken only in user mode (in SVC mode, as in a signal's set-up,
@@ -6435,7 +6591,14 @@ index 0000000..7507340
 +  pthread_t aux = aux_self ();
 +  if (aux)
 +    {
-+      bkl_lock_aux (aux);
++      int sl = bkl_lock_aux (aux);
++      if (ls_state != 1)
++	{
++	  if (ls_state == 0)
++	    ls_read ();
++	  if (ls_state == 2)
++	    ls_note ((unsigned int) __builtin_return_address (0), sl);
++	}
 +      return;
 +    }
 +  int sem = __atomic_add_fetch (work_semaphore (), 1, __ATOMIC_RELAXED);
@@ -6461,14 +6624,21 @@ index 0000000..7507340
 +/* 1 if this is the outermost hold: _ints.s then diverts the caller's
 +   return to __pthread_unprotect_unsafe.  */
 +int
-+__ul_bkl_protect_slow (void)
++__ul_bkl_protect_slow (unsigned int caller)
 +{
 +  pthread_t aux = aux_self ();
 +  if (aux)
 +    {
 +      if (bkl.owner == (unsigned int) aux)
 +	return 0;
-+      bkl_lock_aux (aux);
++      int sl = bkl_lock_aux (aux);
++      if (ls_state != 1)
++	{
++	  if (ls_state == 0)
++	    ls_read ();
++	  if (ls_state == 2)
++	    ls_note (caller, sl);
++	}
 +      return 1;
 +    }
 +  int zero = 0;
@@ -7903,7 +8073,7 @@ index 3c9205e..57666d7 100644
  
    pthread_mutex_unlock (&once_mutex);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c b/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
-index 9457494..ac233d8 100644
+index 9457494..63816bd 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
 @@ -2,6 +2,9 @@
@@ -8068,7 +8238,7 @@ index 9457494..ac233d8 100644
    __pthread_thread_list = __pthread_running_thread;
    gbl->pthread_num_running_threads = 1;
  }
-@@ -83,12 +205,38 @@ __pthread_prog_fini (void)
+@@ -83,12 +205,44 @@ __pthread_prog_fini (void)
    debug_printf ("-- __pthread_prog_fini: Program finalisation\n");
  #endif
  
@@ -8096,6 +8266,12 @@ index 9457494..ac233d8 100644
 +
 +  /* 2026: before the ticker is stopped (UnixLib$TickerStats).  */
 +  __pthread_ticker_write_stats ();
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  {
++    extern void __ul_lock_stats_write (void);
++    __ul_lock_stats_write ();	/* (P42) */
++  }
++#endif
 +
    /* pthread timers must be stopped */
    if (gbl->pthread_system_running)
@@ -12316,7 +12492,7 @@ index 7bb9f46..d41061e 100644
  			}
  			nread += p - buf;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..116e309 100644
+index 46a40ba..b52aa6c 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -1300,6 +1300,21 @@ void     public_mSTATs(void);
@@ -12456,7 +12632,7 @@ index 46a40ba..116e309 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +3964,215 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +3964,245 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -12526,6 +12702,21 @@ index 46a40ba..116e309 100644
 +
 +static int tc_state;		/* 0 not read, 1 off, 2 on */
 +
++/* (P42) Counts for UnixLib$LockStats: hits, misses, blocks kept, and
++   frees not kept because the class was full, the block too big, or
++   mmapped.  Only counted when the stats are on.  */
++extern int __ul_lock_stats_on;
++static unsigned int tc_n[6];
++#define TC_COUNT_EV(i) \
++  do { if (__ul_lock_stats_on) __atomic_fetch_add (&tc_n[i], 1, __ATOMIC_RELAXED); } while (0)
++
++void
++__ul_tcache_stats (unsigned int *out)
++{
++  for (int i = 0; i < 6; i++)
++    out[i] = tc_n[i];
++}
++
 +/* The calling aux thread, if it has (or may have) a cache.  */
 +static __inline pthread_t
 +tc_thread (void)
@@ -12559,7 +12750,10 @@ index 46a40ba..116e309 100644
 +    {
 +      tc->head[idx] = *(void **) m;
 +      tc->count[idx]--;
++      TC_COUNT_EV (0);
 +    }
++  else
++    TC_COUNT_EV (1);
 +  return m;
 +}
 +
@@ -12568,8 +12762,13 @@ index 46a40ba..116e309 100644
 +tc_put (struct __ul_tcache *tc, void *mem)
 +{
 +  mchunkptr p = mem2chunk (mem);
-+  if (tc == NULL || chunk_is_mmapped (p))
++  if (tc == NULL)
 +    return 0;
++  if (chunk_is_mmapped (p))
++    {
++      TC_COUNT_EV (5);
++      return 0;
++    }
 +  CHUNK_SIZE_T size = chunksize (p);
 +  unsigned int idx, limit;
 +  if (size < MINSIZE)
@@ -12584,7 +12783,10 @@ index 46a40ba..116e309 100644
 +      /* (P40) The largest class it can serve.  Not blocks much bigger
 +	 than the last class (dlmalloc may give a few bytes more).  */
 +      if (size < tc_lbound[0] || size > TC_LMAX_CHUNK + 64)
-+	return 0;
++	{
++	  TC_COUNT_EV (4);
++	  return 0;
++	}
 +      unsigned int k = TC_LBINS - 1;
 +      while (tc_lbound[k] > size)
 +	k--;
@@ -12592,10 +12794,14 @@ index 46a40ba..116e309 100644
 +      limit = TC_LCOUNT;
 +    }
 +  if (tc->count[idx] >= limit)
-+    return 0;
++    {
++      TC_COUNT_EV (3);
++      return 0;
++    }
 +  *(void **) mem = tc->head[idx];
 +  tc->head[idx] = mem;
 +  tc->count[idx]++;
++  TC_COUNT_EV (2);
 +  return 1;
 +}
 +
@@ -12672,7 +12878,7 @@ index 46a40ba..116e309 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4185,25 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4215,25 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -12698,7 +12904,7 @@ index 46a40ba..116e309 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4217,15 @@ void __free (void *ptr)
+@@ -3930,6 +4247,15 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
