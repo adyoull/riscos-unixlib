@@ -146,6 +146,10 @@ extern int __ul_mwc_resume_thread (pthread_t thread);
 extern int __ul_mwc_thread_registers (pthread_t thread, int *regs);
 extern void __ul_mwc_suspend_core0 (pthread_t thread);
 extern int __ul_mwc_aux_self (void);
+
+/* 2026 (P39): give an ended aux thread's malloc cache back to the heap
+   (stdlib/alloc.c).  Call with malloc's lock held.  */
+extern void __ul_tcache_release_unlocked (pthread_t __t);
 extern int __ul_mwc_owner_gone (pthread_t thread);
 
 /* P21: for the UpCall 6 handler (pthread/upcall6.c).  */

@@ -3973,6 +3973,161 @@ void __ul_malloc_no_trim (void *state)
 }
 
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P39): a small cache of freed blocks for each thread on another
+   core (MWC aux threads), as glibc's tcache.
+
+   malloc's lock is UnixLib's big lock, so with several aux threads
+   calling malloc and free every call waited for the others: CuraEngine's
+   slicing loop (5 Dec) spent 4-5 times as long per allocation with 4
+   threads as with 1, and couldn't scale past about 1.3 times.  Now an
+   aux thread's free of a small block (a chunk of up to TC_MAX_CHUNK
+   bytes) keeps it in the thread's own cache, up to TC_COUNT of each
+   size, and its malloc of that size takes one back, without the lock.
+   A malloc that finds none takes the lock as before, and also takes a
+   few more blocks of the size for the cache (TC_REFILL).
+
+   To dlmalloc a cached block is still in use, so nothing else changes:
+   any thread may free or realloc a block from any other.  Only the
+   thread itself touches its cache, so it needs no lock (a signal handler
+   that mallocs isn't allowed for anyway).  Threads on core 0, and
+   programs without MWC, don't use it.  The cache is given back to the
+   heap when the thread's node is freed (pthread/mwcrun.c, aux_free).
+   UnixLib$MallocCache set to 0 turns it off.  */
+#include <internal/identity.h>
+#include <internal/mwc.h>
+#include <swis.h>
+
+#define TC_BINS 64
+#define TC_MAX_CHUNK (MINSIZE + (TC_BINS - 1) * MALLOC_ALIGNMENT)
+#define TC_COUNT 16
+#define TC_REFILL 4
+
+struct __ul_tcache
+{
+  void *head[TC_BINS];
+  unsigned char count[TC_BINS];
+};
+
+static int tc_state;		/* 0 not read, 1 off, 2 on */
+
+/* The calling aux thread, if it has (or may have) a cache.  */
+static __inline pthread_t
+tc_thread (void)
+{
+  if (__ul_mwc_tpreg < 0)
+    return NULL;
+  return __ul_mwc_thread ();
+}
+
+static __inline void *
+tc_get (struct __ul_tcache *tc, size_t bytes)
+{
+  if (tc == NULL || bytes >= TC_MAX_CHUNK)
+    return NULL;
+  CHUNK_SIZE_T nb = request2size (bytes);
+  if (nb > TC_MAX_CHUNK)
+    return NULL;
+  unsigned int idx = (nb - MINSIZE) / MALLOC_ALIGNMENT;
+  void *m = tc->head[idx];
+  if (m != NULL)
+    {
+      tc->head[idx] = *(void **) m;
+      tc->count[idx]--;
+    }
+  return m;
+}
+
+/* Keep MEM (not NULL) in the cache if it's small and there's room.  */
+static __inline int
+tc_put (struct __ul_tcache *tc, void *mem)
+{
+  mchunkptr p = mem2chunk (mem);
+  if (tc == NULL || chunk_is_mmapped (p))
+    return 0;
+  CHUNK_SIZE_T size = chunksize (p);
+  if (size < MINSIZE || size > TC_MAX_CHUNK)
+    return 0;
+  unsigned int idx = (size - MINSIZE) / MALLOC_ALIGNMENT;
+  if (tc->count[idx] >= TC_COUNT)
+    return 0;
+  *(void **) mem = tc->head[idx];
+  tc->head[idx] = mem;
+  tc->count[idx]++;
+  return 1;
+}
+
+/* With the lock held: make the thread's cache if it has none yet.  */
+static struct __ul_tcache *
+tc_make_unlocked (mstate av, pthread_t t)
+{
+  if (tc_state == 0)
+    {
+      char v[4];
+      int len = 0;
+      tc_state = 2;
+      if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$MallocCache",
+		 v, sizeof (v) - 1, 0, 3, &len) == NULL
+	  && len == 1 && v[0] == '0')
+	tc_state = 1;
+    }
+  if (tc_state != 2)
+    return NULL;
+  struct __ul_tcache *tc = malloc_unlocked (av, sizeof (*tc));
+  if (tc != NULL)
+    {
+      memset (tc, 0, sizeof (*tc));
+      t->mwc_tcache = tc;
+    }
+  return tc;
+}
+
+/* With the lock held, after a malloc of BYTES from the heap: put a few
+   more blocks of that size in the cache, if it has none.  */
+static void
+tc_refill_unlocked (mstate av, struct __ul_tcache *tc, size_t bytes)
+{
+  if (tc == NULL || bytes >= TC_MAX_CHUNK)
+    return;
+  CHUNK_SIZE_T nb = request2size (bytes);
+  if (nb > TC_MAX_CHUNK)
+    return;
+  unsigned int idx = (nb - MINSIZE) / MALLOC_ALIGNMENT;
+  if (tc->count[idx] != 0)
+    return;
+  for (int i = 0; i < TC_REFILL; i++)
+    {
+      void *m = malloc_unlocked (av, bytes);
+      if (m == NULL)
+	break;
+      if (!tc_put (tc, m))
+	{
+	  free_unlocked (av, m);
+	  break;
+	}
+    }
+}
+
+void
+__ul_tcache_release_unlocked (pthread_t t)
+{
+  struct __ul_tcache *tc = t->mwc_tcache;
+  mstate av = __ul_global.malloc_state;
+
+  if (tc == NULL)
+    return;
+  t->mwc_tcache = NULL;
+  for (int i = 0; i < TC_BINS; i++)
+    for (void *m = tc->head[i]; m != NULL; )
+      {
+	void *next = *(void **) m;
+	free_unlocked (av, m);
+	m = next;
+      }
+  free_unlocked (av, tc);
+}
+#endif
+
 /* Standard C malloc interface functions.  Note that we explicitly
    disable contexting switching rather than use a mutex here, because
    the internal pthread code uses the malloc functions to reserve space
@@ -3984,6 +4139,25 @@ void *__malloc (size_t bytes)
   struct ul_global *gbl = &__ul_global;
 
   void *ptr;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  pthread_t t = tc_thread ();
+  if (t != NULL)
+    {
+      /* (P39) An aux thread: its own cache first, without the lock.  */
+      ptr = tc_get (t->mwc_tcache, bytes);
+      if (ptr != NULL)
+	return ptr;
+      __pthread_disable_ints ();
+      struct __ul_tcache *tc = t->mwc_tcache;
+      if (tc == NULL && tc_state != 1)
+	tc = tc_make_unlocked (gbl->malloc_state, t);
+      ptr = malloc_unlocked (gbl->malloc_state, bytes);
+      if (ptr != NULL)
+	tc_refill_unlocked (gbl->malloc_state, tc, bytes);
+      __pthread_enable_ints ();
+      return ptr;
+    }
+#endif
   if (gbl->pthread_system_running)
     __pthread_disable_ints ();
   ptr = malloc_unlocked (gbl->malloc_state, bytes);
@@ -3997,6 +4171,15 @@ void __free (void *ptr)
 {
   struct ul_global *gbl = &__ul_global;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* (P39) An aux thread keeps a small block in its own cache.  */
+  if (ptr != NULL)
+    {
+      pthread_t t = tc_thread ();
+      if (t != NULL && tc_put (t->mwc_tcache, ptr))
+	return;
+    }
+#endif
   if (gbl->pthread_system_running)
     __pthread_disable_ints ();
   free_unlocked (gbl->malloc_state, ptr);

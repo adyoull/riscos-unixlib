@@ -955,6 +955,7 @@ aux_free (pthread_t t)
   aux_unlink (t);
   t->magic = 0;
   t->mwc_aux = 0;
+  __ul_tcache_release_unlocked (t);	/* (P39) */
   free_unlocked (__ul_global.malloc_state, t);
   __pthread_enable_ints ();
 }

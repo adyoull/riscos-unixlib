@@ -35,6 +35,12 @@
                Block area.
      bigleak   (P37) a 20 MB block not freed before exit; then run
                bigcount: none of this program's Block areas are left.
+     tcache    (P39) 4 aux threads, 3 rounds: each mallocs blocks of 1 to
+               600 bytes and fills them, frees some itself, reallocs and
+               callocs some, and passes the rest to the next thread to
+               check and free; then the threads end (their caches go back
+               to the heap) and new ones start.  Every block's contents
+               are checked.
      lines     (P35) this thread writes 20,000 text lines with fprintf to a
                file (64 KB buffer): prints the time; checks the file.
      slotgrow  an aux thread mallocs and fills 24 MB in 64 KB blocks, so
@@ -46,6 +52,7 @@
 #include <swis.h>
 #include <ucontext.h>
 #include <pthread.h>
+#include <sched.h>
 #include <semaphore.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1093,6 +1100,150 @@ bigcount_mode (void)
   return n != 0;
 }
 
+/* ---- (P39) aux threads' malloc caches -------------------------------- */
+
+#define TC_THREADS 4
+#define TC_BLOCKS 2000
+static unsigned char *tc_pass[TC_THREADS][TC_BLOCKS];
+static size_t tc_pass_len[TC_THREADS][TC_BLOCKS];
+static volatile int tc_bad;
+static volatile int tc_arrived;
+
+static void
+tc_fill (unsigned char *p, size_t n, unsigned int seed)
+{
+  for (size_t i = 0; i < n; i++)
+    p[i] = (unsigned char) (seed + i * 7);
+}
+
+static int
+tc_check (const unsigned char *p, size_t n, unsigned int seed)
+{
+  for (size_t i = 0; i < n; i++)
+    if (p[i] != (unsigned char) (seed + i * 7))
+      return 0;
+  return 1;
+}
+
+static void *
+tc_worker (void *arg)
+{
+  int me = (int) (intptr_t) arg, bad = 0;
+  unsigned int r = 12345 + me * 777;
+  unsigned char *mine[64];
+  size_t mylen[64];
+  int nmine = 0;
+
+  for (int i = 0; i < TC_BLOCKS; i++)
+    {
+      r = r * 1103515245 + 12345;
+      size_t n = 1 + (r >> 8) % 600;
+      unsigned char *p;
+      if ((r & 7) == 0)
+	{
+	  p = calloc (1, n);
+	  if (p)
+	    for (size_t k = 0; k < n; k++)
+	      if (p[k])
+		{
+		  bad++;
+		  break;
+		}
+	}
+      else
+	p = malloc (n);
+      if (p == NULL)
+	{
+	  bad++;
+	  continue;
+	}
+      tc_fill (p, n, (unsigned int) n + me);
+      if ((r >> 4) % 3 == 0)
+	{
+	  tc_pass[me][i] = p;	/* for the next thread */
+	  tc_pass_len[me][i] = n;
+	  continue;
+	}
+      if (nmine == 64)
+	{
+	  int k = (r >> 12) % 64;
+	  if (!tc_check (mine[k], mylen[k], (unsigned int) mylen[k] + me))
+	    bad++;
+	  if ((r >> 3) & 1)
+	    {
+	      size_t m = 1 + (r >> 16) % 700;
+	      unsigned char *q = realloc (mine[k], m);
+	      if (q == NULL)
+		bad++;
+	      else
+		{
+		  size_t keep = m < mylen[k] ? m : mylen[k];
+		  if (!tc_check (q, keep, (unsigned int) mylen[k] + me))
+		    bad++;
+		  free (q);
+		}
+	    }
+	  else
+	    free (mine[k]);
+	  mine[k] = mine[--nmine];
+	  mylen[k] = mylen[nmine];
+	}
+      mine[nmine] = p;
+      mylen[nmine++] = n;
+    }
+  __atomic_fetch_add (&tc_arrived, 1, __ATOMIC_SEQ_CST);
+  while (__atomic_load_n (&tc_arrived, __ATOMIC_SEQ_CST) < TC_THREADS)
+    sched_yield ();
+  int from = (me + TC_THREADS - 1) % TC_THREADS;
+  for (int i = 0; i < TC_BLOCKS; i++)
+    if (tc_pass[from][i])
+      {
+	if (!tc_check (tc_pass[from][i], tc_pass_len[from][i],
+		       (unsigned int) tc_pass_len[from][i] + from))
+	  bad++;
+	free (tc_pass[from][i]);
+	tc_pass[from][i] = NULL;
+      }
+  for (int k = 0; k < nmine; k++)
+    {
+      if (!tc_check (mine[k], mylen[k], (unsigned int) mylen[k] + me))
+	bad++;
+      free (mine[k]);
+    }
+  if (tp () == NULL && mwc)
+    bad += 1000;		/* not on another core */
+  __atomic_fetch_add (&tc_bad, bad, __ATOMIC_SEQ_CST);
+  return NULL;
+}
+
+static int
+tcache_mode (void)
+{
+  long long t0 = now_ns ();
+  for (int round = 0; round < 3; round++)
+    {
+      pthread_t t[TC_THREADS];
+      tc_arrived = 0;
+      for (int i = 0; i < TC_THREADS; i++)
+	if (make (&t[i], tc_worker, (void *) (intptr_t) i) != 0)
+	  tc_bad++;
+      for (int i = 0; i < TC_THREADS; i++)
+	pthread_join (t[i], NULL);
+    }
+  /* Core 0 still allocates and frees normally afterwards.  */
+  for (int i = 0; i < 1000; i++)
+    {
+      void *p = malloc (1 + i % 500);
+      if (p == NULL)
+	tc_bad++;
+      free (p);
+    }
+  printf ("tcache: 3 rounds of %d threads x %d blocks in %lld ms, %d wrong\n%s\n",
+	  TC_THREADS, TC_BLOCKS, (now_ns () - t0) / 1000000, tc_bad,
+	  tc_bad ? "FAIL" : "PASS");
+  return tc_bad != 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1117,6 +1268,8 @@ main (int argc, char **argv)
 
   if (strcmp (mode, "lines") == 0)
     return lines_mode ();
+  if (strcmp (mode, "tcache") == 0)
+    return tcache_mode ();
   if (strcmp (mode, "bigblock") == 0)
     return bigblock_mode ();
   if (strcmp (mode, "bigoff") == 0)

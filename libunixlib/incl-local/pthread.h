@@ -162,6 +162,11 @@ struct __pthread_thread
   /* 2026 (P22): MWC's saved context (r0-r15 first) while this aux thread
      is suspended (pthread_suspend_thread); NULL otherwise.  At the end.  */
   const unsigned int *mwc_ctx;
+
+  /* 2026 (P39): this aux thread's cache of small freed blocks
+     (stdlib/alloc.c), or NULL.  Only the thread itself uses it; given
+     back to the heap when the thread's node is freed.  At the end.  */
+  struct __ul_tcache *mwc_tcache;
 };
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */
