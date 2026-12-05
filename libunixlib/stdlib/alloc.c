@@ -3982,7 +3982,7 @@ void __ul_malloc_no_trim (void *state)
    slicing loop (5 Dec) spent 4-5 times as long per allocation with 4
    threads as with 1, and couldn't scale past about 1.3 times.  Now an
    aux thread's free of a small block (a chunk of up to TC_MAX_CHUNK
-   bytes) keeps it in the thread's own cache, up to TC_COUNT of each
+   bytes; P40: and larger ones, below) keeps it in the thread's own cache, up to TC_COUNT of each
    size, and its malloc of that size takes one back, without the lock.
    A malloc that finds none takes the lock as before, and also takes a
    few more blocks of the size for the cache (TC_REFILL).
@@ -4003,10 +4003,29 @@ void __ul_malloc_no_trim (void *state)
 #define TC_COUNT 16
 #define TC_REFILL 4
 
+/* 2026 (P40): and larger blocks, requests of up to 16 KB, in classes a
+   quarter of a power of two apart (chunk sizes, so 8 more than the round
+   request sizes std::vector growth tends to ask for).  A freed block goes
+   in the largest class it can hold, and a request takes from the
+   smallest class that holds it, so a block may be up to a class larger
+   than asked for.  Fewer of each are kept.  CuraEngine (5 Dec): 6.7% of
+   its slicing loop's allocations were over 512 bytes, each a trip
+   through the lock for the malloc and another for the free.  */
+#define TC_LBINS 20
+#define TC_LCOUNT 4
+static const unsigned short tc_lbound[TC_LBINS] =
+{
+  640 + 8, 768 + 8, 896 + 8, 1024 + 8, 1280 + 8, 1536 + 8, 1792 + 8,
+  2048 + 8, 2560 + 8, 3072 + 8, 3584 + 8, 4096 + 8, 5120 + 8, 6144 + 8,
+  7168 + 8, 8192 + 8, 10240 + 8, 12288 + 8, 14336 + 8, 16384 + 8
+};
+#define TC_LMAX_CHUNK (16384 + 8)
+#define TC_LMAX_REQ 16384
+
 struct __ul_tcache
 {
-  void *head[TC_BINS];
-  unsigned char count[TC_BINS];
+  void *head[TC_BINS + TC_LBINS];
+  unsigned char count[TC_BINS + TC_LBINS];
 };
 
 static int tc_state;		/* 0 not read, 1 off, 2 on */
@@ -4023,12 +4042,22 @@ tc_thread (void)
 static __inline void *
 tc_get (struct __ul_tcache *tc, size_t bytes)
 {
-  if (tc == NULL || bytes >= TC_MAX_CHUNK)
+  if (tc == NULL || bytes > TC_LMAX_REQ)
     return NULL;
   CHUNK_SIZE_T nb = request2size (bytes);
-  if (nb > TC_MAX_CHUNK)
-    return NULL;
-  unsigned int idx = (nb - MINSIZE) / MALLOC_ALIGNMENT;
+  unsigned int idx;
+  if (nb <= TC_MAX_CHUNK)
+    idx = (nb - MINSIZE) / MALLOC_ALIGNMENT;
+  else
+    {
+      /* (P40) The smallest class whose blocks are all big enough.  */
+      unsigned int k = 0;
+      while (k < TC_LBINS && tc_lbound[k] < nb)
+	k++;
+      if (k == TC_LBINS)
+	return NULL;
+      idx = TC_BINS + k;
+    }
   void *m = tc->head[idx];
   if (m != NULL)
     {
@@ -4046,10 +4075,27 @@ tc_put (struct __ul_tcache *tc, void *mem)
   if (tc == NULL || chunk_is_mmapped (p))
     return 0;
   CHUNK_SIZE_T size = chunksize (p);
-  if (size < MINSIZE || size > TC_MAX_CHUNK)
+  unsigned int idx, limit;
+  if (size < MINSIZE)
     return 0;
-  unsigned int idx = (size - MINSIZE) / MALLOC_ALIGNMENT;
-  if (tc->count[idx] >= TC_COUNT)
+  if (size <= TC_MAX_CHUNK)
+    {
+      idx = (size - MINSIZE) / MALLOC_ALIGNMENT;
+      limit = TC_COUNT;
+    }
+  else
+    {
+      /* (P40) The largest class it can serve.  Not blocks much bigger
+	 than the last class (dlmalloc may give a few bytes more).  */
+      if (size < tc_lbound[0] || size > TC_LMAX_CHUNK + 64)
+	return 0;
+      unsigned int k = TC_LBINS - 1;
+      while (tc_lbound[k] > size)
+	k--;
+      idx = TC_BINS + k;
+      limit = TC_LCOUNT;
+    }
+  if (tc->count[idx] >= limit)
     return 0;
   *(void **) mem = tc->head[idx];
   tc->head[idx] = mem;
@@ -4117,7 +4163,7 @@ __ul_tcache_release_unlocked (pthread_t t)
   if (tc == NULL)
     return;
   t->mwc_tcache = NULL;
-  for (int i = 0; i < TC_BINS; i++)
+  for (int i = 0; i < TC_BINS + TC_LBINS; i++)
     for (void *m = tc->head[i]; m != NULL; )
       {
 	void *next = *(void **) m;

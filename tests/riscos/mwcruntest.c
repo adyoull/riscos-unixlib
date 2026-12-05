@@ -23,6 +23,8 @@
                4 KB pieces, and fwrites one in 4 KB pieces: the data and
                ftell are right, and the SWIs forwarded to core 0 are
                counted (about 16 per MB with 64 KB buffers).
+     mallocsv  (P40) as mallocs, with sizes doubling from 24 bytes to 12 KB
+               as growing vectors ask for.
      mallocs   (P36) 4 aux threads each make 100,000 malloc/free pairs, as
                against one thread doing one share: prints the slowdown per
                pair and the futex sleeps (the big lock).
@@ -36,7 +38,7 @@
      bigleak   (P37) a 20 MB block not freed before exit; then run
                bigcount: none of this program's Block areas are left.
      tcache    (P39) 4 aux threads, 3 rounds: each mallocs blocks of 1 to
-               600 bytes and fills them, frees some itself, reallocs and
+               600 bytes (P40: a quarter up to 20 KB) and fills them, frees some itself, reallocs and
                callocs some, and passes the rest to the next thread to
                check and free; then the threads end (their caches go back
                to the heap) and new ones start.  Every block's contents
@@ -835,6 +837,7 @@ mwc_stat (int word)
 #define MALLOC_PAIRS 100000
 
 static int malloc_work;		/* busy loops between pairs */
+static int malloc_vec;		/* (P40) sizes as growing vectors: 24 B to 12 KB */
 static volatile unsigned int malloc_sink;
 
 static void *
@@ -854,7 +857,8 @@ malloc_worker (void *arg)
 	  malloc_sink += y;
 	  continue;
 	}
-      size_t n = 16 + ((seed >> 16) & 255);
+      size_t n = malloc_vec ? (size_t) 24 << ((seed >> 16) % 10)
+			    : 16 + ((seed >> 16) & 255);
       int k = (seed >> 8) & 15;
       free (keep[k]);
       keep[k] = malloc (n);
@@ -1137,7 +1141,9 @@ tc_worker (void *arg)
   for (int i = 0; i < TC_BLOCKS; i++)
     {
       r = r * 1103515245 + 12345;
-      size_t n = 1 + (r >> 8) % 600;
+      /* (P40) one in four up to 20 KB.  */
+      size_t n = ((r >> 20) & 3) == 0 ? 1 + (r >> 8) % 20000
+				      : 1 + (r >> 8) % 600;
       unsigned char *p;
       if ((r & 7) == 0)
 	{
@@ -1171,7 +1177,7 @@ tc_worker (void *arg)
 	    bad++;
 	  if ((r >> 3) & 1)
 	    {
-	      size_t m = 1 + (r >> 16) % 700;
+	      size_t m = 1 + (r >> 16) % (((r >> 22) & 1) ? 18000 : 700);
 	      unsigned char *q = realloc (mine[k], m);
 	      if (q == NULL)
 		bad++;
@@ -1278,6 +1284,11 @@ main (int argc, char **argv)
     return bigleak_mode ();
   if (strcmp (mode, "bigcount") == 0)
     return bigcount_mode ();
+  if (strncmp (mode, "mallocsv", 8) == 0)
+    {
+      malloc_vec = 1;
+      return mallocs_mode (atoi (mode + 8));
+    }
   if (strncmp (mode, "mallocs", 7) == 0)
     return mallocs_mode (atoi (mode + 7));
   if (strcmp (mode, "stdio") == 0)
