@@ -5,6 +5,17 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc27 (2026-12-05, pre-release, tag v5.0.3.13-rc27)
+
+5.0.3.13-rc26 plus P37 and P38. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.35 loaded: `Stage2`, `UpCall6`, `MWCModes` (with the new `bigblock` cases), the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` give the same results as rc26.
+- **One sequence was left out:** `stg2test` with the trace on, after the dynamic-area runs. It sometimes hangs, on rc26 too, with MWC 0.35 (see P38).
+
+- **Large malloc blocks (16 MB and up) get dynamic areas of their own** when the heap is in a dynamic area (P37).
+  - **The fix:** a 128 MB block no longer needs room directly after the heap.
+  - **The areas go away** with `free` or at exit.
+  - **`UnixLib$MallocArea`** sets the threshold in MB; `0` turns it off.
+- **With `UnixLib$MWCTrace` set, the exit trace now says whether the heap's areas were removed or kept for a forked child,** and how many large blocks were still allocated (P38).
+
 ## 5.0.3.13-rc26 (2026-12-05, pre-release, tag v5.0.3.13-rc26)
 
 5.0.3.13-rc25 plus P35 and P36. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.34 loaded: `Stage2`, `UpCall6`, `MWCModes` (with the new `lines` and `mallocs` cases), the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.

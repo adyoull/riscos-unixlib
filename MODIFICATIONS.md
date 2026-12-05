@@ -1927,6 +1927,47 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - **Futex sleeps drop about a hundredfold. Throughput barely changes,** because the one lock still serializes `malloc`. A per-thread cache for aux threads would be the real fix for that.
 - **The full set passes,** with return codes identical to rc25: `Stage2`, `UpCall6`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch`.
 
+### P37. Large malloc blocks get dynamic areas of their own (`stdlib/alloc.c`, `sys/brk.c`, `incl-local/unistd.h`) - commit `de0b740`
+
+**Problem.** Strada's 128 MB zlib buffer (Octane, 5 Dec) failed with "Out of memory" once other areas sat after the heap.
+- **Why:** a large request always came from the heap (dlmalloc's mmap path was off on ARMEABI, because ARMEABISupport's `mmap#N` areas were left behind at exit). A block can't cross the gap between heap segments, so a large one needed that much room directly after the heap.
+
+**Change.**
+- **The threshold:** with the heap in a dynamic area, a request of at least 16 MB goes through dlmalloc's mmap path, now backed by UnixLib's own areas (`__heap_big_map`), not ARMEABISupport's mmap.
+  - **The areas:** one area wherever RISC OS puts it, named `<heap name> Block`. If one area can't be that big, a few side by side.
+  - **`free`** removes them. **`realloc`** resizes the last area in place when it can, and otherwise moves the block as before.
+  - **At exit,** `__dynamic_area_extra_exit` removes any left.
+  - **If the areas can't be made,** the request comes from the heap as before.
+  - **Up to 32 such blocks at once.**
+- **`UnixLib$MallocArea`** sets the threshold in MB (1 to 1024); `0` turns it off. Read once, when malloc starts up.
+- **Not without a dynamic-area heap,** and not in a forked child while it shares its parent's areas (`__dynamic_area_refcount` above 1). There nothing is made, removed or resized, so a child can't take away its parent's block; its large requests use the heap.
+
+**Verification.**
+- **Pi 4, MWC 0.35:**
+  - **`mwcruntest bigblock`:** a 128 MB malloc lands in a Block area and can be written end to end; a 20 MB calloc comes back zeroed; realloc from 20 to 17 MB stays in place, and from 17 to 30 MB moves with the data kept; a 1 MB malloc still comes from the heap; an aux thread mallocs and frees 40 MB. No Block areas are left after the frees.
+  - **`bigoff`:** with `UnixLib$MallocArea 0`, or without a dynamic-area heap, a 32 MB malloc makes no Block area.
+  - **`bigleak` then `bigcount`:** a 20 MB block not freed before exit leaves no area behind.
+  - **The exit trace** reports the block still allocated: "heap freed (large blocks) 1".
+- **The rest of the set** gives the same results as rc26 (see P38 for the one sequence left out).
+
+### P38. The exit trace says whether the heap's areas were removed (`unix/unix.c`) - commit `de0b740`
+
+**Problem.** Strada once found about 450 MB of one task's heap and mmap areas left after a session (5 Dec), and couldn't tell which exit path had left them.
+
+**Change.** With `UnixLib$MWCTrace` set:
+- **When the areas are removed,** the line reads "exit: heap freed (large blocks)" and gives the number of P37 blocks still allocated.
+- **When they're kept,** the line says the heap was kept because a forked child still shares it, with the share count. `__dynamic_area_exit` removes the areas only when `__dynamic_area_refcount` reaches 0.
+- **The "exit again" path (P27)** reports the same way.
+
+**Verification.** Seen in the Pi traces above ("heap freed (large blocks) 00000000 00000000" for each normal exit).
+
+**A hang found while testing rc27 that rc26 also has.**
+- **The sequence:** four `stg2test` runs with a dynamic-area heap (exit, exitfn, and the two aux-thread faults), then `stg2test exitfn` with the trace on.
+- **What happens:** the traced run sometimes stops in a file call during its exit, leaving its output and trace files open (the trace file 4–7 MB).
+- **It isn't new:** rc26 does it too (1 of 3 tries on MWC 0.35), and it's in code P37 and P38 don't change. The first hang came at a different point each time.
+- **rc27's full run** therefore did the dynamic-area runs and the rest of the set separately, and left out the traced `stg2test` runs after them. The traced `stg2test` runs passed on their own.
+- **Passed to Multicore** for MWC 0.35.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
