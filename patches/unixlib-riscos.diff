@@ -5865,10 +5865,10 @@ index 0000000..f5b1692
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..06b7865
+index 0000000..c8fe267
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,1753 @@
+@@ -0,0 +1,1771 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -6333,6 +6333,10 @@ index 0000000..06b7865
 +    bkl_release ();
 +}
 +
++/* (P36) About 10-20 us of spinning on a Pi 4 before an aux thread sleeps
++   on the big lock.  */
++#define BKL_AUX_SPINS 4000
++
 +static void
 +bkl_lock_aux (pthread_t self)
 +{
@@ -6342,7 +6346,16 @@ index 0000000..06b7865
 +      bkl.count++;
 +      return;
 +    }
-+  for (unsigned int spins = 0;; spins++)
++  /* 2026 (P36): spin for a few microseconds before sleeping, reading the
++     word (no store, so the line isn't fought over) and trying only when
++     it's free; and spin again after each wake.  It spun 100 "yield"s
++     (well under a microsecond) once, then slept on every later try: with
++     four threads calling malloc (a sub-microsecond hold), almost every
++     call ended in a futex sleep and wake (CuraEngine, 5 Dec: 1.1 million
++     a slice, 4 threads slower per item than 1).  When core 0 holds the
++     lock it may be descheduled, so sleep sooner then.  */
++  unsigned int spins = 0;
++  for (;;)
 +    {
 +      unsigned int expected = 0;
 +      if (__atomic_compare_exchange_n (&bkl.owner, &expected, me, 0,
@@ -6351,16 +6364,21 @@ index 0000000..06b7865
 +	  bkl.count = 1;
 +	  return;
 +	}
-+      if (spins < 100)
++      unsigned int limit = expected == BKL_CORE0 ? 100 : BKL_AUX_SPINS;
++      while (spins < limit
++	     && __atomic_load_n (&bkl.owner, __ATOMIC_RELAXED) != 0)
 +	{
 +	  __asm__ volatile ("yield" ::: "memory");
-+	  continue;
++	  spins++;
 +	}
++      if (spins < limit)
++	continue;		/* it's free: try again */
 +      __atomic_fetch_add (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
 +      unsigned int v = __atomic_load_n (&bkl.owner, __ATOMIC_SEQ_CST);
 +      if (v != 0)
 +	(void) futex_wait (&bkl.owner, (int) v, 0, 0);
 +      __atomic_fetch_sub (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
++      spins = 0;
 +    }
 +}
 +
@@ -11851,7 +11869,7 @@ index 1759e21..777f924 100644
 -#endif
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fwrite.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fwrite.c
-index 6bbaba5..fc9b66c 100644
+index 6bbaba5..b6db6c6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdio/fwrite.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdio/fwrite.c
 @@ -77,6 +77,10 @@ fwrite (const void *data, size_t size, size_t count, FILE *stream)
@@ -11865,7 +11883,25 @@ index 6bbaba5..fc9b66c 100644
  	      /* Increment the internal file offset.  */
  	      stream->__offset += bytes;
  	      total_bytes += bytes;
-@@ -172,6 +176,7 @@ fwrite (const void *data, size_t size, size_t count, FILE *stream)
+@@ -135,8 +139,16 @@ fwrite (const void *data, size_t size, size_t count, FILE *stream)
+ 
+ 	      to_write -= bytes;
+ 	      bytes = to_write;
++	      /* 2026 (P35): a write ending in \n flushes only a line
++		 buffered stream, or the standard streams (descriptors 0 to
++		 2: output redirected to a file still appears line by line,
++		 and isn't lost if the program then dies by a signal).  It
++		 used to flush every buffered stream, so a text file written
++		 a line at a time cost an OS_GBPB per line whatever its
++		 buffer (SolveSpace's StepConv, 5 Dec: 50,000 lines in 15 s).  */
+ 	      if (bytes != 0 /* line buffering and \n is not the last char to write.  */
+-		  || stream->fd != -1 && stream->o_ptr[-1] == '\n')
++		  || (stream->fd != -1 && stream->o_ptr[-1] == '\n'
++		      && (stream->__linebuf || (unsigned int) stream->fd <= 2)))
+ 		{
+ #ifdef DEBUG
+ 		  debug_printf (", flushing\n");
+@@ -172,6 +184,7 @@ fwrite (const void *data, size_t size, size_t count, FILE *stream)
  	      break;
  	    }
  	  to_write -= bytes;
