@@ -1899,6 +1899,34 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 
 - **The full set passes:** `Stage2`, `UpCall6`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch`.
 
+### P35. `fwrite` flushes on a newline only for line-buffered streams and descriptors 0–2 (`stdio/fwrite.c`) - commit `02c0b22`
+
+**Problem.** In the buffered path, a write ending in `\n` called `__flsbuf` on **every** stream, not only line-buffered ones. A text file written a line at a time cost one `OS_GBPB` per line, whatever its buffer size; from a thread on another core each is a SWI forwarded to core 0. SolveSpace's StepConv took 15 s for 50,000 lines (5 Dec).
+
+**Change.** The newline flush now happens only when the stream is line buffered, or its descriptor is 0, 1 or 2. So output redirected to a file still appears line by line, and isn't lost if the program then dies by a signal. Memory streams (`fd == -1`) never flushed and still don't. Full buffers and `fflush`/`fclose` behave as before.
+
+**Verification.**
+- **Host test** (`tests/host/stdio`, now 24 checks): a fully buffered file stream writing `"ab\n"`, `"cd\n"` makes 0 flushes; a line-buffered stream makes 1; descriptor 1 makes 1.
+- **Pi 4, MWC 0.30/0.34, `mwcruntest lines`** (new): 20,000 `fprintf` lines to a file, read back and checked. rc25: 453–927 ms; P35: 41–92 ms.
+
+### P36. An aux thread spins longer for the big lock before sleeping (`pthread/mwcrun.c`) - commit `02c0b22`
+
+**Problem.** `bkl_lock_aux` spun 100 `yield`s (well under a microsecond) once, then slept on the futex on every later try. With four threads calling `malloc` (held for under a microsecond) almost every contended call became a futex sleep and wake. CuraEngine saw about 1.1 million a slice, and 4 threads were slower per item than 1.
+
+**Change.** An aux thread now spins up to 4000 `yield`s (about 10–20 µs on a Pi 4). It reads the lock word without storing, so the cache line isn't fought over, and tries the compare-and-swap only when the word is free. It spins again after each wake. When core 0 holds the lock it may be descheduled, so the limit stays 100 then.
+
+**Verification.**
+- **Pi 4, MWC 0.34, `mwcruntest mallocs<N>`** (new): 100,000 malloc/free pairs per thread, 1 aux thread vs 4 at once, with N busy loops between.
+
+  | loops between | futex sleeps rc25 → P36 | 4 threads, ms rc25 → P36 |
+  |---|---|---|
+  | 0 | 10,566 → 95 | 229 → 191 |
+  | 100 | 4,128 → 92 | 234 → 246 |
+  | 400 | 1,360 → 68 | 262 → 240 |
+
+- **Futex sleeps drop about a hundredfold. Throughput barely changes,** because the one lock still serializes `malloc`. A per-thread cache for aux threads would be the real fix for that.
+- **The full set passes,** with return codes identical to rc25: `Stage2`, `UpCall6`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

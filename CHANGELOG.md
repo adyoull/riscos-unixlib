@@ -5,6 +5,17 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc26 (2026-12-05, pre-release, tag v5.0.3.13-rc26)
+
+5.0.3.13-rc25 plus P35 and P36. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.34 loaded: `Stage2`, `UpCall6`, `MWCModes` (with the new `lines` and `mallocs` cases), the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **Text files written a line at a time are much faster** (P35).
+  - **A newline no longer flushes a fully buffered file stream.** Only line-buffered streams and stdin/stdout/stderr flush per line.
+  - **The gain:** 20,000 `fprintf` lines went from 453–927 ms to 41–92 ms.
+- **Threads on other cores that wait for the library lock spin for a few microseconds before sleeping** (P36).
+  - **Futex sleeps under contended `malloc` drop about a hundredfold.**
+  - **`malloc` is still serialized,** so 4 threads calling it together aren't faster.
+
 ## 5.0.3.13-rc25 (2026-12-05, pre-release, tag v5.0.3.13-rc25)
 
 5.0.3.13-rc24 plus P34. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.30 loaded: `Stage2`, `UpCall6`, `MWCModes` (with the new `stdio` case), the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
