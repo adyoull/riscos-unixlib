@@ -1865,6 +1865,40 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - **The rest:** `Stage2`, `UpCall6`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
 - **A test-harness hang seen once:** in an earlier attempt of the same run, one `stg2test exitmap` without the variable didn't come back after its atexit handlers, holding its output file open. Run alone three times it passed, and so did the full run afterwards.
 
+### P34. stdio: `fread` refills its buffer, and file streams get 64 KB buffers (`stdio/fread.c`, `stdio/newstream.c`) - commit `a6f007f`
+
+**Problem.** Lumen's MWC stage 1 ran slower on the Pi than on one core: thumbnails took 39 s against 11 s, with about 93,000 SWIs forwarded to core 0 (`UnixLib/handoffs/2026-12-05-multicore-unixlib-lumen-stdio-fread-refill-and-64k-buffers.md`). Most were stdio:
+- **`fread`** took what was in the buffer and read the rest **straight from the file, for exactly the size asked**. Only `getc` refilled the buffer. So libjpeg's 4 KB `fread`s made one `OS_GBPB` each, and libpng's 4–8-byte ones too.
+- **Disc files had 4 KB (`BUFSIZ`) buffers.**
+- **From a thread on another core,** every one of those calls is a SWI forwarded to core 0, waiting for the task's turn and within MWC's budget.
+
+**Change.**
+- **`fread`:** on a buffered **read-only** stream, a request smaller than the buffer refills the buffer with one `read ()` and copies from it, repeating as needed, as glibc does. A request as big as the buffer, or bigger, still reads straight from the file.
+  - **`__offset`/`i_cnt` are kept as `__filbuf` keeps them,** so `ftell`, `fseek` and `ungetc` work as before. EOF and errors set `__eof`/`__error` with an empty buffer.
+  - **Read/write streams keep the direct read,** because `fgetpos` there (an older limitation) doesn't count what is left in the read buffer.
+- **`__stream_init`:** file streams (not pipes or ttys) get 64 KB buffers instead of `BUFSIZ`.
+  - **`UnixLib$StdioBuf`,** read once, sets the size from 512 bytes to 1 MB.
+  - **If the memory isn't there,** it falls back to `BUFSIZ`.
+  - **`BUFSIZ` and `FILE` are unchanged.**
+- **`fwrite` is unchanged:** with 64 KB buffers, 4 KB writes simply fill the buffer.
+
+**Verification.**
+- **Host test** (`tests/host/stdio`, now 20 checks):
+  - refills: 100 bytes in 5-byte pieces is 7 `read ()`s, not 20, with the data and position right;
+  - a short last refill and EOF;
+  - a large request read direct;
+  - a read/write stream unchanged;
+  - a device that gives 3 bytes at a time.
+- **Pi 4, MWC 0.30, `mwcruntest stdio`** (new, in `MWCModes`): an aux thread, 1 MB file, data and `ftell` checked.
+
+  | | rc24 | P34 |
+  |---|---|---|
+  | 4 KB `fwrite`s | 269 SWIs, 1.4 s | 45 SWIs, 0.4–0.55 s |
+  | 4 KB `fread`s | 524 SWIs, 425 ms | 44 SWIs, 150–180 ms |
+  | 8-byte `fread`s | 262,156 SWIs, 6.9 s | 44 SWIs, 180 ms |
+
+- **The full set passes:** `Stage2`, `UpCall6`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

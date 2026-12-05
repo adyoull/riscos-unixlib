@@ -5,6 +5,15 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc25 (2026-12-05, pre-release, tag v5.0.3.13-rc25)
+
+5.0.3.13-rc24 plus P34. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.30 loaded: `Stage2`, `UpCall6`, `MWCModes` (with the new `stdio` case), the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **Faster file I/O through stdio, most of all on threads on other cores** (P34).
+  - **`fread`** now refills its buffer for requests smaller than it, instead of reading each one from the file.
+  - **File streams get 64 KB buffers instead of 4 KB.** `UnixLib$StdioBuf` sets another size.
+  - **The gain:** reading a 1 MB file in 8-byte pieces from a thread on another core went from 262,156 calls to core 0 (6.9 s) to 44 (0.18 s); 4 KB pieces from 524 to 44.
+
 ## 5.0.3.13-rc24 (2026-12-04, pre-release, tag v5.0.3.13-rc24)
 
 5.0.3.13-rc23 plus P33. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.30 loaded: `Stage2`, `UpCall6`, `MWCModes`, the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
