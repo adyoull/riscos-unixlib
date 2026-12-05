@@ -850,10 +850,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..7c669fc
+index 0000000..53d853a
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,184 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -1002,6 +1002,10 @@ index 0000000..7c669fc
 +extern int __ul_mwc_thread_registers (pthread_t thread, int *regs);
 +extern void __ul_mwc_suspend_core0 (pthread_t thread);
 +extern int __ul_mwc_aux_self (void);
++
++/* 2026 (P39): give an ended aux thread's malloc cache back to the heap
++   (stdlib/alloc.c).  Call with malloc's lock held.  */
++extern void __ul_tcache_release_unlocked (pthread_t __t);
 +extern int __ul_mwc_owner_gone (pthread_t thread);
 +
 +/* P21: for the UpCall 6 handler (pthread/upcall6.c).  */
@@ -1802,10 +1806,10 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..543c2b8 100644
+index eed3e61..42eefea 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-@@ -102,16 +102,99 @@ struct __pthread_thread
+@@ -102,16 +102,104 @@ struct __pthread_thread
    /* Is the thread suspended.  */
    unsigned int suspended : 1;
  
@@ -1869,6 +1873,11 @@ index eed3e61..543c2b8 100644
 +  /* 2026 (P22): MWC's saved context (r0-r15 first) while this aux thread
 +     is suspended (pthread_suspend_thread); NULL otherwise.  At the end.  */
 +  const unsigned int *mwc_ctx;
++
++  /* 2026 (P39): this aux thread's cache of small freed blocks
++     (stdlib/alloc.c), or NULL.  Only the thread itself uses it; given
++     back to the heap when the thread's node is freed.  At the end.  */
++  struct __ul_tcache *mwc_tcache;
  };
  
  extern pthread_t __pthread_running_thread; /* Currently running thread */
@@ -1905,7 +1914,7 @@ index eed3e61..543c2b8 100644
  /* Print lots of general debugging info */
  /*#define PTHREAD_DEBUG*/
  /* Print debug info for the context switcher */
-@@ -180,10 +263,55 @@ struct __pthread_callevery_block
+@@ -180,10 +268,55 @@ struct __pthread_callevery_block
    volatile int pthread_callback_semaphore; /* Prevent a callback being set
      whilst servicing another callback.  */
    char filter_name[20];
@@ -1961,7 +1970,7 @@ index eed3e61..543c2b8 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -216,6 +344,11 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -216,6 +349,11 @@ extern stack_t __pthread_new_stack (pthread_t node);
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
  
@@ -5874,10 +5883,10 @@ index 0000000..f5b1692
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..c8fe267
+index 0000000..7507340
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,1771 @@
+@@ -0,0 +1,1772 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -6835,6 +6844,7 @@ index 0000000..c8fe267
 +  aux_unlink (t);
 +  t->magic = 0;
 +  t->mwc_aux = 0;
++  __ul_tcache_release_unlocked (t);	/* (P39) */
 +  free_unlocked (__ul_global.malloc_state, t);
 +  __pthread_enable_ints ();
 +}
@@ -7650,10 +7660,10 @@ index 0000000..c8fe267
 +	 && !__ul_mwc_on;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-index 37f75aa..43c9b26 100644
+index 37f75aa..5301dfb 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-@@ -69,13 +69,33 @@ __pthread_new_node (pthread_t node)
+@@ -69,13 +69,34 @@ __pthread_new_node (pthread_t node)
    node->next = NULL;
    node->stack = NULL;
    node->keys = NULL;
@@ -7672,6 +7682,7 @@ index 37f75aa..43c9b26 100644
 +  node->upcall_word = NULL;
 +  node->upcall_until = 0;
 +  node->mwc_ctx = NULL;
++  node->mwc_tcache = NULL;
    node->cleanupfns = NULL;
    node->state = STATE_RUNNING;
 +  /* 2026: these were left uninitialised, so pthread_getschedparam
@@ -12290,7 +12301,7 @@ index 7bb9f46..d41061e 100644
  			}
  			nread += p - buf;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..3903e82 100644
+index 46a40ba..f3e18b3 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -1300,6 +1300,21 @@ void     public_mSTATs(void);
@@ -12430,7 +12441,7 @@ index 46a40ba..3903e82 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +3964,14 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +3964,169 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -12442,9 +12453,206 @@ index 46a40ba..3903e82 100644
 +  ((mstate) state)->trim_threshold = (CHUNK_SIZE_T)(-1);
 +}
 +
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (P39): a small cache of freed blocks for each thread on another
++   core (MWC aux threads), as glibc's tcache.
++
++   malloc's lock is UnixLib's big lock, so with several aux threads
++   calling malloc and free every call waited for the others: CuraEngine's
++   slicing loop (5 Dec) spent 4-5 times as long per allocation with 4
++   threads as with 1, and couldn't scale past about 1.3 times.  Now an
++   aux thread's free of a small block (a chunk of up to TC_MAX_CHUNK
++   bytes) keeps it in the thread's own cache, up to TC_COUNT of each
++   size, and its malloc of that size takes one back, without the lock.
++   A malloc that finds none takes the lock as before, and also takes a
++   few more blocks of the size for the cache (TC_REFILL).
++
++   To dlmalloc a cached block is still in use, so nothing else changes:
++   any thread may free or realloc a block from any other.  Only the
++   thread itself touches its cache, so it needs no lock (a signal handler
++   that mallocs isn't allowed for anyway).  Threads on core 0, and
++   programs without MWC, don't use it.  The cache is given back to the
++   heap when the thread's node is freed (pthread/mwcrun.c, aux_free).
++   UnixLib$MallocCache set to 0 turns it off.  */
++#include <internal/identity.h>
++#include <internal/mwc.h>
++#include <swis.h>
++
++#define TC_BINS 64
++#define TC_MAX_CHUNK (MINSIZE + (TC_BINS - 1) * MALLOC_ALIGNMENT)
++#define TC_COUNT 16
++#define TC_REFILL 4
++
++struct __ul_tcache
++{
++  void *head[TC_BINS];
++  unsigned char count[TC_BINS];
++};
++
++static int tc_state;		/* 0 not read, 1 off, 2 on */
++
++/* The calling aux thread, if it has (or may have) a cache.  */
++static __inline pthread_t
++tc_thread (void)
++{
++  if (__ul_mwc_tpreg < 0)
++    return NULL;
++  return __ul_mwc_thread ();
++}
++
++static __inline void *
++tc_get (struct __ul_tcache *tc, size_t bytes)
++{
++  if (tc == NULL || bytes >= TC_MAX_CHUNK)
++    return NULL;
++  CHUNK_SIZE_T nb = request2size (bytes);
++  if (nb > TC_MAX_CHUNK)
++    return NULL;
++  unsigned int idx = (nb - MINSIZE) / MALLOC_ALIGNMENT;
++  void *m = tc->head[idx];
++  if (m != NULL)
++    {
++      tc->head[idx] = *(void **) m;
++      tc->count[idx]--;
++    }
++  return m;
++}
++
++/* Keep MEM (not NULL) in the cache if it's small and there's room.  */
++static __inline int
++tc_put (struct __ul_tcache *tc, void *mem)
++{
++  mchunkptr p = mem2chunk (mem);
++  if (tc == NULL || chunk_is_mmapped (p))
++    return 0;
++  CHUNK_SIZE_T size = chunksize (p);
++  if (size < MINSIZE || size > TC_MAX_CHUNK)
++    return 0;
++  unsigned int idx = (size - MINSIZE) / MALLOC_ALIGNMENT;
++  if (tc->count[idx] >= TC_COUNT)
++    return 0;
++  *(void **) mem = tc->head[idx];
++  tc->head[idx] = mem;
++  tc->count[idx]++;
++  return 1;
++}
++
++/* With the lock held: make the thread's cache if it has none yet.  */
++static struct __ul_tcache *
++tc_make_unlocked (mstate av, pthread_t t)
++{
++  if (tc_state == 0)
++    {
++      char v[4];
++      int len = 0;
++      tc_state = 2;
++      if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$MallocCache",
++		 v, sizeof (v) - 1, 0, 3, &len) == NULL
++	  && len == 1 && v[0] == '0')
++	tc_state = 1;
++    }
++  if (tc_state != 2)
++    return NULL;
++  struct __ul_tcache *tc = malloc_unlocked (av, sizeof (*tc));
++  if (tc != NULL)
++    {
++      memset (tc, 0, sizeof (*tc));
++      t->mwc_tcache = tc;
++    }
++  return tc;
++}
++
++/* With the lock held, after a malloc of BYTES from the heap: put a few
++   more blocks of that size in the cache, if it has none.  */
++static void
++tc_refill_unlocked (mstate av, struct __ul_tcache *tc, size_t bytes)
++{
++  if (tc == NULL || bytes >= TC_MAX_CHUNK)
++    return;
++  CHUNK_SIZE_T nb = request2size (bytes);
++  if (nb > TC_MAX_CHUNK)
++    return;
++  unsigned int idx = (nb - MINSIZE) / MALLOC_ALIGNMENT;
++  if (tc->count[idx] != 0)
++    return;
++  for (int i = 0; i < TC_REFILL; i++)
++    {
++      void *m = malloc_unlocked (av, bytes);
++      if (m == NULL)
++	break;
++      if (!tc_put (tc, m))
++	{
++	  free_unlocked (av, m);
++	  break;
++	}
++    }
++}
++
++void
++__ul_tcache_release_unlocked (pthread_t t)
++{
++  struct __ul_tcache *tc = t->mwc_tcache;
++  mstate av = __ul_global.malloc_state;
++
++  if (tc == NULL)
++    return;
++  t->mwc_tcache = NULL;
++  for (int i = 0; i < TC_BINS; i++)
++    for (void *m = tc->head[i]; m != NULL; )
++      {
++	void *next = *(void **) m;
++	free_unlocked (av, m);
++	m = next;
++      }
++  free_unlocked (av, tc);
++}
++#endif
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
+@@ -3917,6 +4139,25 @@ void *__malloc (size_t bytes)
+   struct ul_global *gbl = &__ul_global;
+ 
+   void *ptr;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  pthread_t t = tc_thread ();
++  if (t != NULL)
++    {
++      /* (P39) An aux thread: its own cache first, without the lock.  */
++      ptr = tc_get (t->mwc_tcache, bytes);
++      if (ptr != NULL)
++	return ptr;
++      __pthread_disable_ints ();
++      struct __ul_tcache *tc = t->mwc_tcache;
++      if (tc == NULL && tc_state != 1)
++	tc = tc_make_unlocked (gbl->malloc_state, t);
++      ptr = malloc_unlocked (gbl->malloc_state, bytes);
++      if (ptr != NULL)
++	tc_refill_unlocked (gbl->malloc_state, tc, bytes);
++      __pthread_enable_ints ();
++      return ptr;
++    }
++#endif
+   if (gbl->pthread_system_running)
+     __pthread_disable_ints ();
+   ptr = malloc_unlocked (gbl->malloc_state, bytes);
+@@ -3930,6 +4171,15 @@ void __free (void *ptr)
+ {
+   struct ul_global *gbl = &__ul_global;
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* (P39) An aux thread keeps a small block in its own cache.  */
++  if (ptr != NULL)
++    {
++      pthread_t t = tc_thread ();
++      if (t != NULL && tc_put (t->mwc_tcache, ptr))
++	return;
++    }
++#endif
+   if (gbl->pthread_system_running)
+     __pthread_disable_ints ();
+   free_unlocked (gbl->malloc_state, ptr);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/atexit.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/atexit.c
 index 79e92bd..af7d269 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/atexit.c
