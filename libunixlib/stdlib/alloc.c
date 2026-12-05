@@ -1305,8 +1305,14 @@ void     public_mSTATs(void);
    and those were observed to leak (and not be released at program exit).
    Large blocks now come from the normal heap (the <prog>$Heap dynamic
    area), which UnixLib removes when the program exits.  */
+/* 2026 (P37): ... but with the heap in a dynamic area, a request of at
+   least __heap_big_threshold () bytes (16 MB) gets dynamic areas of its
+   own from UnixLib (sys/brk.c), removed by free () and at exit; not
+   ARMEABISupport's mmap.  Up to 32 such blocks at once.  If the areas
+   can't be made, the request comes from the heap as before.  */
 #if defined(__ARM_EABI__) && !defined(DEFAULT_MMAP_MAX)
-#define DEFAULT_MMAP_MAX       (0)
+#define DEFAULT_MMAP_MAX       (32)
+#define UL_BIG_AREAS 1
 #endif
 
 #ifndef DEFAULT_MMAP_MAX
@@ -2028,6 +2034,11 @@ static __inline void malloc_init_state(mstate av)
   av->top_pad        = DEFAULT_TOP_PAD;
   av->n_mmaps_max    = DEFAULT_MMAP_MAX;
   av->mmap_threshold = DEFAULT_MMAP_THRESHOLD;
+#ifdef UL_BIG_AREAS
+  av->mmap_threshold = __heap_big_threshold ();
+  if (av->mmap_threshold == 0)
+    av->n_mmaps_max = 0;
+#endif
   av->trim_threshold = DEFAULT_TRIM_THRESHOLD;
 
 #if MORECORE_CONTIGUOUS
@@ -2457,7 +2468,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
     /* Don't try if size wraps around 0 */
     if ((CHUNK_SIZE_T)(size) > (CHUNK_SIZE_T)(nb)) {
 
+#ifdef UL_BIG_AREAS
+      mm = (char*)__heap_big_map(size);
+#else
       mm = (char*)(MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE));
+#endif
 
       if (mm != (char*)(MORECORE_FAILURE)) {
 
@@ -3394,7 +3409,11 @@ void free_unlocked (void *state, void * mem)
       INTERNAL_SIZE_T offset = p->prev_size;
       av->n_mmaps--;
       av->mmapped_mem -= (size + offset);
+#ifdef UL_BIG_AREAS
+      ret = __heap_big_unmap((char*)p - offset);
+#else
       ret = munmap((char*)p - offset, size + offset);
+#endif
       /* munmap returns non-zero on failure */
       assert(ret == 0);
 #endif
@@ -3681,7 +3700,11 @@ void *realloc_unlocked (void *state, void * oldmem, size_t bytes)
     if (oldsize == newsize - offset)
       return oldmem;
 
+#ifdef UL_BIG_AREAS
+    cp = (char*)__heap_big_remap((char*)oldp - offset, newsize);
+#else
     cp = (char*)mremap((char*)oldp - offset, oldsize + offset, newsize, MREMAP_MAYMOVE);
+#endif
 
     if (cp != (char*)MORECORE_FAILURE) {
 

@@ -58,6 +58,30 @@ volatile int __ul_exit_begun;	/* (P31) */
 unsigned int __ul_exit_munmaps, __ul_exit_munmap_bytes;
 #endif
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P38): remove the heap's areas, and say in the exit trace whether
+   they went.  __dynamic_area_exit removes them only when no forked child
+   still shares them (__dynamic_area_refcount reaches 0); otherwise they
+   are kept, and the count says how many share them still.  Also how many
+   large blocks (P37) were still allocated.  For Strada's areas left
+   after one session (5 Dec).  */
+static void
+exit_trace_heap (int again)
+{
+  unsigned int big = (unsigned int) __heap_big_blocks;
+  __dynamic_area_exit ();
+  unsigned int left = __dynamic_area_refcount;
+  if (left == 0)
+    __ul_mwc_trace (again ? "exit again: heap freed (large blocks)"
+			  : "exit: heap freed (large blocks)", big, 0);
+  else
+    __ul_mwc_trace (again ? "exit again: heap kept, shared with a forked "
+			    "child (still sharing, large blocks)"
+			  : "exit: heap kept, shared with a forked child "
+			    "(still sharing, large blocks)", left, big);
+}
+#endif
+
 /* 2026 (P27): exit () or _Exit () reached again once the exit's teardown
    has begun.  Strada's stage-2 exit (2 Dec, rc17): after "descriptors
    closed", exit (1) was called (UnixLib's error, exception and OS_Exit
@@ -525,7 +549,11 @@ __exit_status (int return_code)
 	    if (!exit_heap_gone)
 	      {
 		exit_heap_gone = 1;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+		exit_trace_heap (1);
+#else
 		__dynamic_area_exit ();
+#endif
 	      }
 	    __env_riscos ();
 	    __pthread_prog_fini ();
@@ -624,9 +652,10 @@ __exit_status (int return_code)
      context may be in the heap.  */
   __pthread_vfp_main_context ();
   exit_heap_gone = 1;
-  __dynamic_area_exit ();
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-  __ul_mwc_trace ("exit: heap freed", 0, 0);
+  exit_trace_heap (0);
+#else
+  __dynamic_area_exit ();
 #endif
   __env_riscos ();
 

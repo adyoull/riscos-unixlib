@@ -246,6 +246,242 @@ heap_room (void)
   return room;
 }
 
+/* 2026 (P37): large malloc blocks get dynamic areas of their own.
+
+   A block can't cross the gap between heap segments, so a large one
+   needed that much room directly after the heap: Strada's 128 MB zlib
+   buffer failed with other areas after the heap (5 Dec).  So malloc
+   (stdlib/alloc.c, dlmalloc's mmap path) gives a request of at least
+   __heap_big_threshold () bytes an area of its own, wherever RISC OS
+   puts it, or a few side by side when one area can't be that big (RISC
+   OS 5 caps an area at 128 MB, and a 128 MB block needs a page more).
+   free () removes them, realloc () resizes the last in place when it
+   can, and the exit removes any left (__dynamic_area_extra_exit).  If
+   the areas can't be made, malloc uses the heap as before.
+
+   Only with the heap in a dynamic area; not ARMEABISupport's mmap,
+   whose areas were left behind at exit (OpenTTD, 2026-10-01).
+   UnixLib$MallocArea sets the threshold in MB (1 to 1024, default 16);
+   0 turns it off.  Called with malloc's lock held, or at exit.
+
+   A forked child shares the parent's areas (__dynamic_area_refcount is
+   above 1 until it execs or exits): there, nothing is made, removed or
+   resized, so the child can't take away a block its parent still has,
+   or leave areas that no exit removes; its large requests use the heap.  */
+#define BIG_AREAS_MAX 64
+#define BIG_DEFAULT_MB 16
+
+struct big_area
+{
+  int num;
+  unsigned int base, size, max;
+  unsigned int block;		/* address of the block it is part of */
+};
+static struct big_area big_areas[BIG_AREAS_MAX];
+static int big_area_count;
+static char big_area_name[48];
+int __heap_big_blocks;
+
+unsigned int
+__heap_big_threshold (void)
+{
+  char v[16];
+  int len = 0;
+  unsigned int mb = BIG_DEFAULT_MB;
+
+  if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$MallocArea",
+	     v, sizeof (v) - 1, 0, 3, &len) == NULL
+      && len > 0 && len < (int) sizeof (v))
+    {
+      unsigned int u = 0;
+      int i;
+      for (i = 0; i < len && v[i] >= '0' && v[i] <= '9'; i++)
+	u = u * 10 + (v[i] - '0');
+      if (i > 0 && u <= 1024)
+	mb = u;
+    }
+  return mb << 20;
+}
+
+/* Remove areas FROM to the end of the list.  */
+static void
+big_remove_tail (int from)
+{
+  while (big_area_count > from)
+    {
+      big_area_count--;
+      _swix (OS_DynamicArea, _INR(0,1), 1, big_areas[big_area_count].num);
+    }
+}
+
+/* Make an area of up to WANT bytes' maximum at BASE (-1: where RISC OS
+   likes), holding nothing yet.  Returns its index, or -1.  */
+static int
+big_make_area (int base, unsigned int want)
+{
+  unsigned int got_base, max;
+  int num;
+
+  if (big_area_count >= BIG_AREAS_MAX)
+    return -1;
+  if (big_area_name[0] == '\0')
+    {
+      const char *name = NULL;
+      unsigned int i;
+      if (heap_list_init () != 0
+	  || _swix (OS_DynamicArea, _INR(0,1) | _OUT(8), 2,
+		    heap_areas[0].num, &name) != NULL)
+	name = NULL;
+      for (i = 0; name && name[i] >= ' ' && i < sizeof (big_area_name) - 7;
+	   i++)
+	big_area_name[i] = name[i];
+      strcpy (big_area_name + i, i ? " Block" : "Block");
+    }
+  /* Ask for WANT; if refused, less (RISC OS may cap it), down to 1 MB.  */
+  for (;;)
+    {
+      max = 0;
+      if (_swix (OS_DynamicArea, _INR(0,8) | _OUT(1) | _OUT(3) | _OUT(5),
+		 0, -1, 0, base, 0x80, want, 0, 0, big_area_name,
+		 &num, &got_base, &max) == NULL)
+	break;
+      want /= 2;
+      if (want < (1u << 20))
+	return -1;
+    }
+  if ((base != -1 && got_base != (unsigned int) base) || max == 0)
+    {
+      _swix (OS_DynamicArea, _INR(0,1), 1, num);
+      return -1;
+    }
+  big_areas[big_area_count].num = num;
+  big_areas[big_area_count].base = got_base;
+  big_areas[big_area_count].size = 0;
+  big_areas[big_area_count].max = max;
+  big_areas[big_area_count].block = 0;
+  return big_area_count++;
+}
+
+/* Change area I's size by DELTA bytes (page multiples).  0 or -1.  */
+static int
+big_change (int i, int delta)
+{
+  unsigned int moved = 0;
+
+  if (delta == 0)
+    return 0;
+  if (_swix (OS_ChangeDynamicArea, _INR(0,1) | _OUT(1), big_areas[i].num,
+	     delta, &moved) != NULL)
+    return -1;
+  big_areas[i].size += delta;
+  if (moved != (unsigned int) (delta < 0 ? -delta : delta))
+    {
+      /* Partly done: give back a partial growth.  */
+      unsigned int real = 0;
+      if (_swix (OS_DynamicArea, _INR(0,1) | _OUT(2), 2, big_areas[i].num,
+		 &real) == NULL)
+	big_areas[i].size = real;
+      return -1;
+    }
+  return 0;
+}
+
+void *
+__heap_big_map (unsigned int size)
+{
+  int first = big_area_count, i;
+  unsigned int start = 0, done = 0;
+
+  if (__ul_global.dynamic_num == -1 || size == 0
+      || __dynamic_area_refcount > 1)
+    return (void *) -1;
+  while (done < size)
+    {
+      unsigned int want = size - done;
+      i = big_make_area (done ? (int) (start + done) : -1, want);
+      if (i < 0)
+	goto fail;
+      if (done == 0)
+	start = big_areas[i].base;
+      /* Fill it (all of it, unless it's the last), so the next one
+	 follows on directly.  */
+      if (want > big_areas[i].max)
+	want = big_areas[i].max;
+      if (big_change (i, (int) want) != 0)
+	goto fail;
+      done += want;
+      if (done < size && big_areas[i].base + big_areas[i].max <= big_areas[i].base)
+	goto fail;		/* at the top of the address space */
+    }
+  for (i = first; i < big_area_count; i++)
+    big_areas[i].block = start;
+  __heap_big_blocks++;
+  return (void *) start;
+
+fail:
+  big_remove_tail (first);
+  return (void *) -1;
+}
+
+/* The first and one past the last index of BLOCK's areas, or -1.  */
+static int
+big_find (unsigned int block, int *end)
+{
+  int i, j;
+
+  for (i = 0; i < big_area_count; i++)
+    if (big_areas[i].block == block)
+      {
+	for (j = i; j < big_area_count && big_areas[j].block == block; j++)
+	  ;
+	*end = j;
+	return i;
+      }
+  return -1;
+}
+
+int
+__heap_big_unmap (void *addr)
+{
+  int i, end, j;
+
+  i = big_find ((unsigned int) addr, &end);
+  if (i < 0)
+    return -1;
+  /* In a forked child the entry stays too: after a vfork this list is
+     the parent's, and the parent's exit removes the areas.  */
+  if (__dynamic_area_refcount > 1)
+    return 0;
+  for (j = i; j < end; j++)
+    _swix (OS_DynamicArea, _INR(0,1), 1, big_areas[j].num);
+  memmove (&big_areas[i], &big_areas[end],
+	   (big_area_count - end) * sizeof (big_areas[0]));
+  big_area_count -= end - i;
+  __heap_big_blocks--;
+  return 0;
+}
+
+/* Only the block's last area changes, so the block stays where it is.  */
+void *
+__heap_big_remap (void *addr, unsigned int new_size)
+{
+  int i, end, last, j;
+  unsigned int before = 0;
+
+  i = big_find ((unsigned int) addr, &end);
+  if (i < 0 || __dynamic_area_refcount > 1)
+    return (void *) -1;
+  last = end - 1;
+  for (j = i; j < last; j++)
+    before += big_areas[j].size;
+  if (new_size <= before || new_size - before > big_areas[last].max)
+    return (void *) -1;
+  if (big_change (last, (int) (new_size - before)
+			- (int) big_areas[last].size) != 0)
+    return (void *) -1;
+  return addr;
+}
+
 /* Called by __dynamic_area_exit: remove the heap's other areas (the
    current one, __ul_global.dynamic_num, is removed by the caller).  */
 void
@@ -257,6 +493,8 @@ __dynamic_area_extra_exit (void)
     if (heap_areas[i].num != __ul_global.dynamic_num)
       _swix (OS_DynamicArea, _INR(0,1), 1, heap_areas[i].num);
   heap_area_count = 0;
+  /* 2026 (P37): and large blocks' areas still allocated.  */
+  big_remove_tail (0);
 }
 
 /* brk function for dynamic areas.  */

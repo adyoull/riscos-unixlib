@@ -24,6 +24,15 @@ extern int __heap_new_area_ok;
 extern void __dynamic_area_extra_exit (void);
 /* 2026: will __internal_sbrk (INCR) start a new heap area?  */
 extern int __heap_needs_new_area (int __incr);
+/* 2026 (P37): large malloc blocks in dynamic areas of their own
+   (sys/brk.c).  The threshold in bytes (0: off), map ((void *) -1 if it
+   can't), unmap (0 or -1), resize in place ((void *) -1 if it can't),
+   and the number of such blocks now.  */
+extern unsigned int __heap_big_threshold (void);
+extern void *__heap_big_map (unsigned int __size);
+extern int __heap_big_unmap (void *__addr);
+extern void *__heap_big_remap (void *__addr, unsigned int __new_size);
+extern int __heap_big_blocks;
 
 __END_DECLS
 

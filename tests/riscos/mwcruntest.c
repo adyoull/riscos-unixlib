@@ -26,6 +26,15 @@
      mallocs   (P36) 4 aux threads each make 100,000 malloc/free pairs, as
                against one thread doing one share: prints the slowdown per
                pair and the futex sleeps (the big lock).
+     bigblock  (P37) blocks of 16 MB and more get dynamic areas of their
+               own ("... Block"): a 128 MB malloc (two areas: 128 MB and
+               a page), a 20 MB calloc (zeroed), realloc in place (shrink)
+               and moving (grow), one from an aux thread; after the frees
+               no Block areas are left.
+     bigoff    (P37) with UnixLib$MallocArea 0: a 32 MB malloc makes no
+               Block area.
+     bigleak   (P37) a 20 MB block not freed before exit; then run
+               bigcount: none of this program's Block areas are left.
      lines     (P35) this thread writes 20,000 text lines with fprintf to a
                file (64 KB buffer): prints the time; checks the file.
      slotgrow  an aux thread mallocs and fills 24 MB in 64 KB blocks, so
@@ -933,6 +942,157 @@ lines_mode (void)
   return bad != 0;
 }
 
+/* ---- (P37) large blocks in areas of their own ------------------------ */
+
+/* This program's Block areas ("<heap name> Block"): how many, and
+   whether ADDR (if not 0) is in one.  */
+static int
+block_areas (const void *addr, int *in)
+{
+  int n = 0, area = -1;
+  if (in)
+    *in = 0;
+  for (;;)
+    {
+      if (_swix (OS_DynamicArea, _INR(0,1) | _OUT(1), 3, area, &area) != NULL
+	  || area == -1)
+	break;
+      unsigned int base = 0, size = 0;
+      const char *name = NULL;
+      if (_swix (OS_DynamicArea, _INR(0,1) | _OUT(2) | _OUT(3) | _OUT(8), 2,
+		 area, &size, &base, &name) != NULL || name == NULL)
+	continue;
+      size_t l = strlen (name);
+      if (strncmp (name, "mwcruntest", 10) != 0 || l < 6
+	  || strcmp (name + l - 6, " Block") != 0)
+	continue;
+      n++;
+      if (in && addr && (unsigned int) addr - base < size)
+	*in = 1;
+    }
+  return n;
+}
+
+static void *
+big_worker (void *arg)
+{
+  int *bad = arg;
+  unsigned char *p = malloc (40u << 20);
+  int in;
+  if (p == NULL || (block_areas (p, &in), !in))
+    (*bad)++;
+  if (p)
+    {
+      p[0] = 1;
+      p[(40u << 20) - 1] = 2;
+      free (p);
+    }
+  return NULL;
+}
+
+static int
+bigblock_mode (void)
+{
+  int bad = 0, in, n;
+  size_t big = 128u << 20;
+
+  unsigned char *a = malloc (big);
+  n = block_areas (a, &in);
+  printf ("bigblock: 128 MB at %p: %d Block areas, in one: %d\n", a, n, in);
+  if (a == NULL || !in || n < 1)
+    bad++;
+  if (a)
+    {
+      memset (a, 0x5a, big);
+      if (a[0] != 0x5a || a[big - 1] != 0x5a)
+	bad++;
+    }
+
+  unsigned char *c = calloc (20, 1u << 20);
+  block_areas (c, &in);
+  if (c == NULL || !in)
+    bad++;
+  else
+    for (size_t i = 0; i < (20u << 20); i += 4093)
+      if (c[i])
+	{
+	  bad++;
+	  break;
+	}
+  if (c)
+    {
+      memset (c, 0x33, 20u << 20);
+      unsigned char *c2 = realloc (c, 17u << 20);	/* shrink: in place */
+      printf ("bigblock: realloc 20 to 17 MB: %s\n",
+	      c2 == c ? "in place" : "moved");
+      if (c2 != c || c2[(17u << 20) - 1] != 0x33)
+	bad++;
+      c = c2;
+      unsigned char *c3 = realloc (c, 30u << 20);	/* grow: may move */
+      printf ("bigblock: realloc 17 to 30 MB: %s\n",
+	      c3 == c ? "in place" : "moved");
+      if (c3 == NULL || c3[0] != 0x33 || c3[(17u << 20) - 1] != 0x33)
+	bad++;
+      else
+	c = c3;
+      free (c);
+    }
+  free (a);
+
+  /* Small blocks still come from the heap.  */
+  void *s = malloc (1u << 20);
+  block_areas (s, &in);
+  if (s == NULL || in)
+    bad++;
+  free (s);
+
+  pthread_t t;
+  if (make (&t, big_worker, &bad) == 0)
+    pthread_join (t, NULL);
+  else
+    bad++;
+
+  n = block_areas (NULL, NULL);
+  printf ("bigblock: Block areas after the frees: %d\n", n);
+  if (n != 0)
+    bad++;
+  printf ("bigblock: %d wrong\n%s\n", bad, bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
+static int
+bigoff_mode (void)
+{
+  int in;
+  void *p = malloc (32u << 20);
+  int n = block_areas (p, &in);
+  printf ("bigoff: 32 MB at %p, Block areas %d\n", p, n);
+  int bad = p == NULL || n != 0 || in;
+  free (p);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
+static int
+bigleak_mode (void)
+{
+  int in;
+  void *p = malloc (20u << 20);
+  block_areas (p, &in);
+  printf ("bigleak: 20 MB in a Block area: %d; exiting without free\n", in);
+  printf ("%s\n", in ? "PASS" : "FAIL");
+  return !in;
+}
+
+static int
+bigcount_mode (void)
+{
+  int n = block_areas (NULL, NULL);
+  printf ("bigcount: mwcruntest Block areas left: %d\n%s\n", n,
+	  n ? "FAIL" : "PASS");
+  return n != 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -957,6 +1117,14 @@ main (int argc, char **argv)
 
   if (strcmp (mode, "lines") == 0)
     return lines_mode ();
+  if (strcmp (mode, "bigblock") == 0)
+    return bigblock_mode ();
+  if (strcmp (mode, "bigoff") == 0)
+    return bigoff_mode ();
+  if (strcmp (mode, "bigleak") == 0)
+    return bigleak_mode ();
+  if (strcmp (mode, "bigcount") == 0)
+    return bigcount_mode ();
   if (strncmp (mode, "mallocs", 7) == 0)
     return mallocs_mode (atoi (mode + 7));
   if (strcmp (mode, "stdio") == 0)
