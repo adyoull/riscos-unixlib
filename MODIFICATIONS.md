@@ -1967,6 +1967,7 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - **It isn't new:** rc26 does it too (1 of 3 tries on MWC 0.35), and it's in code P37 and P38 don't change. The first hang came at a different point each time.
 - **rc27's full run** therefore did the dynamic-area runs and the rest of the set separately, and left out the traced `stg2test` runs after them. The traced `stg2test` runs passed on their own.
 - **Passed to Multicore** for MWC 0.35.
+- **Since found and fixed in UnixLib:** see P41.
 
 ### P39. A small malloc cache for each thread on another core (`stdlib/alloc.c`, `pthread/mwcrun.c`, `pthread/newnode.c`, `incl-local/pthread.h`, `incl-local/internal/mwc.h`) - commit `020eaa1`
 
@@ -2004,6 +2005,52 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 
   With the cache off, the mallocs100 run matches rc27 (196 ms).
 - **The rest of the set:** the same results as rc27 (run as in P38, with the traced `stg2test` runs first, on a fresh boot).
+
+### P40. The aux-thread malloc cache also keeps blocks of up to 16 KB (`stdlib/alloc.c`) - commit `8f91221`
+
+**Problem.** With rc28, CuraEngine's 4-thread slice fell from 7.0 s to 4.7 s, but its slicing loop still did twice the single-thread work.
+- **Its size histogram** (5 Dec): 6.7% of the loop's 6.4 million allocations were over 512 bytes, about 425,000 a slice. These are `std::vector` buffers growing.
+- **Each one** was a trip through the big lock for the malloc and another for the free.
+
+**Change.**
+- **New classes:** above P39's 64 exact bins (chunks up to 520 bytes), 20 classes a quarter of a power of two apart, for requests up to 16 KB. Their chunk sizes run from 648 to 16392, which is 8 more than the round request sizes (640, 768 … 16384) that vector growth asks for.
+- **Placement:** a freed block goes in the largest class it can serve. A request takes from the smallest class that can serve it, so a block may be up to a class larger than asked for.
+- **Limits:** 4 kept per class, and no extra blocks fetched on a miss. That's at most about 0.5 MB per thread.
+
+**Verification.** Pi 4, MWC 0.36:
+- **`mwcruntest tcache`** now uses a quarter of its blocks up to 20 KB, and reallocs up to 18 KB: 0 wrong, three times, and with the cache off.
+- **`mwcruntest mallocsv<N>`** (new: sizes 24 bytes to 12 KB, doubling as vectors grow), 4 threads × 100,000 pairs:
+
+  | loops between | cache off | P40 | the work alone |
+  |---|---|---|---|
+  | 0 | 198 ms | 13 ms | — |
+  | 100 | 212 ms | 45 ms | 34 ms |
+  | 400 | 206 ms | 153 ms | 134 ms |
+
+- **The rest of the set** gives the same results as rc28.
+
+### P41. The thread switcher doesn't preempt a thread running `exit ()` (`unix/unix.c`, `pthread/context.c`, `incl-local/pthread.h`) - commit `678ebea`
+
+**Problem.** The intermittent hang noted under P38 (a traced `stg2test exitfn`/`exitmap`, rc26 to rc28, any MWC version).
+- **What was seen:**
+  - the program stopped part-way through its exit, at a different point each time (atexit handlers, `.fini_array`, after "streams closed", after "exit: status");
+  - its files were left open, one with a write half done (the file extended, never written);
+  - core 0 sat idle in the Wimp, the desktop carried on, and MWCUpTrace saw no UpCall 6.
+- **The cause:**
+  - In `exitfn`, an aux thread calls `exit (3)`, which runs on core 0 on the MWC idle thread. The program's main thread is a Wimp pump.
+  - The atexit handler (as riscos-gtk's) calls `Wimp_CloseDown`.
+  - Until P24 holds switching off in `__exit_status`, the thread ticker could switch to the pump thread. Its next `Wimp_Poll`, no longer a task's, never returned to the program.
+  - It needed a switch to land in that window. The trace's file calls made that more likely.
+
+**Change.**
+- **`exit ()` records the core-0 thread running it** (`__ul_exit_thread`) as the exit begins.
+- **`__pthread_context_switch` leaves that thread running** while it can go on.
+- **Other threads still run when it waits** (a join, a mutex, a condition variable), as before, so atexit handlers that wait for threads still work. A handler that busy-waits with `sched_yield` for another core-0 thread would now spin, the same caveat as P33.
+- **`UnixLib$ExitPin` set to `0`** keeps the old behaviour.
+
+**Verification.** Pi 4, MWC 0.36, on a fresh boot:
+- **Repeated traced runs:** 48 traced `stg2test exitfn`/`exitmap` runs, 16 of them straight after the faulting dynamic-area runs that used to precede the hang, 0 hangs. Before the change, about one in three hung.
+- **The rest of the set:** run in its old order (traced `stg2test` first, the dynamic-area runs, then the rest), it gives the same results as rc28.
 
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 

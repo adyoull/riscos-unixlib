@@ -5,6 +5,16 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc29 (2026-12-05, pre-release, tag v5.0.3.13-rc29)
+
+5.0.3.13-rc28 plus P40 and P41. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded: `Stage2` (including 48 traced exit runs), `UpCall6`, `MWCModes` (with the new `mallocsv` cases), the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
+
+- **The per-thread malloc cache for threads on other cores now also keeps blocks of up to 16 KB** (P40), in size classes that match how vectors grow.
+  - **The gain:** 4 threads allocating vector-like sizes went from 212 ms to 45 ms (the work alone takes 34 ms).
+- **Fixed: a program could stop part-way through its exit,** with its files open (P41). This happened when an atexit handler closed the Wimp task and the thread ticker then switched to the program's Wimp pump thread.
+  - **The fix:** the thread running `exit ()` is no longer preempted. Other threads still run when it waits.
+  - **`UnixLib$ExitPin`** set to `0` keeps the old behaviour.
+
 ## 5.0.3.13-rc28 (2026-12-05, pre-release, tag v5.0.3.13-rc28)
 
 5.0.3.13-rc27 plus P39. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded: `Stage2`, `UpCall6`, `MWCModes` (with the new `tcache` case), the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` give the same results as rc27.
