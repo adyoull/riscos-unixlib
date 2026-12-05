@@ -2052,6 +2052,23 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - **Repeated traced runs:** 48 traced `stg2test exitfn`/`exitmap` runs, 16 of them straight after the faulting dynamic-area runs that used to precede the hang, 0 hangs. Before the change, about one in three hung.
 - **The rest of the set:** run in its old order (traced `stg2test` first, the dynamic-area runs, then the rest), it gives the same results as rc28.
 
+### P42. `UnixLib$LockStats`: which calls threads on other cores still take the big lock for (`pthread/mwcrun.c`, `pthread/_ints.s`, `pthread/pthinit.c`, `stdlib/alloc.c`) - commit `1bb19ab`
+
+**Problem.** With rc29, CuraEngine's 4-thread slice still did about 1.9 times the single-thread work, with about 125,000 futex sleeps a slice. Their thread pool accounted for almost none of them (5 Dec). Nothing showed which UnixLib calls their threads were still queueing for.
+
+**Change.** With `UnixLib$LockStats` naming a file (read once, by the first aux thread to take the lock):
+- **Every outermost taking of the big lock by an aux thread is counted,** by the code that took it, with the number of times it slept for it.
+  - **The code that took it** is the caller of `__pthread_disable_ints`, or of a `PTHREAD_UNSAFE` function's protection (`_ints.s` now passes the caller's return address to `__ul_bkl_protect_slow`).
+  - **The table** has 128 slots and is updated with the lock held.
+- **The malloc cache counts** its hits, misses, blocks kept, and frees not kept (class full, too big, or mmapped). These are counted only while the stats are on.
+- **At exit,** `__pthread_prog_fini` appends the totals, the cache counts and the 40 busiest callers (as addresses, to look up in the program's symbol map) to the file. It uses the file SWIs only, after the heap has gone, as P26 does.
+- **Without the variable,** each taking costs one extra load and compare.
+
+**Verification.** Pi 4, MWC 0.36:
+- **`mwcruntest mallocsv100`:** 15,233 takings, all `malloc`/`free` misses. The cache: 492,394 hits, 7,601 misses, 7,456 frees not kept because the class was full.
+- **`mwcruntest 99`:** 303,580 takings, led by `pthread_mutex_lock`/`unlock` and `__pthread_lock_*` (86,064 with 6,022 sleeps; 85,493; 52,378 …).
+- **The rest of the set:** the same results as rc29.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

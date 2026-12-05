@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc30 (2026-12-05, pre-release, tag v5.0.3.13-rc30)
+
+5.0.3.13-rc29 plus P42. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded, the full set gives the same results as rc29.
+
+- **New, opt-in: `UnixLib$LockStats` set to a file name** writes, at exit, how often threads on other cores took UnixLib's big lock, from where in the program (the 40 busiest callers, as addresses), and how often they had to sleep for it (P42).
+  - **It also writes the malloc cache's counts:** hits, misses, and frees not kept.
+  - **Without the variable,** nothing changes.
+
 ## 5.0.3.13-rc29 (2026-12-05, pre-release, tag v5.0.3.13-rc29)
 
 5.0.3.13-rc28 plus P40 and P41. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded: `Stage2` (including 48 traced exit runs), `UpCall6`, `MWCModes` (with the new `mallocsv` cases), the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` pass.
