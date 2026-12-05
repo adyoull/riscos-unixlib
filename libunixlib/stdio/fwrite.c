@@ -139,8 +139,16 @@ fwrite (const void *data, size_t size, size_t count, FILE *stream)
 
 	      to_write -= bytes;
 	      bytes = to_write;
+	      /* 2026 (P35): a write ending in \n flushes only a line
+		 buffered stream, or the standard streams (descriptors 0 to
+		 2: output redirected to a file still appears line by line,
+		 and isn't lost if the program then dies by a signal).  It
+		 used to flush every buffered stream, so a text file written
+		 a line at a time cost an OS_GBPB per line whatever its
+		 buffer (SolveSpace's StepConv, 5 Dec: 50,000 lines in 15 s).  */
 	      if (bytes != 0 /* line buffering and \n is not the last char to write.  */
-		  || stream->fd != -1 && stream->o_ptr[-1] == '\n')
+		  || (stream->fd != -1 && stream->o_ptr[-1] == '\n'
+		      && (stream->__linebuf || (unsigned int) stream->fd <= 2)))
 		{
 #ifdef DEBUG
 		  debug_printf (", flushing\n");

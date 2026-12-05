@@ -462,6 +462,10 @@ bkl_core0_sem_falls (int newsem)
     bkl_release ();
 }
 
+/* (P36) About 10-20 us of spinning on a Pi 4 before an aux thread sleeps
+   on the big lock.  */
+#define BKL_AUX_SPINS 4000
+
 static void
 bkl_lock_aux (pthread_t self)
 {
@@ -471,7 +475,16 @@ bkl_lock_aux (pthread_t self)
       bkl.count++;
       return;
     }
-  for (unsigned int spins = 0;; spins++)
+  /* 2026 (P36): spin for a few microseconds before sleeping, reading the
+     word (no store, so the line isn't fought over) and trying only when
+     it's free; and spin again after each wake.  It spun 100 "yield"s
+     (well under a microsecond) once, then slept on every later try: with
+     four threads calling malloc (a sub-microsecond hold), almost every
+     call ended in a futex sleep and wake (CuraEngine, 5 Dec: 1.1 million
+     a slice, 4 threads slower per item than 1).  When core 0 holds the
+     lock it may be descheduled, so sleep sooner then.  */
+  unsigned int spins = 0;
+  for (;;)
     {
       unsigned int expected = 0;
       if (__atomic_compare_exchange_n (&bkl.owner, &expected, me, 0,
@@ -480,16 +493,21 @@ bkl_lock_aux (pthread_t self)
 	  bkl.count = 1;
 	  return;
 	}
-      if (spins < 100)
+      unsigned int limit = expected == BKL_CORE0 ? 100 : BKL_AUX_SPINS;
+      while (spins < limit
+	     && __atomic_load_n (&bkl.owner, __ATOMIC_RELAXED) != 0)
 	{
 	  __asm__ volatile ("yield" ::: "memory");
-	  continue;
+	  spins++;
 	}
+      if (spins < limit)
+	continue;		/* it's free: try again */
       __atomic_fetch_add (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
       unsigned int v = __atomic_load_n (&bkl.owner, __ATOMIC_SEQ_CST);
       if (v != 0)
 	(void) futex_wait (&bkl.owner, (int) v, 0, 0);
       __atomic_fetch_sub (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
+      spins = 0;
     }
 }
 

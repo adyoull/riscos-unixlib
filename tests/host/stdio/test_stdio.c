@@ -14,7 +14,8 @@ struct ul_global __ul_global;
 int __set_errno (int e) { (void) e; return -1; }
 int __validfp (FILE *f) { (void) f; return 1; }
 int __flslbbuf (void) { return 0; }
-int __flsbuf (int c, FILE *f) { (void) c; (void) f; return 0; }
+static int flushes;
+int __flsbuf (int c, FILE *f) { (void) c; flushes++; f->o_ptr = f->o_base; f->o_cnt = 16; return 0; }
 
 static int failures, checks;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; \
@@ -140,6 +141,26 @@ int main (void)
   memset (buf, 0xEE, sizeof buf);
   CHECK (fread (buf, 1, 10, &f) == 10 && memcmp (buf, src, 10) == 0);
   CHECK ((size_t) (f.__offset - f.i_cnt) == 10);
+
+  /* 2026 (P35): a line ending in \n flushes only a line buffered stream
+     or a standard stream (descriptors 0-2), not a fully buffered file.  */
+  unsigned char ob2[16];
+  memset (&f, 0, sizeof f);
+  f.__mode.__bits.__write = 1;
+  f.fd = 5; f.o_base = f.o_ptr = ob2; f.o_cnt = sizeof ob2;
+  flushes = 0;
+  CHECK (fwrite ("ab\n", 1, 3, &f) == 3 && fwrite ("cd\n", 1, 3, &f) == 3);
+  CHECK (flushes == 0 && f.o_ptr - ob2 == 6 && memcmp (ob2, "ab\ncd\n", 6) == 0);
+  memset (&f, 0, sizeof f);
+  f.__mode.__bits.__write = 1; f.__linebuf = 1;
+  f.fd = 5; f.o_base = f.o_ptr = ob2; f.o_cnt = sizeof ob2;
+  flushes = 0;
+  CHECK (fwrite ("ab\n", 1, 3, &f) == 3 && flushes == 1);
+  memset (&f, 0, sizeof f);
+  f.__mode.__bits.__write = 1;
+  f.fd = 1; f.o_base = f.o_ptr = ob2; f.o_cnt = sizeof ob2;
+  flushes = 0;
+  CHECK (fwrite ("ab\n", 1, 3, &f) == 3 && flushes == 1);
 
   printf ("stdio: %d checks, %d failed\n", checks, failures);
   return failures != 0;

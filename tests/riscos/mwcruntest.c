@@ -23,6 +23,11 @@
                4 KB pieces, and fwrites one in 4 KB pieces: the data and
                ftell are right, and the SWIs forwarded to core 0 are
                counted (about 16 per MB with 64 KB buffers).
+     mallocs   (P36) 4 aux threads each make 100,000 malloc/free pairs, as
+               against one thread doing one share: prints the slowdown per
+               pair and the futex sleeps (the big lock).
+     lines     (P35) this thread writes 20,000 text lines with fprintf to a
+               file (64 KB buffer): prints the time; checks the file.
      slotgrow  an aux thread mallocs and fills 24 MB in 64 KB blocks, so
                the heap grows the wimpslot from the worker (riscos-mesa's
                GL thread, 3 Dec: a translation fault in sysmalloc).  Run
@@ -797,6 +802,137 @@ stdio_mode (void)
   return bad != 0;
 }
 
+/* ---- mallocs: malloc/free from several aux threads at once (P36) ----- */
+
+static unsigned int
+mwc_stat (int word)
+{
+  int num;
+  unsigned int buf[128];
+  if (!mwc || _swix (OS_SWINumberFromString, _IN(1) | _OUT(0), "MWC_ReadStats", &num))
+    return 0;
+  if (_swix (num | (1 << 17), _INR(0,1), buf, sizeof buf))
+    return 0;
+  return buf[word];
+}
+
+#define MALLOC_PAIRS 100000
+
+static int malloc_work;		/* busy loops between pairs */
+static volatile unsigned int malloc_sink;
+
+static void *
+malloc_worker (void *arg)
+{
+  unsigned int seed = (unsigned int) (long) arg;
+  void *keep[16] = { 0 };
+  long bad = 0;
+  for (int i = 0; i < MALLOC_PAIRS; i++)
+    {
+      seed = seed * 1103515245 + 12345;
+      if (malloc_work < 0)
+	{
+	  unsigned int y = seed;
+	  for (int w = 0; w < -malloc_work; w++)
+	    y = y * 69069 + 1;
+	  malloc_sink += y;
+	  continue;
+	}
+      size_t n = 16 + ((seed >> 16) & 255);
+      int k = (seed >> 8) & 15;
+      free (keep[k]);
+      keep[k] = malloc (n);
+      if (keep[k] == NULL)
+	bad++;
+      else
+	((char *) keep[k])[0] = (char) i;
+      unsigned int x = seed;
+      for (int w = 0; w < malloc_work; w++)
+	x = x * 69069 + 1;
+      malloc_sink += x;
+    }
+  for (int k = 0; k < 16; k++)
+    free (keep[k]);
+  if (tp () == NULL)
+    bad += 1000000;		/* not on another core */
+  return (void *) bad;
+}
+
+static int
+mallocs_mode (int work)
+{
+  pthread_t t[4];
+  void *r;
+  long bad = 0;
+  malloc_work = work;
+  long long t0 = now_ns ();
+  make (&t[0], malloc_worker, (void *) 1L);
+  pthread_join (t[0], &r);
+  bad += (long) r;
+  long long one = now_ns () - t0;
+  unsigned int f0 = mwc_stat (10);
+  t0 = now_ns ();
+  for (int i = 0; i < 4; i++)
+    make (&t[i], malloc_worker, (void *) (long) (i + 2));
+  for (int i = 0; i < 4; i++)
+    {
+      pthread_join (t[i], &r);
+      bad += (long) r;
+    }
+  long long four = now_ns () - t0;
+  unsigned int f1 = mwc_stat (10);
+  printf ("mallocs (%d loops between): %d pairs: 1 aux thread %lld ms; 4 at once %lld ms "
+	  "(%.2f of the one-thread time; 1.0 = no slower per pair); futex sleeps %u\n",
+	  work, MALLOC_PAIRS, one / 1000000, four / 1000000,
+	  one ? (double) four / one : 0.0, f1 - f0);
+  if (bad >= 1000000)
+    printf ("(some threads ran on this core: %ld)\n", bad / 1000000);
+  /* The same loops with no malloc, to show what the cores give.  */
+  malloc_work = -work;
+  t0 = now_ns ();
+  for (int i = 0; i < 4; i++)
+    make (&t[i], malloc_worker, (void *) (long) (i + 2));
+  for (int i = 0; i < 4; i++)
+    pthread_join (t[i], &r);
+  printf ("mallocs: the 4 threads with the work loops only: %lld ms\n", (now_ns () - t0) / 1000000);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
+/* ---- lines: line-by-line text output to a file (P35) ----------------- */
+
+static int
+lines_mode (void)
+{
+  long long t0 = now_ns ();
+  FILE *f = fopen (STDIO_FILE, "w");
+  if (f == NULL)
+    {
+      printf ("FAIL: fopen\n");
+      return 1;
+    }
+  for (int i = 0; i < 20000; i++)
+    fprintf (f, "%d %d %d\n", i, i * 3, i * 7);
+  fclose (f);
+  long long w = now_ns () - t0;
+  f = fopen (STDIO_FILE, "r");
+  int bad = f == NULL;
+  for (int i = 0; f && i < 20000; i++)
+    {
+      int a, b, c;
+      if (fscanf (f, "%d %d %d", &a, &b, &c) != 3 || a != i || b != i * 3 || c != i * 7)
+	{
+	  bad++;
+	  break;
+	}
+    }
+  if (f)
+    fclose (f);
+  remove (STDIO_FILE);
+  printf ("lines: 20000 lines with fprintf: %lld ms\n%s\n", w / 1000000, bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -819,6 +955,10 @@ main (int argc, char **argv)
   pthread_t t[8];
   void *r;
 
+  if (strcmp (mode, "lines") == 0)
+    return lines_mode ();
+  if (strncmp (mode, "mallocs", 7) == 0)
+    return mallocs_mode (atoi (mode + 7));
   if (strcmp (mode, "stdio") == 0)
     return stdio_mode ();
   if (strcmp (mode, "slotgrow") == 0)
