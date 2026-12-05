@@ -1968,6 +1968,43 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - **rc27's full run** therefore did the dynamic-area runs and the rest of the set separately, and left out the traced `stg2test` runs after them. The traced `stg2test` runs passed on their own.
 - **Passed to Multicore** for MWC 0.35.
 
+### P39. A small malloc cache for each thread on another core (`stdlib/alloc.c`, `pthread/mwcrun.c`, `pthread/newnode.c`, `incl-local/pthread.h`, `incl-local/internal/mwc.h`) - commit `020eaa1`
+
+**Problem.** malloc's lock is UnixLib's big lock, so with several aux threads calling malloc and free, every call waited for the others.
+- **After P36**, the waits spin instead of sleeping, but the lock still serializes the calls.
+- **CuraEngine's slicing loop on rc26** (5 Dec) took 4–5 times as long per allocation with 4 threads as with 1, so it couldn't scale past about 1.3 times.
+
+**Change** (as glibc's tcache):
+- **`free` on an aux thread** of a small block (a chunk of up to 520 bytes) keeps it in the thread's own cache, up to 16 of each size.
+- **`malloc` of that size** on the same thread takes one back, without the lock.
+- **A malloc that finds none** takes the lock as before, and also takes up to 4 more blocks of the size for the cache.
+- **What doesn't change:**
+  - To dlmalloc, a cached block is still in use, so any thread may free or realloc a block from any other.
+  - Only the thread itself touches its cache, so the cache needs no lock.
+  - calloc, realloc and memalign go through the locked path as before.
+  - Threads on core 0, and programs without MWC, don't use the cache.
+- **The cache is made** on the thread's first locked malloc. **It goes back to the heap** when the thread's node is freed (`aux_free`).
+- **`UnixLib$MallocCache` set to `0`** turns it off.
+- **`struct __pthread_thread`** has a new internal field, `mwc_tcache`, at the end.
+
+**Verification.** Pi 4, MWC 0.36:
+- **`mwcruntest tcache`** (new):
+  - 4 aux threads, 3 rounds of new threads;
+  - mallocs of 1–600 bytes, callocs checked for zeros, reallocs, and blocks passed to another thread to check and free;
+  - every block's contents checked;
+  - 0 wrong, three times, and with the cache off.
+  - **A first version** indexed past the cache for requests of 513–519 bytes (chunk 528): `tcache` and `mwcruntest 99` faulted. This was fixed before release.
+- **`mwcruntest mallocs<N>`:** 100,000 malloc/free pairs per thread, 4 threads.
+
+  | loops between | rc27, 4 threads | P39, 4 threads | the work alone |
+  |---|---|---|---|
+  | 0 | 181 ms, 85 futex sleeps | 5 ms, 1 | — |
+  | 100 | 197 ms, 98 | 39 ms, 0 | 34 ms |
+  | 400 | 196 ms, 64 | 139 ms, 1 | 134 ms |
+
+  With the cache off, the mallocs100 run matches rc27 (196 ms).
+- **The rest of the set:** the same results as rc27 (run as in P38, with the traced `stg2test` runs first, on a fresh boot).
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

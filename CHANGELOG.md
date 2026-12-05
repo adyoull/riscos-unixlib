@@ -5,6 +5,15 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc28 (2026-12-05, pre-release, tag v5.0.3.13-rc28)
+
+5.0.3.13-rc27 plus P39. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded: `Stage2`, `UpCall6`, `MWCModes` (with the new `tcache` case), the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` give the same results as rc27.
+
+- **Threads on other cores (MWC) now keep small freed blocks in a cache of their own** and reuse them without the library lock (P39).
+  - **The gain:** 4 threads doing malloc/free with a little work between went from 197 ms to 39 ms (the work alone takes 34 ms).
+  - **What's unchanged:** core-0 threads and programs without MWC.
+  - **`UnixLib$MallocCache` set to `0`** turns it off.
+
 ## 5.0.3.13-rc27 (2026-12-05, pre-release, tag v5.0.3.13-rc27)
 
 5.0.3.13-rc26 plus P37 and P38. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.35 loaded: `Stage2`, `UpCall6`, `MWCModes` (with the new `bigblock` cases), the fork and exit tests, `MWCRun`, `MWCStack`, `MWCAsk`, `ErrnoLoc`, `LockKeys`, `Preempt` and `FirstTouch` give the same results as rc26.
