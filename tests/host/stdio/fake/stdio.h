@@ -11,7 +11,9 @@ typedef struct
   int __error, __eof, __pushedback, __pushedi_cnt, __pushedchar;
   int __string_istream, __linebuf, fd;
   unsigned char *i_base, *i_ptr, *o_base, *o_ptr;
-  size_t i_cnt, o_cnt;
+  int i_cnt;
+  size_t o_cnt;
+  size_t __bufsize;
   off_t __offset;
 } FILE;
 size_t fread (void *, size_t, size_t, FILE *);

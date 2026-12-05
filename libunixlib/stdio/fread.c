@@ -72,7 +72,37 @@ fread (void *data, size_t size, size_t count, FILE *stream)
     }
   else
     {
-      while (to_read)
+      /* 2026 (P34): a read-only buffered stream refills its buffer for a
+	 request smaller than the buffer, as glibc does, instead of reading
+	 just that much from the file: one read () per buffer, not one per
+	 fread ().  libjpeg's 4 KB freads and libpng's 4 to 8 byte ones each
+	 made an OS_GBPB, which from a thread on another core (MWC) is a
+	 forwarded SWI (Multicore, after Lumen's MWC stage 1, 5 Dec).  Not
+	 for read/write streams: fgetpos () there doesn't count what is left
+	 in the read buffer.  */
+      while (to_read && stream->i_base != NULL && stream->__bufsize > 0
+	     && to_read < stream->__bufsize && !stream->__mode.__bits.__write)
+	{
+	  ssize_t got = read (stream->fd, stream->i_base, stream->__bufsize);
+	  if (got <= 0)
+	    {
+	      if (got == 0)
+		stream->__eof = 1;
+	      else
+		stream->__error = 1;
+	      stream->i_cnt = 0;
+	      stream->i_ptr = stream->i_base;
+	      break;
+	    }
+	  stream->__offset += got;
+	  size_t bytes = (to_read > (size_t) got) ? (size_t) got : to_read;
+	  memcpy (data, stream->i_base, bytes);
+	  data = (void *)((char *)data + bytes);
+	  stream->i_ptr = stream->i_base + bytes;
+	  stream->i_cnt = got - bytes;
+	  to_read -= bytes;
+	}
+      while (to_read && !stream->__eof && !stream->__error)
 	{
 	  /* Read the rest of the data straight from the file.  */
 	  ssize_t bytes = read (stream->fd, data, to_read);

@@ -19,6 +19,10 @@
                with nothing to read) and a failing open, on an aux thread
                and here: each must give -1 and its errno (EWOULDBLOCK,
                ENOENT), never errno 0 (Strada's stage 2, 3 Dec).
+     stdio     (P34) an aux thread freads a 1 MB file in 8-byte and in
+               4 KB pieces, and fwrites one in 4 KB pieces: the data and
+               ftell are right, and the SWIs forwarded to core 0 are
+               counted (about 16 per MB with 64 KB buffers).
      slotgrow  an aux thread mallocs and fills 24 MB in 64 KB blocks, so
                the heap grows the wimpslot from the worker (riscos-mesa's
                GL thread, 3 Dec: a translation fault in sysmalloc).  Run
@@ -690,6 +694,109 @@ slot_grower (void *arg)
   return (void *) (long) blocks;
 }
 
+/* ---- stdio: buffered reads and writes from an aux thread (P34) -------- */
+
+#define STDIO_FILE "<Wimp$ScrapDir>.mwcstdio"
+#define STDIO_SIZE (1 << 20)
+
+static unsigned int
+fwd_swis (void)
+{
+  /* MWC_ReadStats (level 2): word 13, SWIs sent to core 0.  */
+  int num;
+  unsigned int buf[128];
+  if (!mwc || _swix (OS_SWINumberFromString, _IN(1) | _OUT(0), "MWC_ReadStats", &num))
+    return 0;
+  if (_swix (num | (1 << 17), _INR(0,1), buf, sizeof buf))
+    return 0;
+  return buf[13];
+}
+
+static unsigned char stdio_pat (long i) { return (unsigned char) (i * 7 + (i >> 9)); }
+
+static void *
+stdio_worker (void *arg)
+{
+  int piece = (int) (long) arg;
+  long bad = 0;
+  FILE *f = fopen (STDIO_FILE, "rb");
+  if (f == NULL)
+    return (void *) -1L;
+  unsigned char b[4096];
+  long pos = 0;
+  while (pos < STDIO_SIZE)
+    {
+      size_t n = fread (b, 1, piece, f);
+      if (n != (size_t) piece)
+	{
+	  bad++;
+	  break;
+	}
+      for (int i = 0; i < piece; i++)
+	if (b[i] != stdio_pat (pos + i))
+	  bad++;
+      pos += piece;
+      if ((pos & 0xFFFF) == 0 && ftell (f) != pos)
+	bad++;
+    }
+  if (fread (b, 1, 1, f) != 0 || !feof (f))
+    bad++;
+  fclose (f);
+  return (void *) bad;
+}
+
+static void *
+stdio_writer (void *arg)
+{
+  (void) arg;
+  FILE *f = fopen (STDIO_FILE, "wb");
+  if (f == NULL)
+    return (void *) -1L;
+  unsigned char b[4096];
+  long bad = 0;
+  for (long pos = 0; pos < STDIO_SIZE; pos += sizeof b)
+    {
+      for (int i = 0; i < (int) sizeof b; i++)
+	b[i] = stdio_pat (pos + i);
+      if (fwrite (b, 1, sizeof b, f) != sizeof b)
+	bad++;
+    }
+  if (fclose (f) != 0)
+    bad++;
+  return (void *) bad;
+}
+
+static int
+stdio_mode (void)
+{
+  pthread_t t;
+  void *r;
+  int bad = 0;
+  unsigned int s0 = fwd_swis ();
+  long long t0 = now_ns ();
+  make (&t, stdio_writer, NULL);
+  pthread_join (t, &r);
+  unsigned int s1 = fwd_swis ();
+  printf ("stdio: aux thread wrote 1 MB in 4 KB fwrites: %lld ms, %u SWIs to core 0, %ld wrong\n",
+	  (now_ns () - t0) / 1000000, s1 - s0, (long) r);
+  bad += (long) r != 0;
+  int pieces[2] = { 4096, 8 };
+  for (int k = 0; k < 2; k++)
+    {
+      s0 = fwd_swis ();
+      t0 = now_ns ();
+      make (&t, stdio_worker, (void *) (long) pieces[k]);
+      pthread_join (t, &r);
+      s1 = fwd_swis ();
+      printf ("stdio: aux thread read 1 MB in %d-byte freads: %lld ms, %u SWIs to core 0, %ld wrong\n",
+	      pieces[k], (now_ns () - t0) / 1000000, s1 - s0, (long) r);
+      bad += (long) r != 0;
+    }
+  remove (STDIO_FILE);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -712,6 +819,8 @@ main (int argc, char **argv)
   pthread_t t[8];
   void *r;
 
+  if (strcmp (mode, "stdio") == 0)
+    return stdio_mode ();
   if (strcmp (mode, "slotgrow") == 0)
     {
       make (&t[0], slot_grower, NULL);

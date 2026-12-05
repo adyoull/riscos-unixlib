@@ -11,6 +11,8 @@
 |            another; core 0 sleeps in 50 ms ones. Must print PASS.
 |  sockerr:  failing socket calls and open on aux threads give errno
 |            EWOULDBLOCK and ENOENT, never 0 (Strada stage 2, 3 Dec).
+|  stdio:    1 MB read and written with fread/fwrite from an aux thread;
+|            prints the SWIs forwarded to core 0. Must print PASS.
 |  slotgrow: an aux thread's mallocs grow the wimpslot (24 MB in 64 KB
 |            blocks). Must print PASS (before rc19, a data abort).
 |  suspend:  pthread_suspend_thread on threads on other cores (MWC 0.08,
@@ -32,6 +34,7 @@ Run <UST$Dir>.mwcruntest timedms
 Run <UST$Dir>.mwcruntest suspend
 Run <UST$Dir>.mwcruntest sockerr
 Run <UST$Dir>.mwcruntest slotgrow
+Run <UST$Dir>.mwcruntest stdio
 Run <UST$Dir>.mwcruntest auxexit
 Echo auxexit ended
 Run <UST$Dir>.mwcruntest fault
