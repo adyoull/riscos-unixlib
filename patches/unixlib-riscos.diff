@@ -1806,10 +1806,10 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..42eefea 100644
+index eed3e61..8835f55 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-@@ -102,16 +102,104 @@ struct __pthread_thread
+@@ -102,16 +102,108 @@ struct __pthread_thread
    /* Is the thread suspended.  */
    unsigned int suspended : 1;
  
@@ -1882,6 +1882,10 @@ index eed3e61..42eefea 100644
  
  extern pthread_t __pthread_running_thread; /* Currently running thread */
  
++/* 2026 (P41): the core-0 thread running exit (), from the start of the
++   exit, or NULL.  The switcher doesn't preempt it (unix/unix.c).  */
++extern struct __pthread_thread *__ul_exit_thread;
++
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__) \
 +    && !defined(__UL_RAW_RUNNING_THREAD)
 +/* 2026 (P17): library code reads "the running thread" through this, so a
@@ -1914,7 +1918,7 @@ index eed3e61..42eefea 100644
  /* Print lots of general debugging info */
  /*#define PTHREAD_DEBUG*/
  /* Print debug info for the context switcher */
-@@ -180,10 +268,55 @@ struct __pthread_callevery_block
+@@ -180,10 +272,55 @@ struct __pthread_callevery_block
    volatile int pthread_callback_semaphore; /* Prevent a callback being set
      whilst servicing another callback.  */
    char filter_name[20];
@@ -1970,7 +1974,7 @@ index eed3e61..42eefea 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -216,6 +349,11 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -216,6 +353,11 @@ extern stack_t __pthread_new_stack (pthread_t node);
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
  
@@ -4780,7 +4784,7 @@ index dc80526..ecaf435 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..ead018c 100644
+index 4343190..a91d325 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -2,6 +2,9 @@
@@ -4826,7 +4830,7 @@ index 4343190..ead018c 100644
  
    /* Free the node if it is detached.  If it is not detached, then we
       cannot do anything until another thread joins with it.  */
-@@ -89,8 +104,27 @@ __pthread_context_switch (void)
+@@ -89,8 +104,38 @@ __pthread_context_switch (void)
    __pthread_running_thread->thread_errno = errno;
  #endif
  
@@ -4838,6 +4842,17 @@ index 4343190..ead018c 100644
 +    if ((++switches & 63) == 0)
 +      __pthread_ticker_recheck ();
 +  }
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P41): not away from a thread running exit () that can go on
++     (unix/unix.c); a wait still lets the others run.  */
++  {
++    pthread_t x = __ul_exit_thread;
++    if (x != NULL && x == __pthread_running_thread
++	&& x->state == STATE_RUNNING && !x->suspended)
++      return;
++  }
++#endif
 +
    pthread_t next = __pthread_running_thread->next;
  
@@ -4854,7 +4869,7 @@ index 4343190..ead018c 100644
    /* Loop around the list looking for a thread that is running.  */
    int iter = 0;
    do
-@@ -113,7 +147,9 @@ __pthread_context_switch (void)
+@@ -113,7 +158,9 @@ __pthread_context_switch (void)
        next = __pthread_running_thread->next;
  
        /* Free up any idle threads that are found */
@@ -4865,7 +4880,7 @@ index 4343190..ead018c 100644
          {
            if (__pthread_thread_list->state == STATE_IDLE)
              {
-@@ -130,16 +166,34 @@ __pthread_context_switch (void)
+@@ -130,16 +177,34 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -4902,7 +4917,7 @@ index 4343190..ead018c 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +211,9 @@ __pthread_context_switch (void)
+@@ -157,6 +222,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -4912,7 +4927,7 @@ index 4343190..ead018c 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,7 +222,14 @@ __pthread_context_switch (void)
+@@ -165,7 +233,14 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -12301,7 +12316,7 @@ index 7bb9f46..d41061e 100644
  			}
  			nread += p - buf;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..f3e18b3 100644
+index 46a40ba..116e309 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -1300,6 +1300,21 @@ void     public_mSTATs(void);
@@ -12441,7 +12456,7 @@ index 46a40ba..f3e18b3 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +3964,169 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +3964,215 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -12463,7 +12478,7 @@ index 46a40ba..f3e18b3 100644
 +   slicing loop (5 Dec) spent 4-5 times as long per allocation with 4
 +   threads as with 1, and couldn't scale past about 1.3 times.  Now an
 +   aux thread's free of a small block (a chunk of up to TC_MAX_CHUNK
-+   bytes) keeps it in the thread's own cache, up to TC_COUNT of each
++   bytes; P40: and larger ones, below) keeps it in the thread's own cache, up to TC_COUNT of each
 +   size, and its malloc of that size takes one back, without the lock.
 +   A malloc that finds none takes the lock as before, and also takes a
 +   few more blocks of the size for the cache (TC_REFILL).
@@ -12484,10 +12499,29 @@ index 46a40ba..f3e18b3 100644
 +#define TC_COUNT 16
 +#define TC_REFILL 4
 +
++/* 2026 (P40): and larger blocks, requests of up to 16 KB, in classes a
++   quarter of a power of two apart (chunk sizes, so 8 more than the round
++   request sizes std::vector growth tends to ask for).  A freed block goes
++   in the largest class it can hold, and a request takes from the
++   smallest class that holds it, so a block may be up to a class larger
++   than asked for.  Fewer of each are kept.  CuraEngine (5 Dec): 6.7% of
++   its slicing loop's allocations were over 512 bytes, each a trip
++   through the lock for the malloc and another for the free.  */
++#define TC_LBINS 20
++#define TC_LCOUNT 4
++static const unsigned short tc_lbound[TC_LBINS] =
++{
++  640 + 8, 768 + 8, 896 + 8, 1024 + 8, 1280 + 8, 1536 + 8, 1792 + 8,
++  2048 + 8, 2560 + 8, 3072 + 8, 3584 + 8, 4096 + 8, 5120 + 8, 6144 + 8,
++  7168 + 8, 8192 + 8, 10240 + 8, 12288 + 8, 14336 + 8, 16384 + 8
++};
++#define TC_LMAX_CHUNK (16384 + 8)
++#define TC_LMAX_REQ 16384
++
 +struct __ul_tcache
 +{
-+  void *head[TC_BINS];
-+  unsigned char count[TC_BINS];
++  void *head[TC_BINS + TC_LBINS];
++  unsigned char count[TC_BINS + TC_LBINS];
 +};
 +
 +static int tc_state;		/* 0 not read, 1 off, 2 on */
@@ -12504,12 +12538,22 @@ index 46a40ba..f3e18b3 100644
 +static __inline void *
 +tc_get (struct __ul_tcache *tc, size_t bytes)
 +{
-+  if (tc == NULL || bytes >= TC_MAX_CHUNK)
++  if (tc == NULL || bytes > TC_LMAX_REQ)
 +    return NULL;
 +  CHUNK_SIZE_T nb = request2size (bytes);
-+  if (nb > TC_MAX_CHUNK)
-+    return NULL;
-+  unsigned int idx = (nb - MINSIZE) / MALLOC_ALIGNMENT;
++  unsigned int idx;
++  if (nb <= TC_MAX_CHUNK)
++    idx = (nb - MINSIZE) / MALLOC_ALIGNMENT;
++  else
++    {
++      /* (P40) The smallest class whose blocks are all big enough.  */
++      unsigned int k = 0;
++      while (k < TC_LBINS && tc_lbound[k] < nb)
++	k++;
++      if (k == TC_LBINS)
++	return NULL;
++      idx = TC_BINS + k;
++    }
 +  void *m = tc->head[idx];
 +  if (m != NULL)
 +    {
@@ -12527,10 +12571,27 @@ index 46a40ba..f3e18b3 100644
 +  if (tc == NULL || chunk_is_mmapped (p))
 +    return 0;
 +  CHUNK_SIZE_T size = chunksize (p);
-+  if (size < MINSIZE || size > TC_MAX_CHUNK)
++  unsigned int idx, limit;
++  if (size < MINSIZE)
 +    return 0;
-+  unsigned int idx = (size - MINSIZE) / MALLOC_ALIGNMENT;
-+  if (tc->count[idx] >= TC_COUNT)
++  if (size <= TC_MAX_CHUNK)
++    {
++      idx = (size - MINSIZE) / MALLOC_ALIGNMENT;
++      limit = TC_COUNT;
++    }
++  else
++    {
++      /* (P40) The largest class it can serve.  Not blocks much bigger
++	 than the last class (dlmalloc may give a few bytes more).  */
++      if (size < tc_lbound[0] || size > TC_LMAX_CHUNK + 64)
++	return 0;
++      unsigned int k = TC_LBINS - 1;
++      while (tc_lbound[k] > size)
++	k--;
++      idx = TC_BINS + k;
++      limit = TC_LCOUNT;
++    }
++  if (tc->count[idx] >= limit)
 +    return 0;
 +  *(void **) mem = tc->head[idx];
 +  tc->head[idx] = mem;
@@ -12598,7 +12659,7 @@ index 46a40ba..f3e18b3 100644
 +  if (tc == NULL)
 +    return;
 +  t->mwc_tcache = NULL;
-+  for (int i = 0; i < TC_BINS; i++)
++  for (int i = 0; i < TC_BINS + TC_LBINS; i++)
 +    for (void *m = tc->head[i]; m != NULL; )
 +      {
 +	void *next = *(void **) m;
@@ -12611,7 +12672,7 @@ index 46a40ba..f3e18b3 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4139,25 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4185,25 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -12637,7 +12698,7 @@ index 46a40ba..f3e18b3 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4171,15 @@ void __free (void *ptr)
+@@ -3930,6 +4217,15 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -18080,7 +18141,7 @@ index 9fe830b..b11c820 100644
      return __set_errno (EINVAL);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..f24bc58 100644
+index 7f47f19..e6af9b0 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -24,6 +24,9 @@
@@ -18093,7 +18154,7 @@ index 7f47f19..f24bc58 100644
  #include <internal/machine-gmon.h>
  #include <pthread.h>
  
-@@ -45,8 +48,64 @@ static void convert_command_line (struct proc *process, const char *cli,
+@@ -45,8 +48,65 @@ static void convert_command_line (struct proc *process, const char *cli,
  
  static void __badr (void) __attribute__ ((__noreturn__));
  
@@ -18104,6 +18165,7 @@ index 7f47f19..f24bc58 100644
 +static int exit_heap_gone, exit_agains;
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +volatile int __ul_exit_begun;	/* (P31) */
++struct __pthread_thread *__ul_exit_thread;	/* (P41) */
 +unsigned int __ul_exit_munmaps, __ul_exit_munmap_bytes;
 +#endif
 +
@@ -18158,7 +18220,7 @@ index 7f47f19..f24bc58 100644
  
  static struct proc ___u;
  struct proc *__u = &___u;	/* current process */
-@@ -114,7 +173,23 @@ __free_process (struct __sul_process *process)
+@@ -114,7 +174,23 @@ __free_process (struct __sul_process *process)
  
  	  file_desc = (struct __unixlib_fd *)((char *)(process->file_descriptors) + i * process->fdsize);
  	  if (file_desc->devicehandle)
@@ -18183,7 +18245,7 @@ index 7f47f19..f24bc58 100644
  	}
  
        sulproc->sul_free (sulproc->pid, process->file_descriptors);
-@@ -336,12 +411,48 @@ __unixinit (void)
+@@ -336,12 +412,65 @@ __unixinit (void)
  void
  exit (int status)
  {
@@ -18192,6 +18254,23 @@ index 7f47f19..f24bc58 100644
 +  /* 2026 (P17): on another core, core 0 ends the program.  */
 +  __ul_mwc_exit_if_aux (1, status);
 +  __ul_exit_begun = 1;		/* (P31) */
++  /* 2026 (P41): from here on the thread ticker doesn't take this core
++     away from the exit to run another thread of the program, which
++     still happens when this thread waits (a join, a mutex, a condition)
++     as before.  An atexit handler that closes the Wimp task (riscos-gtk's
++     does) could otherwise be preempted by a Wimp pump thread whose next
++     Wimp_Poll, no longer a task's, never returns: the program stopped
++     part-way through its exit with its files open, the desktop carrying
++     on (stg2test exitfn, 5 Dec; seen from the trace mid-write and from
++     MWCUpTrace).  UnixLib$ExitPin set to 0 keeps the old behaviour.  */
++  {
++    char v[4];
++    int len = 0;
++    if (!(_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$ExitPin",
++		 v, sizeof (v) - 1, 0, 3, &len) == NULL
++	  && len == 1 && v[0] == '0'))
++      __ul_exit_thread = __pthread_running_thread;
++  }
 +  /* 2026 (P24): with UnixLib$MWCTrace set, each step of the exit is
 +     traced (core 0 only; nothing otherwise), to place a program that
 +     stops while exiting.  */
@@ -18232,7 +18311,7 @@ index 7f47f19..f24bc58 100644
  
    _Exit (status);
  }
-@@ -351,27 +462,124 @@ exit (int status)
+@@ -351,27 +480,124 @@ exit (int status)
  void
  _Exit (int status)
  {
@@ -18363,7 +18442,7 @@ index 7f47f19..f24bc58 100644
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -381,11 +589,10 @@ _exit (int return_code)
+@@ -381,11 +607,10 @@ _exit (int return_code)
    /* Interval timers must be stopped.  */
    __stop_itimers ();
  
@@ -18376,7 +18455,7 @@ index 7f47f19..f24bc58 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +630,10 @@ _exit (int return_code)
+@@ -423,6 +648,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -18387,7 +18466,7 @@ index 7f47f19..f24bc58 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -434,9 +645,34 @@ _exit (int return_code)
+@@ -434,9 +663,34 @@ _exit (int return_code)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
    __free_process (sulproc);
