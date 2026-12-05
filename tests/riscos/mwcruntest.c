@@ -23,6 +23,10 @@
                4 KB pieces, and fwrites one in 4 KB pieces: the data and
                ftell are right, and the SWIs forwarded to core 0 are
                counted (about 16 per MB with 64 KB buffers).
+     bursts    (P43) 4 aux threads each, 50 times, malloc 2,000 blocks of
+               8 bytes to 4 KB, check them, and free them all: a burst of
+               frees as CuraEngine's layers make.  Prints the time; run with
+               and without UnixLib$MallocCache 0, and with UnixLib$LockStats.
      mallocsv  (P40) as mallocs, with sizes doubling from 24 bytes to 12 KB
                as growing vectors ask for.
      mallocs   (P36) 4 aux threads each make 100,000 malloc/free pairs, as
@@ -1250,6 +1254,69 @@ tcache_mode (void)
   return tc_bad != 0;
 }
 
+/* ---- (P43) bursts of frees ------------------------------------------- */
+
+#define BURST_BLOCKS 2000
+static volatile int burst_bad;
+
+static void *
+burst_worker (void *arg)
+{
+  unsigned int r = 777 + (unsigned int) (intptr_t) arg * 9173;
+  unsigned char **b = malloc (BURST_BLOCKS * sizeof (*b));
+  int bad = 0;
+  if (b == NULL)
+    {
+      __atomic_fetch_add (&burst_bad, 1, __ATOMIC_SEQ_CST);
+      return NULL;
+    }
+  for (int round = 0; round < 50; round++)
+    {
+      for (int i = 0; i < BURST_BLOCKS; i++)
+	{
+	  r = r * 1103515245 + 12345;
+	  size_t n = (r & 3) ? 8 + ((r >> 8) % 120) : (size_t) 24 << ((r >> 16) % 8);
+	  b[i] = malloc (n);
+	  if (b[i] == NULL)
+	    {
+	      bad++;
+	      continue;
+	    }
+	  b[i][0] = (unsigned char) i;
+	  b[i][n - 1] = (unsigned char) (i >> 3);
+	  b[i][1 < n ? 1 : 0] = (unsigned char) i;
+	}
+      for (int i = 0; i < BURST_BLOCKS; i++)
+	if (b[i])
+	  {
+	    if (b[i][0] != (unsigned char) i)
+	      bad++;
+	    free (b[i]);
+	  }
+    }
+  free (b);
+  if (tp () == NULL && mwc)
+    bad += 1000;
+  __atomic_fetch_add (&burst_bad, bad, __ATOMIC_SEQ_CST);
+  return NULL;
+}
+
+static int
+bursts_mode (void)
+{
+  long long t0 = now_ns ();
+  pthread_t t[4];
+  for (int i = 0; i < 4; i++)
+    if (make (&t[i], burst_worker, (void *) (intptr_t) i) != 0)
+      burst_bad++;
+  for (int i = 0; i < 4; i++)
+    pthread_join (t[i], NULL);
+  printf ("bursts: 4 threads x 50 x %d blocks in %lld ms, %d wrong\n%s\n",
+	  BURST_BLOCKS, (now_ns () - t0) / 1000000, burst_bad,
+	  burst_bad ? "FAIL" : "PASS");
+  return burst_bad != 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1274,6 +1341,8 @@ main (int argc, char **argv)
 
   if (strcmp (mode, "lines") == 0)
     return lines_mode ();
+  if (strcmp (mode, "bursts") == 0)
+    return bursts_mode ();
   if (strcmp (mode, "tcache") == 0)
     return tcache_mode ();
   if (strcmp (mode, "bigblock") == 0)

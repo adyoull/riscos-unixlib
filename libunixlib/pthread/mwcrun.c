@@ -624,7 +624,7 @@ __ul_lock_stats_write (void)
       return;
   (void) _swix (OS_Args, _INR(0,1) | _OUT(2), 2, fh, &ext);
   char line[160], *p;
-  unsigned int tc[6];
+  unsigned int tc[7];
   __ul_tcache_stats (tc);
   p = line;
   for (const char *t = "lockstats: aux takings "; *t; t++) *p++ = *t;
@@ -636,11 +636,12 @@ __ul_lock_stats_write (void)
   *p++ = '\n';
   *p = '\0';
   ls_put (fh, &ext, line);
-  static const char *const tcn[6] = { "hits", "misses", "kept",
-				      "full", "too big", "mmapped" };
+  static const char *const tcn[7] = { "hits", "misses", "kept",
+				      "full", "too big", "mmapped",
+				      "given back" };
   p = line;
   for (const char *t = "malloc cache:"; *t; t++) *p++ = *t;
-  for (int i = 0; i < 6; i++)
+  for (int i = 0; i < 7; i++)
     {
       *p++ = ' ';
       for (const char *t = tcn[i]; *t; t++) *p++ = *t;
