@@ -18411,6 +18411,82 @@ index e6daacd..917ff22 100644
  
    struct __unixlib_fd *file_desc = getfd (fd);
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c b/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c
+index 6107ad9..0cffb65 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c
+@@ -16,6 +16,10 @@
+ #include <unixlib/local.h>
+ #include <unixlib/types.h>
+ #include <pthread.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  include <stdint.h>
++#  include <internal/mwc.h>
++#endif
+ 
+ /* #define DEBUG */
+ #ifdef DEBUG
+@@ -168,6 +172,11 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+ 
+   int zerotime = 0;
+   unsigned int end = 0, now = 0;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* (P44) An aux thread's sleep between checks: 1 ms, doubling to 10.  */
++  uint64_t aux_wait_ns = 1000000;
++  unsigned int last_clock = 0;
++#endif
+   if (timeout)
+     {
+       if (!timeout->tv_usec && !timeout->tv_sec)
+@@ -365,7 +374,11 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+       if (timeout)
+ 	{
+ 	  /* Difference will always be < 2^31  */
+-	  if (end < clock ())
++	  unsigned int t_now = clock ();
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	  last_clock = t_now;
++#endif
++	  if (end < t_now)
+ 	    {
+ #ifdef DEBUG
+ 	      __os_print ("Select timeout\n\r");
+@@ -395,7 +408,35 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+ 	}
+ 
+       __pthread_enable_ints();
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      /* 2026 (P44): on a thread on another core (MWC), sleep on this core
++	 between checks instead of yielding.  pthread_yield returns at
++	 once there when nothing else is waiting for the core, so each
++	 round's Socket_Select and clock read, both SWIs carried out on
++	 core 0, followed straight on: about 50,000 a second for as long as
++	 the wait lasted (Strada's web task, 6 Dec: its network task's
++	 start-up took 186 s instead of 1 s).  The sleep is a futex wait on
++	 this core, 1 ms at first, doubling to 10 ms while nothing is
++	 ready, and never past the timeout.  */
++      {
++	uint64_t ns = aux_wait_ns;
++	if (timeout && end >= last_clock)
++	  {
++	    uint64_t left = (uint64_t) (end - last_clock + 1) * 10000000;
++	    if (ns > left)
++	      ns = left;
++	  }
++	if (__ul_mwc_sleep_ns (ns))
++	  {
++	    if (aux_wait_ns < 10000000)
++	      aux_wait_ns *= 2;
++	  }
++	else
++	  pthread_yield ();
++      }
++#else
+       pthread_yield();
++#endif
+       __pthread_disable_ints();
+     }
+ 
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/ul_write.c b/gcc4/recipe/files/gcc/libunixlib/unix/ul_write.c
 index 9fe830b..b11c820 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/ul_write.c
