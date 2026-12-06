@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc33 (2026-12-06, pre-release, tag v5.0.3.13-rc33)
+
+5.0.3.13-rc32 plus P45. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded, the full set gives the same results as rc32.
+
+- **A thread on another core whose wait keeps failing to sleep no longer spins a core flat out** (P45). It yields, and after a while sleeps 1 ms at a time.
+- **`UnixLib$LockStats`'s file now also records how those waits ended,** with the first error, if any.
+
 ## 5.0.3.13-rc32 (2026-12-06, pre-release, tag v5.0.3.13-rc32)
 
 5.0.3.13-rc31 plus P44. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded, the full set gives the same results as rc31.

@@ -2115,6 +2115,26 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 
 - **The rest of the set:** the same results as rc31.
 
+### P45. `__pthread_block` backs off when FutexWait doesn't sleep, and counts why (`pthread/mwcrun.c`) - commit `00d7927`
+
+**Problem.** Strada (6 Dec, stage 2, rc31, MWC 0.36): GLib's "gmain" thread, an aux thread made by an aux thread, sat idle in GLib's poll.
+- **What it did:** it went round `__pthread_block` for good, 26.6 million slices in 50 s, keeping a worker core busy.
+- **The samples** alternated between just after `MWC_FutexWait` and just after `MWC_Yield`, i.e. the loop's `r < 0` ("shouldn't happen") path.
+- **Before:** results 1 (value differed) and 3 (word unreadable) went round again without even yielding.
+
+**Change.**
+- **A wait that doesn't sleep backs off:**
+  - after an error or an unreadable word, it yields;
+  - after 64 rounds in a row that didn't sleep, it yields;
+  - past 4,096 such rounds it also sleeps 1 ms with a deadline (`__ul_mwc_sleep_ns`).
+- **Recording:** the results are counted (woken, differed, unreadable, timed out, errors), and the first error's number and message are kept. They're written as a line in `UnixLib$LockStats`' file (P42).
+- **The cause isn't known yet:** MWC's FutexWait is documented never to set V. Multicore has been asked what SPSR a woken FutexWait returns with.
+
+**Verification.** Pi 4, MWC 0.36:
+- **`mwcruntest nestwait`** (new): an aux thread's child waits 1.5 s on a condition variable. It woke after 1,500 ms, with LockStats showing "woken 1 … errors 0". It didn't reproduce Strada's spin.
+- **`mwcruntest 99` with LockStats:** woken 3,304, differed 7, timed out 1, errors 0.
+- **The rest of the set:** the same results as rc32.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
