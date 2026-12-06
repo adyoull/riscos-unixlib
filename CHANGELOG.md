@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc35 (2026-12-06, pre-release, tag v5.0.3.13-rc35)
+
+5.0.3.13-rc34 plus P50 and P51. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.38 loaded, the full set gives the same results as rc34.
+
+- **Fixed: a timed condition wait on `CLOCK_MONOTONIC` could report a timeout a microsecond or so before its deadline** on core 0 under MWC 0.38 (P51).
+- **The flags are cleared before MWC's futex SWIs,** so an error can't be misread whatever MWC version is loaded (P50).
+
 ## 5.0.3.13-rc34 (2026-12-06, pre-release, tag v5.0.3.13-rc34)
 
 5.0.3.13-rc33 plus P46 to P49. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded, the full set gives the same results as rc33.

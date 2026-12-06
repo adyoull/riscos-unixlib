@@ -2186,6 +2186,37 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 
 **Verification.** The same results as rc33 (`99`'s clock stage, `timedms`, `walltime`).
 
+### P50. The flags are cleared before MWC's worker SWIs whose V UnixLib reads (`pthread/mwcrun.c`) - commit `932a059`
+
+**Problem.** Multicore (6 Dec, with Strada's `__pthread_block` spin):
+- **MWC's behaviour up to 0.37:** a SWI answered on the worker returned with the flags it was called with. Their test20 had `XMWC_Yield` come back with V still set 15 times in 15.
+- **The risk for UnixLib:** `futex_wait`/`futex_wake` read V after the SWI (`mvnvs r0, #0`). So a V left set by the code just before the SWI would have read as an error. MWC 0.38 clears V itself.
+
+**Change.** `futex_wait`, `futex_wait_err` (P45) and `futex_wake` clear the flags (`msr APSR_nzcvq, #0`) just before the SWI. That's correct whatever MWC version is loaded.
+
+**Verification.** Pi 4, MWC 0.38: the full set gives the same results as rc34.
+
+### P51. `pthread_cond_timedwait` never times out before its deadline on `CLOCK_MONOTONIC` (`pthread/cond.c`) - commit `542f50d`
+
+**Problem.**
+- **How the deadline is kept:** with MWC, a timed condition wait's deadline is kept in the counter's ticks (P20). Core 0's `CLOCK_MONOTONIC` (the HAL timer, interpolated) and the counter can differ by some parts per million.
+- **What showed it:** with MWC 0.38's quicker wakes, `mwcruntest timedms`' 50 ms waits on core 0 ended a microsecond early by the caller's clock (49,998–49,999 µs, 4 tries in 4). rc34's binary fails the same way under 0.38, and passed under 0.36 (50,005 µs).
+- **Why it matters:** POSIX doesn't allow a timed wait to report a timeout before its deadline.
+
+**Change.**
+- **When a wait times out on a `CLOCK_MONOTONIC` condition,** the clock is read again. A few microseconds short are waited out.
+- **More than 2 ms short:** it's reported as a spurious wakeup (0) rather than `ETIMEDOUT`, so the caller waits again for the rest.
+- **`CLOCK_REALTIME` isn't checked:** core 0 reads it only to the centisecond, so a check would hold short waits back by up to 10 ms.
+
+**Verification.** Pi 4, MWC 0.38, `timedms` four times each:
+
+| | 50 ms waits on core 0 |
+|---|---|
+| rc34 | 49,998–49,999 µs (fail) |
+| P51 | 50,001 µs |
+
+The 1 ms waits are unchanged (1,003–1,004 µs on core 0, 1,213–1,218 µs on another core). The full set gives the same results as rc34.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
