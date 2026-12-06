@@ -850,10 +850,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..53d853a
+index 0000000..4c26a50
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,187 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -988,6 +988,9 @@ index 0000000..53d853a
 +extern int __ul_mwc_monotonic_ns (uint64_t *ns);
 +extern int __ul_mwc_clock (clock_t *cs);
 +extern int __ul_mwc_sleep_ns (uint64_t ns);
++/* 2026 (P47): the time of day in ns since 1970 on an aux thread, from an
++   anchor; 0 on core 0 (read the clock as usual).  */
++extern int __ul_mwc_realtime_ns (int64_t *ns);
 +
 +/* P20: ABSTIME on CLOCK_ID as MWC counter ticks, for a condition wait's
 +   mwc_deadline; 0 while MWC isn't in use.  Whether THREAD's mwc_deadline
@@ -5899,10 +5902,10 @@ index 0000000..f5b1692
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..c7e1132
+index 0000000..57b7dc2
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2032 @@
+@@ -0,0 +1,2110 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -5953,6 +5956,8 @@ index 0000000..c7e1132
 +#include <internal/os.h>
 +#include <internal/unix.h>
 +#include <internal/mwc.h>
++#include <internal/local.h>
++#include <kernel.h>
 +#include <internal/identity.h>
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
@@ -6833,11 +6838,29 @@ index 0000000..c7e1132
 +/* -------------------------------------------------------------------- */
 +/* Time on aux threads.  */
 +
++/* 2026 (P49): counter ticks to nanoseconds by a multiply and shift, not
++   four 64-bit divides (Strada reads the monotonic clock thousands of
++   times a second on its workers).  tk_mul is 10^9 * 2^24 / freq,
++   rounded, made once (freq never changes); the error is a few parts in
++   10^9.  */
++static uint32_t tk_mul, tk_freq;
++
 +static uint64_t
 +ticks_to_ns (uint64_t d)
 +{
-+  uint64_t f = __ul_mwc.freq;
-+  return d / f * 1000000000ull + (d % f) * 1000000000ull / f;
++  uint32_t f = __ul_mwc.freq;
++  /* (A counter under 4 MHz would need a multiplier of more than 32
++     bits: divide then, as before.)  */
++  if (f < 4000000u)
++    return f ? d / f * 1000000000ull + (d % f) * 1000000000ull / f : 0;
++  if (tk_freq != f)
++    {
++      tk_mul = (uint32_t) (((1000000000ull << 24) + f / 2) / f);
++      tk_freq = f;
++    }
++  uint64_t m = tk_mul;
++  uint32_t lo = (uint32_t) d, hi = (uint32_t) (d >> 32);
++  return (((uint64_t) hi * m) << 8) + (((uint64_t) lo * m) >> 24);
 +}
 +
 +static uint64_t
@@ -6857,6 +6880,64 @@ index 0000000..c7e1132
 +  uint64_t c0 = ((uint64_t) rt.cnt0_hi << 32) | rt.cnt0_lo;
 +  uint64_t c = read_counter ();
 +  *ns = rt.mono0 + ticks_to_ns (c > c0 ? c - c0 : 0);
++  return 1;
++}
++
++/* 2026 (P47): the time of day (CLOCK_REALTIME, gettimeofday, time) on an
++   aux thread, in nanoseconds since 1970, without a SWI on core 0 for
++   every read: the counter's movement since an anchor, a reading of the
++   RISC OS clock (OS_Word 14) taken by an aux thread and kept for 10 s.
++   Each read used to be a SWI carried out on core 0, waiting for the
++   task's turn there: WebKit reads the time of day several times a frame
++   and for every timed wait (Strada, 6 Dec).  The anchor's two words are
++   published under a sequence count.  1 if done; 0 on core 0, or if the
++   clock can't be read.  */
++static volatile unsigned int rt_seq;
++static uint64_t rt_anchor_mono;
++static int64_t rt_anchor_unix;
++#define RT_ANCHOR_AGE 10000000000ull
++
++int
++__ul_mwc_realtime_ns (int64_t *out)
++{
++  uint64_t now;
++  if (!__ul_mwc_on || !__ul_mwc_monotonic_ns (&now))
++    return 0;
++  unsigned int s1 = __atomic_load_n (&rt_seq, __ATOMIC_ACQUIRE);
++  if ((s1 & 1) == 0)
++    {
++      uint64_t m = rt_anchor_mono;
++      int64_t u = rt_anchor_unix;
++      __atomic_thread_fence (__ATOMIC_ACQUIRE);
++      if (__atomic_load_n (&rt_seq, __ATOMIC_RELAXED) == s1 && m != 0
++	  && now >= m && now - m < RT_ANCHOR_AGE)
++	{
++	  *out = u + (int64_t) (now - m);
++	  return 1;
++	}
++    }
++  /* A new anchor: the clock as core 0 reads it, taken as at the middle of
++     the forwarded call.  */
++  unsigned int buf[2];
++  buf[0] = 3;
++  if (_kernel_osword (14, (int *) buf) < 0)
++    return 0;
++  uint64_t after;
++  if (!__ul_mwc_monotonic_ns (&after))
++    return 0;
++  int64_t u = __cvt_riscos_time_csec (((int64_t) (buf[1] & 0xFF) << 32)
++				      + buf[0]) * 10000000;
++  uint64_t m = now + (after - now) / 2;
++  unsigned int s = __atomic_load_n (&rt_seq, __ATOMIC_RELAXED);
++  if ((s & 1) == 0
++      && __atomic_compare_exchange_n (&rt_seq, &s, s + 1, 0,
++				      __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
++    {
++      rt_anchor_mono = m;
++      rt_anchor_unix = u;
++      __atomic_store_n (&rt_seq, s + 2, __ATOMIC_RELEASE);
++    }
++  *out = u + (int64_t) (after - m);
 +  return 1;
 +}
 +
@@ -12583,7 +12664,7 @@ index 7bb9f46..d41061e 100644
  			}
  			nread += p - buf;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..cc05253 100644
+index 46a40ba..2eb4384 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -1300,6 +1300,21 @@ void     public_mSTATs(void);
@@ -12723,7 +12804,7 @@ index 46a40ba..cc05253 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +3964,285 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +3964,296 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -12733,6 +12814,17 @@ index 46a40ba..cc05253 100644
 +void __ul_malloc_no_trim (void *state)
 +{
 +  ((mstate) state)->trim_threshold = (CHUNK_SIZE_T)(-1);
++  /* 2026 (P48): and grow the heap by at least 1 MB more than asked
++     (dlmalloc's top pad, 0 before): each growth is an
++     OS_ChangeDynamicArea, and from a thread on another core that's a SWI
++     carried out on core 0 with UnixLib's big lock held, every other
++     thread waiting (Strada, 6 Dec: the heap grew 32 KB at a time).  Not
++     trimmed, so it costs at most 1 MB of the heap's area.  Only with the
++     heap in a dynamic area: in the wimpslot, near its limit, a padded
++     growth could fail where the exact one fits.  */
++  if (__ul_global.dynamic_num != -1
++      && ((mstate) state)->top_pad < (1u << 20))
++    ((mstate) state)->top_pad = 1u << 20;
 +}
 +
 +
@@ -13009,7 +13101,7 @@ index 46a40ba..cc05253 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4255,39 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4266,39 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -13049,7 +13141,7 @@ index 46a40ba..cc05253 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4301,42 @@ void __free (void *ptr)
+@@ -3930,6 +4312,42 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -17064,7 +17156,7 @@ index 822f613..b322956 100644
  	  {
  	    res->tv_sec = 0;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c b/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
-index 9927105..b2cd23b 100644
+index 9927105..32b4464 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
 @@ -8,6 +8,269 @@
@@ -17337,7 +17429,28 @@ index 9927105..b2cd23b 100644
  int
  clock_gettime (clockid_t clk_id, struct timespec *tp)
  {
-@@ -39,11 +302,10 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
+@@ -18,6 +281,20 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
+     {
+       case CLOCK_REALTIME:
+         {
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	  int64_t rns;
++	  if (__ul_mwc_on && __ul_mwc_realtime_ns (&rns))	/* (P47) */
++	    {
++	      tp->tv_sec = (time_t) (rns / 1000000000);
++	      tp->tv_nsec = (long) (rns % 1000000000);
++	      if (tp->tv_nsec < 0)
++		{
++		  tp->tv_nsec += 1000000000;
++		  tp->tv_sec -= 1;
++		}
++	      break;
++	    }
++#endif
+ 	  unsigned int buf[2];
+ 	  buf[0] = 3;
+ 	  if (_kernel_osword (14, (int *)buf) < 0)
+@@ -39,11 +316,10 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
  
        case CLOCK_MONOTONIC:
  	{
@@ -17379,6 +17492,52 @@ index 7734c53..fccd80d 100644
    if ((err = SWI_OS_ReadMonotonicTime (&result)) != NULL)
      return __ul_seterr (err, ENOSYS);
    return result;
+diff --git a/gcc4/recipe/files/gcc/libunixlib/time/gettod.c b/gcc4/recipe/files/gcc/libunixlib/time/gettod.c
+index 03d77bb..3ddea40 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/time/gettod.c
++++ b/gcc4/recipe/files/gcc/libunixlib/time/gettod.c
+@@ -8,6 +8,10 @@
+ 
+ #include <internal/os.h>
+ #include <internal/local.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  include <stdint.h>
++#  include <internal/mwc.h>
++#endif
+ 
+ /* The `gettimeofday' function returns the current date and time in
+    the `struct timeval' structure indicated by TP.  Information about
+@@ -34,6 +38,20 @@ gettimeofday (struct timeval *tv, struct timezone *tz)
+   if (tv == NULL)
+     return __set_errno (EINVAL);
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  int64_t rns;
++  if (__ul_mwc_on && __ul_mwc_realtime_ns (&rns))	/* (P47) */
++    {
++      tv->tv_sec = (time_t) (rns / 1000000000);
++      tv->tv_usec = (suseconds_t) ((rns % 1000000000) / 1000);
++      if (tv->tv_usec < 0)
++	{
++	  tv->tv_usec += 1000000;
++	  tv->tv_sec -= 1;
++	}
++      goto tz;
++    }
++#endif
+   unsigned buf[2];
+   buf[0] = 3;
+   if (_kernel_osword (14, buf) < 0)
+@@ -51,6 +69,9 @@ gettimeofday (struct timeval *tv, struct timezone *tz)
+     }
+   tv->tv_usec *= 10000;
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++tz:
++#endif
+   if (tz != NULL)
+     {
+       tzset (); /* Initialises timezone & daylight.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/time/stdtime.c b/gcc4/recipe/files/gcc/libunixlib/time/stdtime.c
 index b08fb6d..8b8c45b 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/time/stdtime.c
@@ -17401,6 +17560,39 @@ index b08fb6d..8b8c45b 100644
  		      [SWI_Territory_ConvertDateAndTime] "i" (Territory_ConvertDateAndTime | (1<<17))
  		    : "r14", "cc", "memory");
    *termp = term;
+diff --git a/gcc4/recipe/files/gcc/libunixlib/time/time.c b/gcc4/recipe/files/gcc/libunixlib/time/time.c
+index c50586c..ec4882e 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/time/time.c
++++ b/gcc4/recipe/files/gcc/libunixlib/time/time.c
+@@ -6,6 +6,10 @@
+ 
+ #include <internal/local.h>
+ #include <internal/os.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  include <stdint.h>
++#  include <internal/mwc.h>
++#endif
+ 
+ /* #define DEBUG */
+ #ifdef DEBUG
+@@ -16,6 +20,17 @@ time_t
+ time (time_t *timep)
+ {
+   time_t time1;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  int64_t rns;
++  if (__ul_mwc_on && __ul_mwc_realtime_ns (&rns))	/* (P47) */
++    {
++      time1 = (time_t) (rns >= 0 ? rns / 1000000000
++				 : -((-rns + 999999999) / 1000000000));
++      if (timep != NULL)
++	*timep = time1;
++      return time1;
++    }
++#endif
+   unsigned int buf[2];
+   buf[0] = 3;
+   if (_kernel_osword (14, (int *)buf) < 0)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c b/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
 index de312db..18ed819 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
@@ -18595,7 +18787,7 @@ index 9fe830b..b11c820 100644
      return __set_errno (EINVAL);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..e6af9b0 100644
+index 7f47f19..15f286e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -24,6 +24,9 @@
@@ -18608,7 +18800,7 @@ index 7f47f19..e6af9b0 100644
  #include <internal/machine-gmon.h>
  #include <pthread.h>
  
-@@ -45,8 +48,65 @@ static void convert_command_line (struct proc *process, const char *cli,
+@@ -45,8 +48,90 @@ static void convert_command_line (struct proc *process, const char *cli,
  
  static void __badr (void) __attribute__ ((__noreturn__));
  
@@ -18647,6 +18839,31 @@ index 7f47f19..e6af9b0 100644
 +}
 +#endif
 +
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (P41): from the start of an exit the thread ticker doesn't take
++   this core away from the exit to run another thread of the program,
++   which still happens when this thread waits (a join, a mutex, a
++   condition) as before.  An atexit handler that closes the Wimp task
++   (riscos-gtk's does) could otherwise be preempted by a Wimp pump thread
++   whose next Wimp_Poll, no longer a task's, never returns: the program
++   stopped part-way through its exit with its files open, the desktop
++   carrying on (stg2test exitfn, 5 Dec).  P46: from _exit () and fatal
++   exits too (__exit_status).  UnixLib$ExitPin set to 0 keeps the old
++   behaviour.  */
++static void
++exit_pin (void)
++{
++  if (__ul_exit_thread != NULL)
++    return;
++  char v[4];
++  int len = 0;
++  if (!(_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$ExitPin",
++	       v, sizeof (v) - 1, 0, 3, &len) == NULL
++	&& len == 1 && v[0] == '0'))
++    __ul_exit_thread = __pthread_running_thread;
++}
++#endif
++
 +/* 2026 (P27): exit () or _Exit () reached again once the exit's teardown
 +   has begun.  Strada's stage-2 exit (2 Dec, rc17): after "descriptors
 +   closed", exit (1) was called (UnixLib's error, exception and OS_Exit
@@ -18674,7 +18891,7 @@ index 7f47f19..e6af9b0 100644
  
  static struct proc ___u;
  struct proc *__u = &___u;	/* current process */
-@@ -114,7 +174,23 @@ __free_process (struct __sul_process *process)
+@@ -114,7 +199,23 @@ __free_process (struct __sul_process *process)
  
  	  file_desc = (struct __unixlib_fd *)((char *)(process->file_descriptors) + i * process->fdsize);
  	  if (file_desc->devicehandle)
@@ -18699,7 +18916,7 @@ index 7f47f19..e6af9b0 100644
  	}
  
        sulproc->sul_free (sulproc->pid, process->file_descriptors);
-@@ -336,12 +412,65 @@ __unixinit (void)
+@@ -336,12 +437,49 @@ __unixinit (void)
  void
  exit (int status)
  {
@@ -18708,23 +18925,7 @@ index 7f47f19..e6af9b0 100644
 +  /* 2026 (P17): on another core, core 0 ends the program.  */
 +  __ul_mwc_exit_if_aux (1, status);
 +  __ul_exit_begun = 1;		/* (P31) */
-+  /* 2026 (P41): from here on the thread ticker doesn't take this core
-+     away from the exit to run another thread of the program, which
-+     still happens when this thread waits (a join, a mutex, a condition)
-+     as before.  An atexit handler that closes the Wimp task (riscos-gtk's
-+     does) could otherwise be preempted by a Wimp pump thread whose next
-+     Wimp_Poll, no longer a task's, never returns: the program stopped
-+     part-way through its exit with its files open, the desktop carrying
-+     on (stg2test exitfn, 5 Dec; seen from the trace mid-write and from
-+     MWCUpTrace).  UnixLib$ExitPin set to 0 keeps the old behaviour.  */
-+  {
-+    char v[4];
-+    int len = 0;
-+    if (!(_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$ExitPin",
-+		 v, sizeof (v) - 1, 0, 3, &len) == NULL
-+	  && len == 1 && v[0] == '0'))
-+      __ul_exit_thread = __pthread_running_thread;
-+  }
++  exit_pin ();			/* (P41) */
 +  /* 2026 (P24): with UnixLib$MWCTrace set, each step of the exit is
 +     traced (core 0 only; nothing otherwise), to place a program that
 +     stops while exiting.  */
@@ -18765,7 +18966,7 @@ index 7f47f19..e6af9b0 100644
  
    _Exit (status);
  }
-@@ -351,27 +480,124 @@ exit (int status)
+@@ -351,27 +489,134 @@ exit (int status)
  void
  _Exit (int status)
  {
@@ -18829,8 +19030,14 @@ index 7f47f19..e6af9b0 100644
 +     core 0 exits with the low bits.  */
 +  __ul_mwc_exit_if_aux (2, WIFSIGNALED (return_code) ? 128 + WTERMSIG (return_code)
 +			   : WEXITSTATUS (return_code));
-+  __ul_mwc_trace ("exit: status", return_code,
-+		  (unsigned int) __pthread_running_thread);
++  /* 2026 (P46): pinned at once, and the trace (file SWIs, where the
++     ticker could switch) only once this process's exit is recorded
++     below.  Strada's stage 2 (6 Dec): WebKit's main thread called _exit
++     on a worker; core 0's exit traced "exit: status" and then another
++     thread's exit (1) began, before this one had marked the process as
++     exiting, so neither reached the heap's removal: about 600 MB of the
++     task's areas were left.  */
++  exit_pin ();
 +  __ul_exit_begun = 1;		/* (P31) */
 +#endif
 +
@@ -18878,6 +19085,10 @@ index 7f47f19..e6af9b0 100644
 +      }
 +    exit_proc = sulproc;
 +  }
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  __ul_mwc_trace ("exit: status", return_code,
++		  (unsigned int) __pthread_running_thread);
++#endif
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  __ul_mwc_task_exit ();
@@ -18896,7 +19107,7 @@ index 7f47f19..e6af9b0 100644
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -381,11 +607,10 @@ _exit (int return_code)
+@@ -381,11 +626,10 @@ _exit (int return_code)
    /* Interval timers must be stopped.  */
    __stop_itimers ();
  
@@ -18909,7 +19120,7 @@ index 7f47f19..e6af9b0 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +648,10 @@ _exit (int return_code)
+@@ -423,6 +667,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -18920,7 +19131,7 @@ index 7f47f19..e6af9b0 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -434,9 +663,34 @@ _exit (int return_code)
+@@ -434,9 +682,34 @@ _exit (int return_code)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
    __free_process (sulproc);
