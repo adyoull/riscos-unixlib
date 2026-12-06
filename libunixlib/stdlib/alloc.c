@@ -3970,6 +3970,17 @@ void *malloc_trim_unlocked (void *state, size_t pad)
 void __ul_malloc_no_trim (void *state)
 {
   ((mstate) state)->trim_threshold = (CHUNK_SIZE_T)(-1);
+  /* 2026 (P48): and grow the heap by at least 1 MB more than asked
+     (dlmalloc's top pad, 0 before): each growth is an
+     OS_ChangeDynamicArea, and from a thread on another core that's a SWI
+     carried out on core 0 with UnixLib's big lock held, every other
+     thread waiting (Strada, 6 Dec: the heap grew 32 KB at a time).  Not
+     trimmed, so it costs at most 1 MB of the heap's area.  Only with the
+     heap in a dynamic area: in the wimpslot, near its limit, a padded
+     growth could fail where the exact one fits.  */
+  if (__ul_global.dynamic_num != -1
+      && ((mstate) state)->top_pad < (1u << 20))
+    ((mstate) state)->top_pad = 1u << 20;
 }
 
 
