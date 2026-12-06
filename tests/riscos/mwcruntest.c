@@ -23,6 +23,10 @@
                4 KB pieces, and fwrites one in 4 KB pieces: the data and
                ftell are right, and the SWIs forwarded to core 0 are
                counted (about 16 per MB with 64 KB buffers).
+     selwait   (P44) an aux thread waits 300 ms in select (), then in
+               poll (), on a UDP socket with nothing to read: each must
+               time out after about 300 ms, with SWIs to core 0 counted
+               (a few hundred, not tens of thousands).
      bursts    (P43) 4 aux threads each, 50 times, malloc 2,000 blocks of
                8 bytes to 4 KB, check them, and free them all: a burst of
                frees as CuraEngine's layers make.  Prints the time; run with
@@ -69,6 +73,8 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <sys/select.h>
+#include <sys/poll.h>
 
 /* incl-local/internal/mwc.h (keep in step) */
 struct __ul_mwc
@@ -1317,6 +1323,56 @@ bursts_mode (void)
   return burst_bad != 0;
 }
 
+/* ---- (P44) select and poll waits on an aux thread -------------------- */
+
+static void *
+selwait_worker (void *arg)
+{
+  long *res = arg;
+  int s = socket (AF_INET, SOCK_DGRAM, 0);
+  if (s < 0)
+    {
+      res[0] = -1;
+      return NULL;
+    }
+  fd_set r;
+  FD_ZERO (&r);
+  FD_SET (s, &r);
+  struct timeval tv = { 0, 300000 };
+  unsigned int s0 = fwd_swis ();
+  long long t0 = now_ns ();
+  int n = select (s + 1, &r, NULL, NULL, &tv);
+  res[0] = n;
+  res[1] = (long) ((now_ns () - t0) / 1000000);
+  res[2] = (long) (fwd_swis () - s0);
+  struct pollfd pf = { s, POLLIN, 0 };
+  s0 = fwd_swis ();
+  t0 = now_ns ();
+  res[3] = poll (&pf, 1, 300);
+  res[4] = (long) ((now_ns () - t0) / 1000000);
+  res[5] = (long) (fwd_swis () - s0);
+  res[6] = tp () != NULL || !mwc;
+  close (s);
+  return NULL;
+}
+
+static int
+selwait_mode (void)
+{
+  long res[7] = { 0 };
+  pthread_t t;
+  if (make (&t, selwait_worker, res) != 0)
+    return 1;
+  pthread_join (t, NULL);
+  printf ("selwait: select -> %ld in %ld ms, %ld SWIs to core 0; "
+	  "poll -> %ld in %ld ms, %ld SWIs\n",
+	  res[0], res[1], res[2], res[3], res[4], res[5]);
+  int bad = res[0] != 0 || res[3] != 0 || !res[6]
+	    || res[1] < 280 || res[1] > 400 || res[4] < 280 || res[4] > 400;
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1341,6 +1397,8 @@ main (int argc, char **argv)
 
   if (strcmp (mode, "lines") == 0)
     return lines_mode ();
+  if (strcmp (mode, "selwait") == 0)
+    return selwait_mode ();
   if (strcmp (mode, "bursts") == 0)
     return bursts_mode ();
   if (strcmp (mode, "tcache") == 0)
