@@ -281,6 +281,20 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
     {
       case CLOCK_REALTIME:
         {
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	  int64_t rns;
+	  if (__ul_mwc_on && __ul_mwc_realtime_ns (&rns))	/* (P47) */
+	    {
+	      tp->tv_sec = (time_t) (rns / 1000000000);
+	      tp->tv_nsec = (long) (rns % 1000000000);
+	      if (tp->tv_nsec < 0)
+		{
+		  tp->tv_nsec += 1000000000;
+		  tp->tv_sec -= 1;
+		}
+	      break;
+	    }
+#endif
 	  unsigned int buf[2];
 	  buf[0] = 3;
 	  if (_kernel_osword (14, (int *)buf) < 0)

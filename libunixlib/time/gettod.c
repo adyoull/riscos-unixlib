@@ -8,6 +8,10 @@
 
 #include <internal/os.h>
 #include <internal/local.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <stdint.h>
+#  include <internal/mwc.h>
+#endif
 
 /* The `gettimeofday' function returns the current date and time in
    the `struct timeval' structure indicated by TP.  Information about
@@ -34,6 +38,20 @@ gettimeofday (struct timeval *tv, struct timezone *tz)
   if (tv == NULL)
     return __set_errno (EINVAL);
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  int64_t rns;
+  if (__ul_mwc_on && __ul_mwc_realtime_ns (&rns))	/* (P47) */
+    {
+      tv->tv_sec = (time_t) (rns / 1000000000);
+      tv->tv_usec = (suseconds_t) ((rns % 1000000000) / 1000);
+      if (tv->tv_usec < 0)
+	{
+	  tv->tv_usec += 1000000;
+	  tv->tv_sec -= 1;
+	}
+      goto tz;
+    }
+#endif
   unsigned buf[2];
   buf[0] = 3;
   if (_kernel_osword (14, buf) < 0)
@@ -51,6 +69,9 @@ gettimeofday (struct timeval *tv, struct timezone *tz)
     }
   tv->tv_usec *= 10000;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+tz:
+#endif
   if (tz != NULL)
     {
       tzset (); /* Initialises timezone & daylight.  */

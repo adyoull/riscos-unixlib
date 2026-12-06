@@ -132,6 +132,9 @@ extern void __ul_bkl_untry_core0 (void);
 extern int __ul_mwc_monotonic_ns (uint64_t *ns);
 extern int __ul_mwc_clock (clock_t *cs);
 extern int __ul_mwc_sleep_ns (uint64_t ns);
+/* 2026 (P47): the time of day in ns since 1970 on an aux thread, from an
+   anchor; 0 on core 0 (read the clock as usual).  */
+extern int __ul_mwc_realtime_ns (int64_t *ns);
 
 /* P20: ABSTIME on CLOCK_ID as MWC counter ticks, for a condition wait's
    mwc_deadline; 0 while MWC isn't in use.  Whether THREAD's mwc_deadline
