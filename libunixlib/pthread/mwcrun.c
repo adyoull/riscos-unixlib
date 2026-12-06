@@ -205,7 +205,11 @@ unsigned int __ul_mwc_idle_loops, __ul_mwc_core0_sleeps;
 /* MWC's worker SWIs (ThreadExit, FutexWait, FutexWake, Yield), through
    OS_CallASWIR12 with the number in r12 (MWC 0.02 and later run these on
    the worker; any chunk).  r1-r3 and ip are treated as corrupted (MWC
-   0.01's core-0 SWIs changed them).  -1 if V was set.  */
+   0.01's core-0 SWIs changed them).  -1 if V was set.  2026 (P50): the
+   flags are cleared just before the SWI: MWC up to 0.37 returned a
+   worker-answered SWI with the flags it was called with (MWC, 6 Dec:
+   Yield came back with V still set), so a V left set by the code before
+   would have read as an error.  */
 #define MWC_NUM(off) ((int) (__ul_mwc.chunk + (off)) | (1 << 17))
 #define MWC_OFF_THREADEXIT 2
 #define MWC_OFF_FUTEXWAIT 3
@@ -220,7 +224,7 @@ futex_wait (volatile void *addr, int val, uint32_t lo, uint32_t hi)
   register uint32_t r2 __asm__ ("r2") = lo;
   register uint32_t r3 __asm__ ("r3") = hi;
   register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_FUTEXWAIT);
-  __asm__ volatile ("svc 0x20071\n\tmvnvs r0, #0"
+  __asm__ volatile ("msr APSR_nzcvq, #0\n\tsvc 0x20071\n\tmvnvs r0, #0"
 		    : "+r" (r0), "+r" (r1), "+r" (r2), "+r" (r3), "+r" (r12)
 		    :
 		    : "cc", "memory", "lr");
@@ -239,7 +243,7 @@ futex_wait_err (volatile void *addr, int val, uint32_t lo, uint32_t hi,
   register uint32_t r3 __asm__ ("r3") = hi;
   register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_FUTEXWAIT);
   int v;
-  __asm__ volatile ("svc 0x20071\n\tmovvc %5, #0\n\tmovvs %5, #1"
+  __asm__ volatile ("msr APSR_nzcvq, #0\n\tsvc 0x20071\n\tmovvc %5, #0\n\tmovvs %5, #1"
 		    : "+r" (r0), "+r" (r1), "+r" (r2), "+r" (r3), "+r" (r12),
 		      "=r" (v)
 		    :
@@ -258,7 +262,7 @@ futex_wake (volatile void *addr, int count)
   register int r0 __asm__ ("r0") = (int) addr;
   register int r1 __asm__ ("r1") = count;
   register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_FUTEXWAKE);
-  __asm__ volatile ("svc 0x20071\n\tmvnvs r0, #0"
+  __asm__ volatile ("msr APSR_nzcvq, #0\n\tsvc 0x20071\n\tmvnvs r0, #0"
 		    : "+r" (r0), "+r" (r1), "+r" (r12)
 		    :
 		    : "r2", "r3", "cc", "memory", "lr");
