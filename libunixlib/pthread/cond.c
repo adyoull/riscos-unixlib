@@ -204,6 +204,31 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
      the deadline used to report ETIMEDOUT as well, losing the signal.  */
   if (abstime != NULL && __pthread_running_thread->cond == NULL)
     {
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      /* 2026 (P51): never ETIMEDOUT before ABSTIME on the condition's own
+	 clock.  With MWC the deadline is kept in the counter's ticks (P20),
+	 and core 0's CLOCK_MONOTONIC (the HAL timer) and the counter can
+	 differ by some parts per million: with MWC 0.38's quicker wakes a
+	 50 ms wait on core 0 ended a microsecond early by the caller's
+	 clock (mwcruntest timedms, 6 Dec).  A few microseconds short:
+	 wait them out here.  More than 2 ms short (a clock change): report
+	 a spurious wakeup (0), which POSIX allows, so the caller waits
+	 again for the rest.  CLOCK_MONOTONIC only: core 0 reads
+	 CLOCK_REALTIME to the centisecond, so a check against it would
+	 hold a short wait back by up to 10 ms.  */
+      for (int i = 0; cond->clock_id == CLOCK_MONOTONIC && i < 100000; i++)
+	{
+	  struct timespec n;
+	  if (clock_gettime (cond->clock_id, &n) != 0)
+	    break;
+	  long long left = ((long long) abstime->tv_sec - n.tv_sec) * 1000000000LL
+			   + (abstime->tv_nsec - n.tv_nsec);
+	  if (left <= 0)
+	    break;
+	  if (left > 2000000)
+	    return pthread_mutex_lock (mutex);
+	}
+#endif
       pthread_mutex_lock (mutex);
       return ETIMEDOUT;
     }
