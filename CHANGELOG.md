@@ -5,6 +5,15 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc34 (2026-12-06, pre-release, tag v5.0.3.13-rc34)
+
+5.0.3.13-rc33 plus P46 to P49. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded, the full set gives the same results as rc33.
+
+- **Fixed: an exit made by a thread on another core could leave the program's heap and mmap areas behind,** if another thread began an exit at the same moment (P46).
+- **The time of day** (`clock_gettime (CLOCK_REALTIME)`, `gettimeofday`, `time`) **on a thread on another core no longer costs a SWI on core 0 per read** (P47). 10,000 reads of each took 3 SWIs instead of 30,000.
+- **With MWC on, the heap grows at least 1 MB at a time** (P48). That's fewer growths, each of which holds the library lock and waits for core 0.
+- **The monotonic clock on another core** converts ticks without 64-bit divides (P49).
+
 ## 5.0.3.13-rc33 (2026-12-06, pre-release, tag v5.0.3.13-rc33)
 
 5.0.3.13-rc32 plus P45. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.36 loaded, the full set gives the same results as rc32.

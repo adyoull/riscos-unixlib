@@ -2135,6 +2135,57 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - **`mwcruntest 99` with LockStats:** woken 3,304, differed 7, timed out 1, errors 0.
 - **The rest of the set:** the same results as rc32.
 
+### P46. `_exit` and fatal exits are pinned and recorded before anything can switch (`unix/unix.c`) - commit `4337ba8`
+
+**Problem.** Strada (6 Dec, stage 2: WebKit's main thread on a worker) called `_exit (0)` on its worker after Octane.
+- **What the trace showed:** "exit: asked for by an aux thread", then "exit: status 0", then a second "exit: status &100" (another thread's `exit (1)`), and nothing after.
+- **What was left:** with no "heap freed" line, the task's heap and mmap areas stayed behind, about 600 MB. The next start failed with "Unable to allocate logical address space".
+- **Why:** `__exit_status` wrote its first trace line (file SWIs, where the ticker can switch threads) before recording the process as exiting, and P41's pinning applied only to `exit ()`. So another core-0 thread could run and begin a second exit that P27 didn't recognise as one.
+
+**Change.**
+- **`__exit_status` now pins the exiting thread first,** with the same rule and `UnixLib$ExitPin` as P41 (now one function, `exit_pin`).
+- **It records the process as exiting (P27's `exit_proc`) before its first trace line,** so a second exit takes P27's "leave at once" path. That path removes the heap's areas.
+
+**Verification.** Pi 4, MWC 0.36: `stg2test exit` (an aux thread's `_exit`) and the traced runs. All 16 traced runs show "exit: status" and "heap freed (large blocks)". The rest of the set gives the same results as rc33. The two-exits race wasn't reproduced here.
+
+### P47. The time of day on a thread on another core without a SWI per read (`pthread/mwcrun.c`, `time/clk_gettime.c`, `time/gettod.c`, `time/time.c`) - commit `615304f`
+
+**Problem.** `CLOCK_REALTIME`, `gettimeofday` and `time` were each an `OS_Word 14`, carried out on core 0 when called from an aux thread. Each waits for the task's turn there, typically 2–15 ms.
+- **How often WebKit reads it:** `Date.now ()`, several times a frame, and every timed wait (ParkingLot, `pthread_cond_timedwait`). A 1 ms timed wait could take tens of ms (Strada, 6 Dec).
+
+**Change.**
+- **The anchor:** on an aux thread, these read an anchor, one `OS_Word 14` reading taken by an aux thread and timed at the middle of its forwarded call. They add the counter's movement since. The anchor is kept for 10 s, then read again.
+- **Publishing:** it's published under a sequence count (a writer takes the count odd with a compare-and-swap).
+- **Precision:** better than the RISC OS clock's centisecond, and it follows the clock to within the time a forwarded call takes. A change to the clock is seen within 10 s.
+- **Core 0 is unchanged.**
+
+**Verification.** Pi 4, MWC 0.36, `mwcruntest walltime` (new): an aux thread reads all three 10,000 times each.
+- **3 SWIs to core 0,** against one per read before.
+- **9 ms in all.**
+- **Never back by more than 0 ms.** All three agree, and core 0's reading afterwards is 0–10 ms later.
+- **Unchanged:** `timedms` and the `99` clock stage are as before.
+
+### P48. With MWC on, the heap grows by at least 1 MB more than asked (`stdlib/alloc.c`) - commit `ffa2be8`
+
+**Problem.** Every heap growth is an `OS_ChangeDynamicArea`. From an aux thread, that's a SWI carried out on core 0 with the big lock held, and every other thread waits. dlmalloc's top pad was 0, so the heap grew 32 KB at a time (Strada, 6 Dec).
+
+**Change.**
+- **The top pad is 1 MB** when MWC is first used (`__ul_malloc_no_trim`), if the heap is in a dynamic area.
+- **Why only then:** trimming is already off under MWC, so this costs at most 1 MB of the heap's area. With the heap in the wimpslot it's left at 0, where a padded growth near the slot's limit could fail when the exact one fits.
+
+**Verification.** The full set (with `bursts` and `bigblock` on a dynamic-area heap) gives the same results as rc33.
+
+### P49. Counter ticks to nanoseconds by a multiply and shift (`pthread/mwcrun.c`) - commit `615304f`
+
+**Problem.** The aux monotonic clock's `ticks_to_ns` made four 64-bit divides, and Strada reads it thousands of times a second.
+
+**Change.**
+- **A multiplier is worked out once:** 10^9 · 2^24 / freq, rounded.
+- **The conversion is two 32×32 multiplies and shifts.** It stays monotonic, and the error is about 12 µs after 5 hours of counting at 54 MHz.
+- **A counter under 4 MHz** keeps the divides.
+
+**Verification.** The same results as rc33 (`99`'s clock stage, `timedms`, `walltime`).
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
