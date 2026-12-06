@@ -4575,7 +4575,7 @@ index d2c4bf2..ada9df7 100644
  /* Set the cancelability state of the current thread */
  int
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/cond.c b/gcc4/recipe/files/gcc/libunixlib/pthread/cond.c
-index dc80526..ecaf435 100644
+index dc80526..97f0012 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/cond.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/cond.c
 @@ -7,6 +7,8 @@
@@ -4728,7 +4728,7 @@ index dc80526..ecaf435 100644
      }
  
    /* Add this thread to the linked list of threads that are waiting on
-@@ -106,16 +192,20 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
+@@ -106,16 +192,45 @@ pthread_cond_timedwait (pthread_cond_t *cond, pthread_mutex_t *mutex,
  
    __pthread_enable_ints ();
  
@@ -4750,12 +4750,37 @@ index dc80526..ecaf435 100644
 -          pthread_mutex_lock (mutex);
 -          return ETIMEDOUT;
 -        }
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      /* 2026 (P51): never ETIMEDOUT before ABSTIME on the condition's own
++	 clock.  With MWC the deadline is kept in the counter's ticks (P20),
++	 and core 0's CLOCK_MONOTONIC (the HAL timer) and the counter can
++	 differ by some parts per million: with MWC 0.38's quicker wakes a
++	 50 ms wait on core 0 ended a microsecond early by the caller's
++	 clock (mwcruntest timedms, 6 Dec).  A few microseconds short:
++	 wait them out here.  More than 2 ms short (a clock change): report
++	 a spurious wakeup (0), which POSIX allows, so the caller waits
++	 again for the rest.  CLOCK_MONOTONIC only: core 0 reads
++	 CLOCK_REALTIME to the centisecond, so a check against it would
++	 hold a short wait back by up to 10 ms.  */
++      for (int i = 0; cond->clock_id == CLOCK_MONOTONIC && i < 100000; i++)
++	{
++	  struct timespec n;
++	  if (clock_gettime (cond->clock_id, &n) != 0)
++	    break;
++	  long long left = ((long long) abstime->tv_sec - n.tv_sec) * 1000000000LL
++			   + (abstime->tv_nsec - n.tv_nsec);
++	  if (left <= 0)
++	    break;
++	  if (left > 2000000)
++	    return pthread_mutex_lock (mutex);
++	}
++#endif
 +      pthread_mutex_lock (mutex);
 +      return ETIMEDOUT;
      }
  
    return pthread_mutex_lock (mutex);
-@@ -139,8 +229,12 @@ pthread_cond_signal (pthread_cond_t *cond)
+@@ -139,8 +254,12 @@ pthread_cond_signal (pthread_cond_t *cond)
  #ifdef PTHREAD_DEBUG
        debug_printf ("-- pthread_cond_signal: Signalling thread %p, next waiting = %p\n", thread, thread->nextwait);
  #endif
@@ -4769,7 +4794,7 @@ index dc80526..ecaf435 100644
      }
  #ifdef PTHREAD_DEBUG
    else
-@@ -166,8 +260,16 @@ int pthread_cond_broadcast(pthread_cond_t *cond)
+@@ -166,8 +285,16 @@ int pthread_cond_broadcast(pthread_cond_t *cond)
    /* Set all threads waiting on the condition var to a runnable state */
    while (thread != NULL)
      {
@@ -5902,10 +5927,10 @@ index 0000000..f5b1692
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..57b7dc2
+index 0000000..977eac0
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2110 @@
+@@ -0,0 +1,2114 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -6113,7 +6138,11 @@ index 0000000..57b7dc2
 +/* MWC's worker SWIs (ThreadExit, FutexWait, FutexWake, Yield), through
 +   OS_CallASWIR12 with the number in r12 (MWC 0.02 and later run these on
 +   the worker; any chunk).  r1-r3 and ip are treated as corrupted (MWC
-+   0.01's core-0 SWIs changed them).  -1 if V was set.  */
++   0.01's core-0 SWIs changed them).  -1 if V was set.  2026 (P50): the
++   flags are cleared just before the SWI: MWC up to 0.37 returned a
++   worker-answered SWI with the flags it was called with (MWC, 6 Dec:
++   Yield came back with V still set), so a V left set by the code before
++   would have read as an error.  */
 +#define MWC_NUM(off) ((int) (__ul_mwc.chunk + (off)) | (1 << 17))
 +#define MWC_OFF_THREADEXIT 2
 +#define MWC_OFF_FUTEXWAIT 3
@@ -6128,7 +6157,7 @@ index 0000000..57b7dc2
 +  register uint32_t r2 __asm__ ("r2") = lo;
 +  register uint32_t r3 __asm__ ("r3") = hi;
 +  register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_FUTEXWAIT);
-+  __asm__ volatile ("svc 0x20071\n\tmvnvs r0, #0"
++  __asm__ volatile ("msr APSR_nzcvq, #0\n\tsvc 0x20071\n\tmvnvs r0, #0"
 +		    : "+r" (r0), "+r" (r1), "+r" (r2), "+r" (r3), "+r" (r12)
 +		    :
 +		    : "cc", "memory", "lr");
@@ -6147,7 +6176,7 @@ index 0000000..57b7dc2
 +  register uint32_t r3 __asm__ ("r3") = hi;
 +  register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_FUTEXWAIT);
 +  int v;
-+  __asm__ volatile ("svc 0x20071\n\tmovvc %5, #0\n\tmovvs %5, #1"
++  __asm__ volatile ("msr APSR_nzcvq, #0\n\tsvc 0x20071\n\tmovvc %5, #0\n\tmovvs %5, #1"
 +		    : "+r" (r0), "+r" (r1), "+r" (r2), "+r" (r3), "+r" (r12),
 +		      "=r" (v)
 +		    :
@@ -6166,7 +6195,7 @@ index 0000000..57b7dc2
 +  register int r0 __asm__ ("r0") = (int) addr;
 +  register int r1 __asm__ ("r1") = count;
 +  register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_FUTEXWAKE);
-+  __asm__ volatile ("svc 0x20071\n\tmvnvs r0, #0"
++  __asm__ volatile ("msr APSR_nzcvq, #0\n\tsvc 0x20071\n\tmvnvs r0, #0"
 +		    : "+r" (r0), "+r" (r1), "+r" (r12)
 +		    :
 +		    : "r2", "r3", "cc", "memory", "lr");
