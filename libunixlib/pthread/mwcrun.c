@@ -225,6 +225,31 @@ futex_wait (volatile void *addr, int val, uint32_t lo, uint32_t hi)
   return r0;
 }
 
+/* (P45) As futex_wait, but on an error (V set) returns -1 and gives the
+   error block in *ERR.  */
+static inline int
+futex_wait_err (volatile void *addr, int val, uint32_t lo, uint32_t hi,
+		const _kernel_oserror **err)
+{
+  register int r0 __asm__ ("r0") = (int) addr;
+  register int r1 __asm__ ("r1") = val;
+  register uint32_t r2 __asm__ ("r2") = lo;
+  register uint32_t r3 __asm__ ("r3") = hi;
+  register int r12 __asm__ ("ip") = MWC_NUM (MWC_OFF_FUTEXWAIT);
+  int v;
+  __asm__ volatile ("svc 0x20071\n\tmovvc %5, #0\n\tmovvs %5, #1"
+		    : "+r" (r0), "+r" (r1), "+r" (r2), "+r" (r3), "+r" (r12),
+		      "=r" (v)
+		    :
+		    : "cc", "memory", "lr");
+  if (v)
+    {
+      *err = (const _kernel_oserror *) r0;
+      return -1;
+    }
+  return r0;
+}
+
 static inline int
 futex_wake (volatile void *addr, int count)
 {
@@ -557,6 +582,30 @@ ls_read (void)
     }
 }
 
+/* (P45) __pthread_block's FutexWait results: woken (0), value differed
+   (1), word unreadable (3), deadline passed (4), error; and the first
+   error.  */
+static unsigned int blk_res[5];
+static unsigned int blk_errnum;
+static char blk_errmess[48];
+
+static void
+blk_note (int r, const _kernel_oserror *err)
+{
+  int i = r == 0 ? 0 : r == 1 ? 1 : r == 3 ? 2 : r == 4 ? 3 : 4;
+  __atomic_fetch_add (&blk_res[i], 1, __ATOMIC_RELAXED);
+  if (i == 4 && err != NULL
+      && __atomic_exchange_n (&blk_errnum, err->errnum | 0x80000000u,
+			      __ATOMIC_RELAXED) == 0)
+    {
+      int k;
+      for (k = 0; k < (int) sizeof (blk_errmess) - 1 && err->errmess[k] >= ' ';
+	   k++)
+	blk_errmess[k] = err->errmess[k];
+      blk_errmess[k] = '\0';
+    }
+}
+
 static void
 ls_note (unsigned int caller, int sleeps)
 {
@@ -623,7 +672,7 @@ __ul_lock_stats_write (void)
 	|| fh == 0)
       return;
   (void) _swix (OS_Args, _INR(0,1) | _OUT(2), 2, fh, &ext);
-  char line[160], *p;
+  char line[256], *p;
   unsigned int tc[7];
   __ul_tcache_stats (tc);
   p = line;
@@ -647,6 +696,28 @@ __ul_lock_stats_write (void)
       for (const char *t = tcn[i]; *t; t++) *p++ = *t;
       *p++ = ' ';
       p = ls_dec (p, tc[i]);
+    }
+  *p++ = '\n';
+  *p = '\0';
+  ls_put (fh, &ext, line);
+  /* (P45) */
+  p = line;
+  for (const char *t = "pthread_block waits: woken "; *t; t++) *p++ = *t;
+  p = ls_dec (p, blk_res[0]);
+  for (const char *t = " differed "; *t; t++) *p++ = *t;
+  p = ls_dec (p, blk_res[1]);
+  for (const char *t = " unreadable "; *t; t++) *p++ = *t;
+  p = ls_dec (p, blk_res[2]);
+  for (const char *t = " timed out "; *t; t++) *p++ = *t;
+  p = ls_dec (p, blk_res[3]);
+  for (const char *t = " errors "; *t; t++) *p++ = *t;
+  p = ls_dec (p, blk_res[4]);
+  if (blk_errnum)
+    {
+      *p++ = ' ';
+      p = ls_hex (p, blk_errnum & 0x7fffffffu);
+      *p++ = ' ';
+      for (const char *t = blk_errmess; *t; t++) *p++ = *t;
     }
   *p++ = '\n';
   *p = '\0';
@@ -1066,10 +1137,14 @@ __pthread_block (void)
   if (st == STATE_COND_TIMED_WAIT)
     deadline = self->mwc_deadline ? self->mwc_deadline	/* (P20) */
 	       : clock_to_ticks (self->condtimeout);
+  unsigned int runs = 0;
   while (self->state == st && st != STATE_RUNNING)
     {
-      int r = futex_wait ((volatile void *) &self->state, st,
-			  (uint32_t) deadline, (uint32_t) (deadline >> 32));
+      const _kernel_oserror *err = NULL;
+      int r = futex_wait_err ((volatile void *) &self->state, st,
+			      (uint32_t) deadline, (uint32_t) (deadline >> 32),
+			      &err);
+      blk_note (r, err);
       if (r == FUTEX_TIMEDOUT)
 	{
 	  __pthread_disable_ints ();
@@ -1078,8 +1153,23 @@ __pthread_block (void)
 	  __pthread_enable_ints ();
 	  return;
 	}
-      if (r < 0)
-	mwc_yield ();		/* shouldn't happen: don't spin hard */
+      /* 2026 (P45): a wait that didn't sleep: an error (it shouldn't
+	 happen), the word unreadable (3), or the value different (1) while
+	 the state reads the same.  Strada's GLib "gmain" thread (6 Dec)
+	 went round this loop for good, a worker core busy, between
+	 FutexWait and Yield.  Yield after an error or an unreadable word,
+	 and after 64 rounds in a row that didn't sleep; then, past 4096,
+	 sleep 1 ms with a deadline as well, in case only waits without
+	 one fail.  The counts and the first error go in UnixLib$LockStats'
+	 file.  */
+      if (r == 0)
+	runs = 0;
+      else if (r < 0 || r == 3 || ++runs >= 64)
+	{
+	  mwc_yield ();
+	  if (++runs >= 4096)
+	    (void) __ul_mwc_sleep_ns (1000000);
+	}
     }
   __atomic_thread_fence (__ATOMIC_ACQUIRE);
 }

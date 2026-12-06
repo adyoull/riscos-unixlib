@@ -23,6 +23,10 @@
                4 KB pieces, and fwrites one in 4 KB pieces: the data and
                ftell are right, and the SWIs forwarded to core 0 are
                counted (about 16 per MB with 64 KB buffers).
+     nestwait  (P45) an aux thread makes another (so it's an aux thread's
+               child, as GLib's gmain in Strada), which waits 1.5 s on a
+               condition variable until the first signals it.  Run with
+               UnixLib$LockStats to see the waits' FutexWait results.
      selwait   (P44) an aux thread waits 300 ms in select (), then in
                poll (), on a UDP socket with nothing to read: each must
                time out after about 300 ms, with SWIs to core 0 counted
@@ -1373,6 +1377,67 @@ selwait_mode (void)
   return bad;
 }
 
+/* ---- (P45) a waiting child of an aux thread -------------------------- */
+
+static pthread_mutex_t nw_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t nw_c = PTHREAD_COND_INITIALIZER;
+static int nw_flag;
+static long long nw_woke_ms;
+static int nw_make_rc;
+static long long nw_base, nw_child_start, nw_slept_ms;
+
+static void *
+nw_child (void *arg)
+{
+  (void) arg;
+  long long t0 = now_ns ();
+  nw_child_start = (t0 - nw_base) / 1000000;
+  pthread_mutex_lock (&nw_m);
+  while (!nw_flag)
+    pthread_cond_wait (&nw_c, &nw_m);
+  pthread_mutex_unlock (&nw_m);
+  nw_woke_ms = (now_ns () - t0) / 1000000;
+  return (void *) (intptr_t) (tp () != NULL || !mwc);
+}
+
+static void *
+nw_parent (void *arg)
+{
+  (void) arg;
+  pthread_t c;
+  nw_make_rc = pthread_create (&c, NULL, nw_child, NULL);
+  if (nw_make_rc != 0)
+    return (void *) 0;
+  long long u0 = now_ns ();
+  usleep (750000);
+  usleep (750000);
+  nw_slept_ms = (now_ns () - u0) / 1000000;
+  pthread_mutex_lock (&nw_m);
+  nw_flag = 1;
+  pthread_cond_signal (&nw_c);
+  pthread_mutex_unlock (&nw_m);
+  void *r = NULL;
+  pthread_join (c, &r);
+  return r;
+}
+
+static int
+nestwait_mode (void)
+{
+  pthread_t p;
+  nw_base = now_ns ();
+  if (make (&p, nw_parent, NULL) != 0)
+    return 1;
+  void *r = NULL;
+  pthread_join (p, &r);
+  int bad = r == NULL || nw_woke_ms < 1400 || nw_woke_ms > 2500;
+  printf ("nestwait: the child (made with %d) started at %lld ms and "
+	  "woke after %lld ms; the parent's usleep took %lld ms\n%s\n",
+	  nw_make_rc, nw_child_start, nw_woke_ms, nw_slept_ms,
+	  bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1397,6 +1462,8 @@ main (int argc, char **argv)
 
   if (strcmp (mode, "lines") == 0)
     return lines_mode ();
+  if (strcmp (mode, "nestwait") == 0)
+    return nestwait_mode ();
   if (strcmp (mode, "selwait") == 0)
     return selwait_mode ();
   if (strcmp (mode, "bursts") == 0)
