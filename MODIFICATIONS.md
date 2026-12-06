@@ -2095,6 +2095,26 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 - **`tcache`, `mallocs`, `mallocsv`:** as rc30.
 - **The rest of the set:** the same results as rc30.
 
+### P44. `select` and `poll` on a thread on another core sleep between checks (`unix/ul_select.c`) - commit `7275d98`
+
+**Problem.** Found by Strada (6 Dec), with WebKit's main thread on a worker core.
+- **How `select` waits:** while nothing is ready it loops: `Socket_Select` with a zero timeout, `clock ()` for the timeout, then `pthread_yield ()`.
+- **On an aux thread:** the first two are SWIs carried out on core 0, and `pthread_yield` returns at once when nothing else is waiting for that core. `poll` goes through `select`.
+- **The cost:** one thread waiting kept core 0 serving its SWIs for the whole wait, about 51,000 a second. Strada's network task took 186 s to start instead of about 1 s.
+
+**Change.**
+- **On an aux thread, the loop sleeps on its own core between checks,** with a futex wait (`__ul_mwc_sleep_ns`). The sleep starts at 1 ms, doubles to 10 ms while nothing is ready, and never runs past the timeout.
+- **Threads on core 0 still yield,** as before.
+
+**Verification.** Pi 4, MWC 0.36, `mwcruntest selwait` (new): an aux thread waits 300 ms in `select`, then in `poll`, on a UDP socket with nothing to read.
+
+| | select | poll |
+|---|---|---|
+| rc31 | 312 ms, 13,866 SWIs to core 0 | 319 ms, 13,760 |
+| P44 | 305–314 ms, 24–25 | 302–313 ms, 24–25 |
+
+- **The rest of the set:** the same results as rc31.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
