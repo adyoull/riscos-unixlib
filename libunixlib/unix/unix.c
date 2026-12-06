@@ -83,6 +83,31 @@ exit_trace_heap (int again)
 }
 #endif
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P41): from the start of an exit the thread ticker doesn't take
+   this core away from the exit to run another thread of the program,
+   which still happens when this thread waits (a join, a mutex, a
+   condition) as before.  An atexit handler that closes the Wimp task
+   (riscos-gtk's does) could otherwise be preempted by a Wimp pump thread
+   whose next Wimp_Poll, no longer a task's, never returns: the program
+   stopped part-way through its exit with its files open, the desktop
+   carrying on (stg2test exitfn, 5 Dec).  P46: from _exit () and fatal
+   exits too (__exit_status).  UnixLib$ExitPin set to 0 keeps the old
+   behaviour.  */
+static void
+exit_pin (void)
+{
+  if (__ul_exit_thread != NULL)
+    return;
+  char v[4];
+  int len = 0;
+  if (!(_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$ExitPin",
+	       v, sizeof (v) - 1, 0, 3, &len) == NULL
+	&& len == 1 && v[0] == '0'))
+    __ul_exit_thread = __pthread_running_thread;
+}
+#endif
+
 /* 2026 (P27): exit () or _Exit () reached again once the exit's teardown
    has begun.  Strada's stage-2 exit (2 Dec, rc17): after "descriptors
    closed", exit (1) was called (UnixLib's error, exception and OS_Exit
@@ -417,23 +442,7 @@ exit (int status)
   /* 2026 (P17): on another core, core 0 ends the program.  */
   __ul_mwc_exit_if_aux (1, status);
   __ul_exit_begun = 1;		/* (P31) */
-  /* 2026 (P41): from here on the thread ticker doesn't take this core
-     away from the exit to run another thread of the program, which
-     still happens when this thread waits (a join, a mutex, a condition)
-     as before.  An atexit handler that closes the Wimp task (riscos-gtk's
-     does) could otherwise be preempted by a Wimp pump thread whose next
-     Wimp_Poll, no longer a task's, never returns: the program stopped
-     part-way through its exit with its files open, the desktop carrying
-     on (stg2test exitfn, 5 Dec; seen from the trace mid-write and from
-     MWCUpTrace).  UnixLib$ExitPin set to 0 keeps the old behaviour.  */
-  {
-    char v[4];
-    int len = 0;
-    if (!(_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$ExitPin",
-		 v, sizeof (v) - 1, 0, 3, &len) == NULL
-	  && len == 1 && v[0] == '0'))
-      __ul_exit_thread = __pthread_running_thread;
-  }
+  exit_pin ();			/* (P41) */
   /* 2026 (P24): with UnixLib$MWCTrace set, each step of the exit is
      traced (core 0 only; nothing otherwise), to place a program that
      stops while exiting.  */
@@ -534,8 +543,14 @@ __exit_status (int return_code)
      core 0 exits with the low bits.  */
   __ul_mwc_exit_if_aux (2, WIFSIGNALED (return_code) ? 128 + WTERMSIG (return_code)
 			   : WEXITSTATUS (return_code));
-  __ul_mwc_trace ("exit: status", return_code,
-		  (unsigned int) __pthread_running_thread);
+  /* 2026 (P46): pinned at once, and the trace (file SWIs, where the
+     ticker could switch) only once this process's exit is recorded
+     below.  Strada's stage 2 (6 Dec): WebKit's main thread called _exit
+     on a worker; core 0's exit traced "exit: status" and then another
+     thread's exit (1) began, before this one had marked the process as
+     exiting, so neither reached the heap's removal: about 600 MB of the
+     task's areas were left.  */
+  exit_pin ();
   __ul_exit_begun = 1;		/* (P31) */
 #endif
 
@@ -583,6 +598,10 @@ __exit_status (int return_code)
       }
     exit_proc = sulproc;
   }
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  __ul_mwc_trace ("exit: status", return_code,
+		  (unsigned int) __pthread_running_thread);
+#endif
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   __ul_mwc_task_exit ();
