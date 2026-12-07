@@ -7,6 +7,8 @@ echo "== host tests: /dev/dsp"
 tests/host/dsp/run.sh
 echo "== host tests: /dev/midi"
 tests/host/midi/run.sh
+echo "== host tests: malloc's large bins (P53)"
+tests/host/malloc/run.sh
 echo "== host tests: thread ticker"
 tests/host/ticker/run.sh
 echo "== host tests: wide characters (swprintf, wcsftime, wcsto*)"

@@ -1406,6 +1406,14 @@ struct malloc_chunk {
 
   struct malloc_chunk* fd;         /* double links -- used only if free. */
   struct malloc_chunk* bk;
+
+  /* 2026 (P53): large free chunks (MIN_LARGE_SIZE and over) only, so
+     not part of MIN_CHUNK_SIZE.  In a large bin, the first chunk of each
+     size links to the first of the next smaller and larger sizes (a ring
+     through the bin's sizes), as in glibc; every other large free chunk,
+     in a bin or the unsorted list, has fd_nextsize 0.  */
+  struct malloc_chunk* fd_nextsize;
+  struct malloc_chunk* bk_nextsize;
 };
 
 
@@ -1508,7 +1516,7 @@ nextchunk-> +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 #define mem2chunk(mem) ((mchunkptr)(void*)((char*)(mem) - 2*SIZE_SZ))
 
 /* The smallest possible chunk */
-#define MIN_CHUNK_SIZE        (sizeof(struct malloc_chunk))
+#define MIN_CHUNK_SIZE        (offsetof(struct malloc_chunk, fd_nextsize))
 
 /* The smallest size we can malloc is an aligned minimal chunk */
 
@@ -1694,7 +1702,14 @@ typedef struct malloc_chunk* mbinptr;
   BK = P->bk;                                                          \
   FD->bk = BK;                                                         \
   BK->fd = FD;                                                         \
+  if (!in_smallbin_range (chunksize (P)) && P->fd_nextsize != 0)       \
+    unlink_nextsize (av, P, FD);                                       \
 }
+
+/* 2026 (P53): a large chunk going into the unsorted list (or anywhere
+   but a large bin's size ring) has no size links.  */
+#define clear_nextsize(P, SZ)                                          \
+  do { if (!in_smallbin_range (SZ)) (P)->fd_nextsize = 0; } while (0)
 
 /*
   Indexing
@@ -1714,7 +1729,11 @@ typedef struct malloc_chunk* mbinptr;
     requests via mmap.
 */
 
-#define NBINS              96
+/* 2026 (P53): 128 bins, not 96: 8 a power of two from 256 bytes to
+   64 KB (bins 32 to 95), 4 from 64 KB to 16 MB (96 to 127), so the
+   sizes WebKit's DOM, strings and styles churn are spread over twice as
+   many bins.  */
+#define NBINS             128
 #define NSMALLBINS         32
 #define SMALLBIN_WIDTH      8
 #define MIN_LARGE_SIZE    256
@@ -1752,8 +1771,10 @@ static int largebin_index(unsigned int sz) {
     m = 13 - n + (x & ~(x>>1));
   }
 
-  /* Use next 2 bits to create finer-granularity bins */
-  return NSMALLBINS + (m << 2) + ((sz >> (m + 6)) & 3);
+  /* 2026 (P53): the next 3 bits below 64 KB (m < 8), 2 above */
+  if (m < 8)
+    return NSMALLBINS + (m << 3) + ((sz >> (m + 5)) & 7);
+  return NSMALLBINS + 64 + ((m - 8) << 2) + ((sz >> (m + 6)) & 3);
 }
 
 #define bin_index(sz) \
@@ -1990,6 +2011,35 @@ struct malloc_state {
 typedef struct malloc_state *mstate;
 
 static void malloc_consolidate (mstate av);
+
+/* 2026 (P53): P, the first chunk of its size in its large bin, has been
+   taken off the bin's list (FD was after it).  The next chunk of the
+   same size, if any, takes its place in the ring of sizes; otherwise
+   the size leaves the ring.  */
+static void
+unlink_nextsize (mstate av, mchunkptr p, mchunkptr fd)
+{
+  mbinptr bin = bin_at (av, largebin_index (chunksize (p)));
+
+  if (fd != bin && fd->fd_nextsize == 0)
+    {
+      if (p->fd_nextsize == p)
+	fd->fd_nextsize = fd->bk_nextsize = fd;
+      else
+	{
+	  fd->fd_nextsize = p->fd_nextsize;
+	  fd->bk_nextsize = p->bk_nextsize;
+	  p->fd_nextsize->bk_nextsize = fd;
+	  p->bk_nextsize->fd_nextsize = fd;
+	}
+    }
+  else if (p->fd_nextsize != p)
+    {
+      p->fd_nextsize->bk_nextsize = p->bk_nextsize;
+      p->bk_nextsize->fd_nextsize = p->fd_nextsize;
+    }
+  p->fd_nextsize = p->bk_nextsize = 0;
+}
 
 /* 2026 (P52): counts of the work malloc does, for UnixLib$MallocStats
    (see the end of this file).  Kept always (a few increments, with
@@ -3064,6 +3114,7 @@ void *malloc_unlocked (void *state, size_t bytes)
       unsorted_chunks(av)->bk = unsorted_chunks(av)->fd = remainder;
       av->last_remainder = remainder;
       remainder->bk = remainder->fd = unsorted_chunks(av);
+      clear_nextsize(remainder, remainder_size);
 
       set_head(victim, nb | PREV_INUSE);
       set_head(remainder, remainder_size | PREV_INUSE);
@@ -3097,25 +3148,44 @@ void *malloc_unlocked (void *state, size_t bytes)
       bck = bin_at(av, victim_index);
       fwd = bck->fd;
 
+      /* 2026 (P53): kept in order (largest first) through the ring of
+         sizes (fd_nextsize), which visits each size once, not each
+         chunk; a chunk of a size already there goes second in its
+         size, so the first stays as the ring's member (glibc's way).
+         Strada's Speedometer runs took up to 1,750 steps a chunk the
+         old way (rc36's stats, 7 Dec).  */
+      MST (sort_ins);
       if (fwd != bck) {
-        /* if smaller than smallest, place first */
-        if ((CHUNK_SIZE_T)(size) < (CHUNK_SIZE_T)(bck->bk->size)) {
+        if ((CHUNK_SIZE_T)(size) < (CHUNK_SIZE_T)(chunksize(bck->bk))) {
+          /* smaller than the smallest: last, and a new size */
           fwd = bck;
           bck = bck->bk;
+          victim->fd_nextsize = fwd->fd;
+          victim->bk_nextsize = fwd->fd->bk_nextsize;
+          fwd->fd->bk_nextsize = victim;
+          victim->bk_nextsize->fd_nextsize = victim;
         }
-        else if ((CHUNK_SIZE_T)(size) >=
-                 (CHUNK_SIZE_T)(FIRST_SORTED_BIN_SIZE)) {
-
-          /* maintain large bins in sorted order */
-          size |= PREV_INUSE; /* Or with inuse bit to speed comparisons */
-          MST (sort_ins);
-          while ((CHUNK_SIZE_T)(size) < (CHUNK_SIZE_T)(fwd->size)) {
+        else {
+          while ((CHUNK_SIZE_T)(size) < (CHUNK_SIZE_T)(chunksize(fwd))) {
             MST (sort_steps);
+            fwd = fwd->fd_nextsize;
+          }
+          if (size == chunksize(fwd)) {
+            /* second in its size */
+            victim->fd_nextsize = victim->bk_nextsize = 0;
             fwd = fwd->fd;
+          }
+          else {
+            victim->fd_nextsize = fwd;
+            victim->bk_nextsize = fwd->bk_nextsize;
+            fwd->bk_nextsize = victim;
+            victim->bk_nextsize->fd_nextsize = victim;
           }
           bck = fwd->bk;
         }
       }
+      else
+        victim->fd_nextsize = victim->bk_nextsize = victim;
     }
 
     mark_bin(av, victim_index);
@@ -3137,12 +3207,20 @@ void *malloc_unlocked (void *state, size_t bytes)
   if (!in_smallbin_range(nb)) {
     bin = bin_at(av, idx);
 
+    /* 2026 (P53): up the ring of sizes from the smallest, to the
+       smallest that fits; a chunk after the first of its size if there
+       is one, so the ring needn't change.  */
     MST (scans);
-    for (victim = last(bin); victim != bin; victim = victim->bk) {
-      size = chunksize(victim);
-      MST (scan_steps);
-
-      if ((CHUNK_SIZE_T)(size) >= (CHUNK_SIZE_T)(nb)) {
+    if ((victim = first(bin)) != bin
+        && (CHUNK_SIZE_T)(chunksize(victim)) >= (CHUNK_SIZE_T)(nb)) {
+      victim = victim->bk_nextsize;
+      while ((CHUNK_SIZE_T)(size = chunksize(victim)) < (CHUNK_SIZE_T)(nb)) {
+        MST (scan_steps);
+        victim = victim->bk_nextsize;
+      }
+      if (victim != last(bin) && chunksize(victim->fd) == size)
+        victim = victim->fd;
+      {
         remainder_size = size - nb;
         unlink(victim, bck, fwd);
 
@@ -3157,6 +3235,7 @@ void *malloc_unlocked (void *state, size_t bytes)
           remainder = chunk_at_offset(victim, nb);
           unsorted_chunks(av)->bk = unsorted_chunks(av)->fd = remainder;
           remainder->bk = remainder->fd = unsorted_chunks(av);
+          clear_nextsize(remainder, remainder_size);
           set_head(victim, nb | PREV_INUSE);
           set_head(remainder, remainder_size | PREV_INUSE);
           set_foot(remainder, remainder_size);
@@ -3220,10 +3299,8 @@ void *malloc_unlocked (void *state, size_t bytes)
 
       remainder_size = size - nb;
 
-      /* unlink */
-      bck = victim->bk;
-      bin->bk = bck;
-      bck->fd = bin;
+      /* unlink (2026, P53: and from the ring of sizes) */
+      unlink(victim, bck, fwd);
 
       /* Exhaust */
       if (remainder_size < MINSIZE) {
@@ -3238,6 +3315,7 @@ void *malloc_unlocked (void *state, size_t bytes)
 
         unsorted_chunks(av)->bk = unsorted_chunks(av)->fd = remainder;
         remainder->bk = remainder->fd = unsorted_chunks(av);
+        clear_nextsize(remainder, remainder_size);
         /* advertise as last remainder */
         if (in_smallbin_range(nb))
           av->last_remainder = remainder;
@@ -3374,6 +3452,7 @@ void free_unlocked (void *state, void * mem)
         p->fd = fwd;
         bck->fd = p;
         fwd->bk = p;
+        clear_nextsize(p, size);	/* (P53) */
 
         set_head(p, size | PREV_INUSE);
         set_foot(p, size);
@@ -3534,6 +3613,7 @@ static void malloc_consolidate(mstate av)
             set_head(p, size | PREV_INUSE);
             p->bk = unsorted_bin;
             p->fd = first_unsorted;
+            clear_nextsize(p, size);	/* (P53) */
             set_foot(p, size);
           }
 
@@ -4496,6 +4576,10 @@ int __malloc_trim (size_t bytes)
 }
 weak_alias (__malloc_trim, malloc_trim)
 
+
+#include <stdio.h>
+#include <time.h>
+#include <swis.h>
 
 /* 2026 (P52): mallinfo () and malloc_stats (), and UnixLib$MallocStats.
 
