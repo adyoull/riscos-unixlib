@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc41 (2026-12-07, pre-release, tag v5.0.3.13-rc41)
+
+5.0.3.13-rc40 plus P60. libtool `-version-info` 15:0:10 (unchanged). On the owner's Pi 4 with MWC 0.40 loaded, the tests give the same results as rc40.
+
+- **A program can set its own limit for the mmap page cache** with `int __unixlib_mmap_cache_mb = <MB>;` (P60). `UnixLib$MMapCache` still overrides it.
+
 ## 5.0.3.13-rc40 (2026-12-07, pre-release, tag v5.0.3.13-rc40)
 
 5.0.3.13-rc39 plus P59. libtool `-version-info` 15:0:10 (unchanged). On the owner's Pi 4 with MWC 0.40 loaded, the full set gives the same results as rc39.

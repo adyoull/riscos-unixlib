@@ -2406,6 +2406,26 @@ The 1 ms waits are unchanged (1,003–1,004 µs on core 0, 1,213–1,218 µs on 
 - **The same program linked with rc39:** the fault box above.
 - **The full set gives the same results as rc39.**
 
+### P60. `__unixlib_mmap_cache_mb`: a program's own limit for the mmap page cache (`sys/mman-pmp.c`) - commit `ef2d6ea`
+
+**Problem.** In Strada's stage-2 Octane run (web39 = rc38, 7 Dec), P54's page cache sat at its 32 MB limit for most of the run.
+- **Hits:** 24% of maps came from the cache.
+- **SWIs:** OS_DynamicArea calls fell from 11,747 to 3,324, not to nearly none.
+
+Strada asked for a way to set the limit from the program, as it already sets its area size.
+
+**Change.**
+- **The program's own limit:** `int __unixlib_mmap_cache_mb = <MB>;` in the program sets it (0 turns the cache off, at most 4096).
+- **The environment still wins:** `UnixLib$MMapCache` overrides it, for trying other sizes.
+- **The default stays 32 MB.**
+
+**Verification.** Pi 4, MWC 0.40, `mcachetest` (new), which sets 4 MB:
+- 8 MB unmapped left 4,096 KB cached;
+- with `UnixLib$MMapCache 16`, 8,192 KB;
+- then 200 maps of 2 MB all came from the cache, with no SWI.
+
+`mapcache`, `pmptest`, `bigmaptest`, `heapfulltest`, RunK0 and RunL3 give the same results as rc40.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
