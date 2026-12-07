@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc36 (2026-12-07, pre-release, tag v5.0.3.13-rc36)
+
+5.0.3.13-rc35 plus P52. libtool `-version-info` 13:0:8 (new interfaces). On the owner's Pi 4 with MWC 0.38 loaded, the full set gives the same results as rc35.
+
+- **New: `mallinfo ()` and `malloc_stats ()`** (P52).
+- **New: `UnixLib$MallocStats <file>`** writes a line about the heap every 5 seconds and at exit (P52). Each line covers the heap's areas and address space, what's in use and free, and the free chunks by kind. It also counts the work malloc did since the last line: large-bin sorting and search steps, fast-bin merges, failed growths and the last error RISC OS gave the heap.
+
 ## 5.0.3.13-rc35 (2026-12-06, pre-release, tag v5.0.3.13-rc35)
 
 5.0.3.13-rc34 plus P50 and P51. libtool `-version-info` 12:0:7 (unchanged). On the owner's Pi 4 with MWC 0.38 loaded, the full set gives the same results as rc34.

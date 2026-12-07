@@ -2217,6 +2217,31 @@ So the exit had been switched away from, and a fault had happened on core 0. Two
 
 The 1 ms waits are unchanged (1,003–1,004 µs on core 0, 1,213–1,218 µs on another core). The full set gives the same results as rc34.
 
+### P52. `mallinfo`, `malloc_stats` and `UnixLib$MallocStats` (`stdlib/alloc.c`, `sys/brk.c`, `include/malloc.h`) - commit `0cec7f9`
+
+**Problem.**
+- **Strada's Speedometer runs slow down iteration by iteration** (15.5 to 4–7 runs a minute) while JavaScriptCore's heap stays flat. Strada suspects dlmalloc 2.7.2's large bins: keeping them sorted, and merging the fast bins, cost more as the heap fragments.
+- **There was no way to look.** `mallinfo ()` and `malloc_stats ()` were declared in dlmalloc but never defined in UnixLib.
+- **Strada's stage-2 run ran out of memory with 1 GB free.** Nothing recorded why the heap couldn't grow.
+
+**Change.**
+- **`mallinfo ()` and `malloc_stats ()`** are defined, with `struct mallinfo` in `<malloc.h>` (glibc's layout). `arena` is the heap taken with sbrk; `hblks`/`hblkhd` are blocks in areas of their own (P37). libtool `-version-info` 13:0:8.
+- **Counts of malloc's work are kept** (a few increments under malloc's lock): calls that reach the heap, fast-bin merges on a large request and on a free that makes a chunk of 128 KB or more (and the chunks merged), unsorted chunks binned, large-bin inserts and the steps their sorting took, large-bin scans and their steps, sbrk calls and failures, failed requests and the last size.
+- **`sys/brk.c` records the last error RISC OS gave the heap:** growing an area (the SWI's error), or no address space for even a 1 MB area.
+- **`*Set UnixLib$MallocStats <file>`** before a program starts. A line is added to the file every 5 seconds (`UnixLib$MallocStatsEvery <seconds>`, 1–3600) while the program mallocs, and one at exit while the heap is still there. Each line has:
+  - the heap: its size, its areas' size and the address space their maxima hold, and segments;
+  - in use, free, the top chunk, the free chunks by kind with their bytes, and the largest;
+  - mapped blocks and Block areas;
+  - the counts since the previous line;
+  - failed requests and the last heap error.
+- **How it's written:** with the file SWIs (no stdio, no heap) and malloc's lock held. The time is looked at once every 4,096 calls. Each line walks the free chunks.
+
+**Verification.** Pi 4, MWC 0.38, `mwcruntest mstats` (new), with the heap in a dynamic area, in the application slot, and with the stats off:
+- `mallinfo` adds up (in use + free = arena) before and after a 1 MB block, and after two threads (one on another core) churn about 14 million blocks of mixed sizes for 2.5 s.
+- The file gets a line a second and one at exit. In that churn, about 720,000 large-bin inserts took 4.4 million sorting steps (6 a chunk).
+- `auxabort`, `auxfault` and `auxtrap` (new) check P46 against a crash on another core. An aux thread with a 20 MB block calls `abort ()`, reads its guard page, or runs an undefined instruction. Each time the program ends with the signal and `bigcount` finds no Block area left.
+- The full set gives the same results as rc35.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
