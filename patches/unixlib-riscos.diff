@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..b1444e3 100644
+index e887b17..ab6617a 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,6 +622,7 @@ netlib_src = \
@@ -92,7 +92,14 @@ index e887b17..b1444e3 100644
  else
  string_src += \
  	string/_memcpy.s \
-@@ -1070,6 +1084,8 @@ else
+@@ -1065,11 +1079,14 @@ sys_src = \
+ 	sys/_vfork.s
+ if ARM_EABI
+ sys_src += \
+-	sys/mman-armeabi.c
++	sys/mman-armeabi.c \
++	sys/mman-pmp.c
+ else
  sys_src += \
  	sys/mman.c
  endif
@@ -101,7 +108,7 @@ index e887b17..b1444e3 100644
  endif
  sys_src += \
  	sys/errlist.c
-@@ -1220,6 +1236,7 @@ unix_src = \
+@@ -1220,6 +1237,7 @@ unix_src = \
  	unix/ul_select.c \
  	unix/ul_setenv.c \
  	unix/stat.c \
@@ -109,7 +116,7 @@ index e887b17..b1444e3 100644
  	unix/statfs.c \
  	unix/sync.c \
  	unix/sysconf.c \
-@@ -1469,6 +1486,7 @@ nobase_noinst_HEADERS = \
+@@ -1469,6 +1487,7 @@ nobase_noinst_HEADERS = \
  	incl-local/internal/sigstate.h \
  	incl-local/internal/swiparams.h \
  	incl-local/internal/symlinks.h \
@@ -117,7 +124,7 @@ index e887b17..b1444e3 100644
  	incl-local/internal/tty.h \
  	incl-local/internal/unix.h \
  	incl-local/locale.h \
-@@ -1499,7 +1517,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
+@@ -1499,7 +1518,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
  	$(stdio_src) $(stdlib_src) $(string_src) $(sys_src) \
  	$(termios_src) $(time_src) $(unistd_src) $(unix_src) $(wchar_src)
  
@@ -135,11 +142,11 @@ index e887b17..b1444e3 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 13:0:8 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 14:0:9 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
-@@ -1553,7 +1584,7 @@ gcrt0.o: crt/gcrt0.s
+@@ -1553,7 +1585,7 @@ gcrt0.o: crt/gcrt0.s
  # SUL module ----------------
  
  # Build the SharedUnixLibrary module
@@ -148,7 +155,7 @@ index e887b17..b1444e3 100644
  
  sul.o: module/sul.s
  	$(CCASCOMPILE) -o sul.o -c `test -f 'module/sul.s' || echo '$(srcdir)/'`module/sul.s
-@@ -1564,6 +1595,14 @@ sul.o: module/sul.s
+@@ -1564,6 +1596,14 @@ sul.o: module/sul.s
  sul$(EXEEXT): sul.o
  	$(STRIP) -O binary -o sul$(EXEEXT) sul.o
  
@@ -2443,10 +2450,10 @@ index 898d16e..ca57fdb 100644
  
  /* Maximum value that an unsigned long long int can hold.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/malloc.h b/gcc4/recipe/files/gcc/libunixlib/include/malloc.h
-index c3ea78d..00754b8 100644
+index c3ea78d..cf65868 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/malloc.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/malloc.h
-@@ -10,6 +10,26 @@
+@@ -10,6 +10,34 @@
  
  __BEGIN_DECLS
  
@@ -2467,6 +2474,14 @@ index c3ea78d..00754b8 100644
 +};
 +
 +extern struct mallinfo mallinfo (void) __THROW;
++
++/* 2026 (P54): mallopt's parameters, as glibc's.  */
++#define M_MXFAST            1
++#define M_TRIM_THRESHOLD   -1
++#define M_TOP_PAD          -2
++#define M_MMAP_THRESHOLD   -3
++#define M_MMAP_MAX         -4
++extern int mallopt (int __param, int __val) __THROW;
 +/* A summary of the heap on stderr.  */
 +extern void malloc_stats (void) __THROW;
 +
@@ -12724,7 +12739,7 @@ index 7bb9f46..d41061e 100644
  			}
  			nread += p - buf;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..2225634 100644
+index 46a40ba..b475fd6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -741,20 +741,7 @@ extern "C" {
@@ -12749,7 +12764,7 @@ index 46a40ba..2225634 100644
  
  /*
    SVID/XPG defines four standard parameter numbers for mallopt,
-@@ -1300,6 +1287,21 @@ void     public_mSTATs(void);
+@@ -1300,6 +1287,40 @@ void     public_mSTATs(void);
  
  #define M_MMAP_MAX             -4
  
@@ -12766,12 +12781,31 @@ index 46a40ba..2225634 100644
 +#if defined(__ARM_EABI__) && !defined(DEFAULT_MMAP_MAX)
 +#define DEFAULT_MMAP_MAX       (32)
 +#define UL_BIG_AREAS 1
++/* 2026 (P54, from riscos-unixlib-web W42): and blocks of UL_MAP_MIN
++   bytes and over that the heap's top can't take are mapped in UnixLib's
++   own mmap area (sys/mman-pmp.c), so that free gives their memory back
++   (the heap's areas never shrink but at the top); its cache of freed
++   pages makes most such maps and frees cost no SWI.  Not with
++   *Set UnixLib$MMap armeabi, nor if the area can't be made.  */
++#define UL_MAP_MIN (64 * 1024)
++extern int __pmp_available (void);
++extern int __heap_big_blocks;	/* sys/brk.c (P37) */
++extern int __pmp_mmap_holds (const void *addr, size_t len);
++static int ul_map_state;	/* 0 not decided, 1 on, -1 off */
++static CHUNK_SIZE_T ul_map_min = UL_MAP_MIN;
++static int
++ul_map_on (void)
++{
++  if (ul_map_state == 0)
++    ul_map_state = __pmp_available () ? 1 : -1;
++  return ul_map_state > 0;
++}
 +#endif
 +
  #ifndef DEFAULT_MMAP_MAX
  #if HAVE_MMAP
  #define DEFAULT_MMAP_MAX       (65536)
-@@ -1404,6 +1406,14 @@ struct malloc_chunk {
+@@ -1404,6 +1425,14 @@ struct malloc_chunk {
  
    struct malloc_chunk* fd;         /* double links -- used only if free. */
    struct malloc_chunk* bk;
@@ -12786,7 +12820,7 @@ index 46a40ba..2225634 100644
  };
  
  
-@@ -1506,7 +1516,7 @@ nextchunk-> +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+@@ -1506,7 +1535,7 @@ nextchunk-> +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  #define mem2chunk(mem) ((mchunkptr)(void*)((char*)(mem) - 2*SIZE_SZ))
  
  /* The smallest possible chunk */
@@ -12795,7 +12829,7 @@ index 46a40ba..2225634 100644
  
  /* The smallest size we can malloc is an aligned minimal chunk */
  
-@@ -1692,8 +1702,15 @@ typedef struct malloc_chunk* mbinptr;
+@@ -1692,8 +1721,15 @@ typedef struct malloc_chunk* mbinptr;
    BK = P->bk;                                                          \
    FD->bk = BK;                                                         \
    BK->fd = FD;                                                         \
@@ -12811,7 +12845,7 @@ index 46a40ba..2225634 100644
  /*
    Indexing
  
-@@ -1712,7 +1729,11 @@ typedef struct malloc_chunk* mbinptr;
+@@ -1712,7 +1748,11 @@ typedef struct malloc_chunk* mbinptr;
      requests via mmap.
  */
  
@@ -12824,7 +12858,7 @@ index 46a40ba..2225634 100644
  #define NSMALLBINS         32
  #define SMALLBIN_WIDTH      8
  #define MIN_LARGE_SIZE    256
-@@ -1750,8 +1771,10 @@ static int largebin_index(unsigned int sz) {
+@@ -1750,8 +1790,10 @@ static int largebin_index(unsigned int sz) {
      m = 13 - n + (x & ~(x>>1));
    }
  
@@ -12837,7 +12871,7 @@ index 46a40ba..2225634 100644
  }
  
  #define bin_index(sz) \
-@@ -1989,6 +2012,54 @@ typedef struct malloc_state *mstate;
+@@ -1989,6 +2031,54 @@ typedef struct malloc_state *mstate;
  
  static void malloc_consolidate (mstate av);
  
@@ -12892,7 +12926,7 @@ index 46a40ba..2225634 100644
  /*
     All uses of av_ are via get_malloc_state().
     At most one "call" to get_malloc_state is made per invocation of
-@@ -2019,6 +2090,11 @@ static __inline void malloc_init_state(mstate av)
+@@ -2019,6 +2109,11 @@ static __inline void malloc_init_state(mstate av)
    av->top_pad        = DEFAULT_TOP_PAD;
    av->n_mmaps_max    = DEFAULT_MMAP_MAX;
    av->mmap_threshold = DEFAULT_MMAP_THRESHOLD;
@@ -12904,7 +12938,7 @@ index 46a40ba..2225634 100644
    av->trim_threshold = DEFAULT_TRIM_THRESHOLD;
  
  #if MORECORE_CONTIGUOUS
-@@ -2406,6 +2482,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2406,6 +2501,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    CHUNK_SIZE_T    sum;            /* for updating stats */
  
    size_t          pagemask  = av->pagesize - 1;
@@ -12913,19 +12947,41 @@ index 46a40ba..2225634 100644
  
    /*
      If there is space available in fastbins, consolidate and retry
-@@ -2446,7 +2524,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2431,8 +2528,19 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+     rather than expanding top.
+   */
+ 
++#ifdef UL_BIG_AREAS
++  /* 2026 (P37, P54): an area of its own for a block of
++     __heap_big_threshold () (16 MB) and over (P37 counts them against
++     n_mmaps_max); else the own mmap area for one of ul_map_min (64 KB)
++     and over.  */
++  int ul_big = (CHUNK_SIZE_T)(nb) >= (CHUNK_SIZE_T)(av->mmap_threshold)
++	       && __heap_big_blocks < av->n_mmaps_max;
++  if (ul_big
++      || ((CHUNK_SIZE_T)(nb) >= ul_map_min && ul_map_on ())) {
++#else
+   if ((CHUNK_SIZE_T)(nb) >= (CHUNK_SIZE_T)(av->mmap_threshold) &&
+       (av->n_mmaps < av->n_mmaps_max)) {
++#endif
+ 
+     char* mm;             /* return value from mmap call*/
+ 
+@@ -2446,7 +2554,13 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
      /* Don't try if size wraps around 0 */
      if ((CHUNK_SIZE_T)(size) > (CHUNK_SIZE_T)(nb)) {
  
 +#ifdef UL_BIG_AREAS
-+      mm = (char*)__heap_big_map(size);
++      mm = ul_big ? (char*)__heap_big_map(size) : (char*)(MORECORE_FAILURE);
++      if (mm == (char*)(MORECORE_FAILURE) && ul_map_on ())
++        mm = (char*)(MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE));
 +#else
        mm = (char*)(MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE));
 +#endif
  
        if (mm != (char*)(MORECORE_FAILURE)) {
  
-@@ -2528,6 +2610,12 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2528,6 +2642,12 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    if (contiguous(av))
      size -= old_size;
  
@@ -12938,7 +12994,7 @@ index 46a40ba..2225634 100644
    /*
      Round to a multiple of page size.
      If MORECORE is not contiguous, this ensures that we only call it
-@@ -2544,8 +2632,23 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2544,8 +2664,23 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
      below even if we cannot call MORECORE.
    */
  
@@ -12963,7 +13019,7 @@ index 46a40ba..2225634 100644
  
    /*
      If have mmap, try using it as a backup when MORECORE fails or
-@@ -2557,7 +2660,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2557,7 +2692,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    */
  
  #if HAVE_MMAP
@@ -12976,7 +13032,7 @@ index 46a40ba..2225634 100644
  
      /* Cannot merge with old top, so add its size back in */
      if (contiguous(av))
-@@ -2768,6 +2875,9 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2768,6 +2907,9 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
        }
      }
  
@@ -12986,7 +13042,7 @@ index 46a40ba..2225634 100644
      /* Update statistics */
      sum = av->sbrked_mem;
      if (sum > (CHUNK_SIZE_T)(av->max_sbrked_mem))
-@@ -2798,6 +2908,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2798,6 +2940,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    }
  
    /* catch all failure paths */
@@ -12995,7 +13051,7 @@ index 46a40ba..2225634 100644
    MALLOC_FAILURE_ACTION;
    return 0;
  }
-@@ -2904,6 +3016,9 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -2904,6 +3048,9 @@ void *malloc_unlocked (void *state, size_t bytes)
    */
  
    checked_request2size(bytes, nb);
@@ -13005,7 +13061,7 @@ index 46a40ba..2225634 100644
  
    /*
      Bypass search if no frees yet
-@@ -2961,8 +3076,10 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -2961,8 +3108,10 @@ void *malloc_unlocked (void *state, size_t bytes)
  
    else {
      idx = largebin_index(nb);
@@ -13017,7 +13073,7 @@ index 46a40ba..2225634 100644
    }
  
    /*
-@@ -2976,6 +3093,7 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -2976,6 +3125,7 @@ void *malloc_unlocked (void *state, size_t bytes)
    while ( (victim = unsorted_chunks(av)->bk) != unsorted_chunks(av)) {
      bck = victim->bk;
      size = chunksize(victim);
@@ -13025,7 +13081,7 @@ index 46a40ba..2225634 100644
  
      /*
         If a small request, try to use last remainder if it is the
-@@ -2996,6 +3114,7 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -2996,6 +3146,7 @@ void *malloc_unlocked (void *state, size_t bytes)
        unsorted_chunks(av)->bk = unsorted_chunks(av)->fd = remainder;
        av->last_remainder = remainder;
        remainder->bk = remainder->fd = unsorted_chunks(av);
@@ -13033,7 +13089,7 @@ index 46a40ba..2225634 100644
  
        set_head(victim, nb | PREV_INUSE);
        set_head(remainder, remainder_size | PREV_INUSE);
-@@ -3029,22 +3148,44 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -3029,22 +3180,44 @@ void *malloc_unlocked (void *state, size_t bytes)
        bck = bin_at(av, victim_index);
        fwd = bck->fd;
  
@@ -13086,7 +13142,7 @@ index 46a40ba..2225634 100644
      }
  
      mark_bin(av, victim_index);
-@@ -3066,10 +3207,20 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -3066,10 +3239,20 @@ void *malloc_unlocked (void *state, size_t bytes)
    if (!in_smallbin_range(nb)) {
      bin = bin_at(av, idx);
  
@@ -13111,7 +13167,7 @@ index 46a40ba..2225634 100644
          remainder_size = size - nb;
          unlink(victim, bck, fwd);
  
-@@ -3084,6 +3235,7 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -3084,6 +3267,7 @@ void *malloc_unlocked (void *state, size_t bytes)
            remainder = chunk_at_offset(victim, nb);
            unsorted_chunks(av)->bk = unsorted_chunks(av)->fd = remainder;
            remainder->bk = remainder->fd = unsorted_chunks(av);
@@ -13119,7 +13175,7 @@ index 46a40ba..2225634 100644
            set_head(victim, nb | PREV_INUSE);
            set_head(remainder, remainder_size | PREV_INUSE);
            set_foot(remainder, remainder_size);
-@@ -3147,10 +3299,8 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -3147,10 +3331,8 @@ void *malloc_unlocked (void *state, size_t bytes)
  
        remainder_size = size - nb;
  
@@ -13132,7 +13188,7 @@ index 46a40ba..2225634 100644
  
        /* Exhaust */
        if (remainder_size < MINSIZE) {
-@@ -3165,6 +3315,7 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -3165,6 +3347,7 @@ void *malloc_unlocked (void *state, size_t bytes)
  
          unsorted_chunks(av)->bk = unsorted_chunks(av)->fd = remainder;
          remainder->bk = remainder->fd = unsorted_chunks(av);
@@ -13140,7 +13196,7 @@ index 46a40ba..2225634 100644
          /* advertise as last remainder */
          if (in_smallbin_range(nb))
            av->last_remainder = remainder;
-@@ -3235,6 +3386,7 @@ void free_unlocked (void *state, void * mem)
+@@ -3235,6 +3418,7 @@ void free_unlocked (void *state, void * mem)
    if (mem != 0) {
      p = mem2chunk(mem);
      size = chunksize(p);
@@ -13148,7 +13204,7 @@ index 46a40ba..2225634 100644
  
      check_inuse_chunk(p);
      /*
-@@ -3300,6 +3452,7 @@ void free_unlocked (void *state, void * mem)
+@@ -3300,6 +3484,7 @@ void free_unlocked (void *state, void * mem)
          p->fd = fwd;
          bck->fd = p;
          fwd->bk = p;
@@ -13156,7 +13212,7 @@ index 46a40ba..2225634 100644
  
          set_head(p, size | PREV_INUSE);
          set_foot(p, size);
-@@ -3333,8 +3486,10 @@ void free_unlocked (void *state, void * mem)
+@@ -3333,8 +3518,10 @@ void free_unlocked (void *state, void * mem)
        */
  
        if ((CHUNK_SIZE_T)(size) >= FASTBIN_CONSOLIDATION_THRESHOLD) {
@@ -13168,19 +13224,21 @@ index 46a40ba..2225634 100644
  
  #ifndef MORECORE_CANNOT_TRIM
          if ((CHUNK_SIZE_T)(chunksize(av->top)) >=
-@@ -3358,7 +3513,11 @@ void free_unlocked (void *state, void * mem)
+@@ -3358,7 +3545,13 @@ void free_unlocked (void *state, void * mem)
        INTERNAL_SIZE_T offset = p->prev_size;
        av->n_mmaps--;
        av->mmapped_mem -= (size + offset);
 +#ifdef UL_BIG_AREAS
 +      ret = __heap_big_unmap((char*)p - offset);
++      if (ret != 0)	/* (P54) not a P37 block: the own mmap area's */
++        ret = munmap((char*)p - offset, size + offset);
 +#else
        ret = munmap((char*)p - offset, size + offset);
 +#endif
        /* munmap returns non-zero on failure */
        assert(ret == 0);
  #endif
-@@ -3424,6 +3583,7 @@ static void malloc_consolidate(mstate av)
+@@ -3424,6 +3617,7 @@ static void malloc_consolidate(mstate av)
          do {
            check_inuse_chunk(p);
            nextp = p->fd;
@@ -13188,7 +13246,7 @@ index 46a40ba..2225634 100644
  
            /* Slightly streamlined version of consolidation code in free() */
            size = p->size & ~PREV_INUSE;
-@@ -3453,6 +3613,7 @@ static void malloc_consolidate(mstate av)
+@@ -3453,6 +3647,7 @@ static void malloc_consolidate(mstate av)
              set_head(p, size | PREV_INUSE);
              p->bk = unsorted_bin;
              p->fd = first_unsorted;
@@ -13196,19 +13254,24 @@ index 46a40ba..2225634 100644
              set_foot(p, size);
            }
  
-@@ -3645,7 +3806,11 @@ void *realloc_unlocked (void *state, void * oldmem, size_t bytes)
+@@ -3645,7 +3840,16 @@ void *realloc_unlocked (void *state, void * oldmem, size_t bytes)
      if (oldsize == newsize - offset)
        return oldmem;
  
 +#ifdef UL_BIG_AREAS
 +    cp = (char*)__heap_big_remap((char*)oldp - offset, newsize);
++    /* (P54) a block in the own mmap area grows or shrinks there */
++    if (cp == (char*)MORECORE_FAILURE
++        && __pmp_mmap_holds ((char*)oldp - offset, oldsize + offset))
++      cp = (char*)mremap((char*)oldp - offset, oldsize + offset, newsize,
++                         MREMAP_MAYMOVE);
 +#else
      cp = (char*)mremap((char*)oldp - offset, oldsize + offset, newsize, MREMAP_MAYMOVE);
 +#endif
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +4070,298 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +4109,298 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -13507,7 +13570,7 @@ index 46a40ba..2225634 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4374,39 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4413,39 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -13547,7 +13610,7 @@ index 46a40ba..2225634 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4420,42 @@ void __free (void *ptr)
+@@ -3930,6 +4459,42 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -13590,10 +13653,68 @@ index 46a40ba..2225634 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
-@@ -4051,6 +4577,358 @@ int __malloc_trim (size_t bytes)
+@@ -4050,6 +4615,444 @@ int __malloc_trim (size_t bytes)
+ }
  weak_alias (__malloc_trim, malloc_trim)
  
- 
++/* 2026 (P54, from riscos-unixlib-web W48): mallopt, declared above but
++   never defined in UnixLib's copy of dlmalloc.  M_MMAP_THRESHOLD sets the
++   size from which blocks are mapped in the own mmap area (64 KB;
++   P54), M_MMAP_MAX the number of blocks in areas of their own (P37) and
++   0 stops both.  Returns 1 if PARAM is known and VALUE acceptable.  */
++int __mallopt (int param, int value)
++{
++  struct ul_global *gbl = &__ul_global;
++  mstate av = (mstate) gbl->malloc_state;
++  int ok = 1;
++
++  if (av == NULL)
++    return 0;
++  if (gbl->pthread_system_running)
++    __pthread_disable_ints ();
++  malloc_consolidate (av);
++  switch (param)
++    {
++    case M_MXFAST:
++      if (value >= 0 && value <= MAX_FAST_SIZE)
++	set_max_fast (av, value);
++      else
++	ok = 0;
++      break;
++    case M_TRIM_THRESHOLD:
++      av->trim_threshold = value;
++      break;
++    case M_TOP_PAD:
++      av->top_pad = value;
++      break;
++    case M_MMAP_THRESHOLD:
++      if (value < 0)
++	ok = 0;
++#ifdef UL_BIG_AREAS
++      else
++	ul_map_min = value < (int) MINSIZE ? MINSIZE : value;
++#else
++      else
++	av->mmap_threshold = value;
++#endif
++      break;
++    case M_MMAP_MAX:
++      av->n_mmaps_max = value;
++#ifdef UL_BIG_AREAS
++      if (value <= 0)
++	ul_map_state = -1;
++#endif
++      break;
++    default:
++      ok = 0;
++    }
++  if (gbl->pthread_system_running)
++    __pthread_enable_ints ();
++  return ok;
++}
++weak_alias (__mallopt, mallopt)
++
++
 +#include <stdio.h>
 +#include <time.h>
 +#include <swis.h>
@@ -13776,6 +13897,35 @@ index 46a40ba..2225634 100644
 +  p = mst_u (p, mst.sbrks - mst_prev.sbrks);
 +  p = mst_s (p, " failed ");
 +  p = mst_u (p, mst.sbrk_fails - mst_prev.sbrk_fails);
++#ifdef UL_BIG_AREAS
++  {
++    /* (P54) The own mmap area, since the last line.  */
++    extern int __pmp_stats (unsigned int *);
++    static unsigned int prev[8];
++    unsigned int v[8];
++    if (__pmp_stats (v))
++      {
++	p = mst_s (p, "\n  own mmap: maps ");
++	p = mst_u (p, v[0] - prev[0]);
++	p = mst_s (p, " (from the cache ");
++	p = mst_u (p, v[2] - prev[2]);
++	p = mst_s (p, ") unmaps ");
++	p = mst_u (p, v[1] - prev[1]);
++	p = mst_s (p, " pages taken ");
++	p = mst_u (p, v[3] - prev[3]);
++	p = mst_s (p, " given back ");
++	p = mst_u (p, v[4] - prev[4]);
++	p = mst_s (p, " SWIs ");
++	p = mst_u (p, v[5] - prev[5]);
++	p = mst_s (p, "; cached ");
++	p = mst_m (p, v[6] * 4096);
++	p = mst_s (p, ", areas ");
++	p = mst_u (p, v[7]);
++	for (int i = 0; i < 8; i++)
++	  prev[i] = v[i];
++      }
++  }
++#endif
 +  p = mst_s (p, "; requests failed ");
 +  p = mst_u (p, mst.fails);
 +  if (mst.fails)
@@ -13832,7 +13982,7 @@ index 46a40ba..2225634 100644
 +  return (long long) ts.tv_sec * 1000000000LL + ts.tv_nsec;
 +}
 +
-+static char mst_buf[640];
++static char mst_buf[800];
 +
 +/* With malloc's lock held, from malloc_unlocked: every 4096 calls, look
 +   at the time.  */
@@ -13934,7 +14084,7 @@ index 46a40ba..2225634 100644
 +void __malloc_stats (void)
 +{
 +  struct ul_global *gbl = &__ul_global;
-+  static char buf[640];
++  static char buf[800];
 +  if (gbl->malloc_state == NULL)
 +    return;
 +  if (gbl->pthread_system_running)
@@ -13945,11 +14095,10 @@ index 46a40ba..2225634 100644
 +  fwrite (buf, 1, n, stderr);
 +}
 +weak_alias (__malloc_stats, malloc_stats)
-+
+ 
  /*
     There is exactly one instance of this struct in this malloc.
-    If you are adapting this malloc in a way that does NOT use a static
-@@ -4066,4 +4944,5 @@ void __ul_malloc_init (void)
+@@ -4066,4 +5069,5 @@ void __ul_malloc_init (void)
  {
    __ul_global.malloc_state = (void *) &gbl_state;
    malloc_init_state (__ul_global.malloc_state);
@@ -16738,10 +16887,10 @@ index cdee4d5..5d987c6 100644
    sulproc->sul_exec (sulproc->pid, cli,
  		     (void *) __ul_memory.stack_limit,
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
-index 14d4f3e..ab1b4b6 100644
+index 14d4f3e..fd26479 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
-@@ -5,28 +5,60 @@
+@@ -5,30 +5,88 @@
  /* sys/mman.c: Written by Peter Burwood, 1 November 1996, June 1997  */
  /* sys/mman-armeabi.c: Adapted from the above by Lee Noar, March 2021  */
  
@@ -16801,8 +16950,47 @@ index 14d4f3e..ab1b4b6 100644
 +
  static char coredump_dir[256];
  
++/* 2026 (P54, from riscos-unixlib-web W29): anonymous mappings are
++   UnixLib's own (mman-pmp.c); each returns "not ours" for anything
++   else.  */
++extern void *__pmp_mmap (void *addr, size_t len, int prot, int flags);
++extern int __pmp_munmap (void *addr, size_t len, int *result);
++extern int __pmp_mprotect (void *addr, size_t len, int prot, int *result);
++extern int __pmp_madvise (void *addr, size_t len, int advice, int *result);
++extern int __pmp_msync (void *addr, size_t len, int *result);
++extern int __pmp_mremap (void *addr, size_t old_len, size_t new_len,
++			 int may_move, void **result);
++extern void __pmp_mmap_exit (void);
++
++/* *Set UnixLib$MMapLog 1: each anonymous mapping that goes to
++   ARMEABISupport (and so leaves an "mmap#N" area behind) is reported on
++   stderr (from riscos-unixlib-web W33).  */
++static void
++mmap_log (const char *what, size_t len, int prot, int flags)
++{
++  static int state = -1;
++  if (state < 0)
++    state = getenv ("UnixLib$MMapLog") != NULL;
++  if (state)
++    fprintf (stderr, "UnixLib: %s: len %zu prot %d flags 0x%x\n",
++	     what, len, prot, flags);
++}
++
  void
-@@ -100,6 +132,35 @@ __munmap_all (void)
+ __init_coredump (const char *dir)
+ {
+@@ -87,7 +145,9 @@ __unixlib_write_coredump (const char *dir)
+ void
+ __munmap_all (void)
+ {
+-  /* NOOP. This is handled by ARMEABISupport.  */
++  /* ARMEABISupport's mappings are handled by ARMEABISupport; UnixLib's
++     own area (P54) goes here.  */
++  __pmp_mmap_exit ();
+ }
+ 
+ /* Map addresses starting near ADDR and extending for LEN bytes.  from
+@@ -100,6 +160,35 @@ __munmap_all (void)
     deallocates any previous mapping for the affected region.  */
  void *
  mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
@@ -16838,7 +17026,23 @@ index 14d4f3e..ab1b4b6 100644
  {
    struct ul_global *gbl = &__ul_global;
  
-@@ -114,34 +175,70 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -111,37 +200,86 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+   if (flags & MAP_COPY)
+     return (void *) __set_errno (ENOSYS);
+ 
++  /* 2026 (P54): anonymous memory from UnixLib's own area.  When that is
++     full, a mapping that may go anywhere is ARMEABISupport's, as before
++     (riscos-unixlib-web W30).  */
++  if (flags & MAP_ANON)
++    {
++      void *own = __pmp_mmap (addr, len, prot, flags);
++      if (own == (void *) -1 && errno == ENOMEM && !(flags & MAP_FIXED))
++	own = (void *) -2;
++      if (own != (void *) -2)
++	return own;
++      mmap_log ("anonymous mmap via ARMEABISupport", len, prot, flags);
++    }
++
    /* We don't support MAP_PRIVATE. However, we will just use MAP_SHARED instead
       rather than changing all the user code calling us.  */
  
@@ -16916,7 +17120,7 @@ index 14d4f3e..ab1b4b6 100644
  
    while (count < mapped_size)
      {
-@@ -150,8 +247,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -150,8 +288,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
        if (size < 0)
  	{
  	  int save_errno = errno;
@@ -16928,7 +17132,7 @@ index 14d4f3e..ab1b4b6 100644
  	  return (void *) __set_errno (save_errno);
  	}
        else if (size == 0)
-@@ -159,7 +258,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -159,7 +299,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
  
        count += size;
      }
@@ -16937,7 +17141,7 @@ index 14d4f3e..ab1b4b6 100644
  
    /* Ref: http://linux.die.net/man/2/mmap
     * "For a file that is not a multiple of the page size, the remaining memory
-@@ -169,7 +268,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -169,7 +309,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
    if (mapped_size - len > 0)
      memset (result + len, 0, mapped_size - len);
  
@@ -16946,7 +17150,20 @@ index 14d4f3e..ab1b4b6 100644
  }
  
  /* Deallocate any mapping for the region starting at ADDR and extending LEN
-@@ -200,21 +299,34 @@ munmap (void * addr, size_t len)
+@@ -179,6 +319,12 @@ munmap (void * addr, size_t len)
+ {
+   PTHREAD_UNSAFE
+ 
++  {
++    int own;
++    if (__pmp_munmap (addr, len, &own))	/* (P54) */
++      return own;
++  }
++
+   _kernel_oserror *err;
+   void *mmap_addr;
+   size_t size;
+@@ -200,21 +346,34 @@ munmap (void * addr, size_t len)
      {
        /* The start of a previously allocated block was passed in, is it a file
         * mapping?  */
@@ -16986,7 +17203,7 @@ index 14d4f3e..ab1b4b6 100644
    err = _swix(ARMEABISupport_MMapOp, _INR(0,2), ARMEABISUPPORT_MMAPOP_UNMAP,
  						addr,
  						len);
-@@ -232,8 +344,9 @@ mprotect (void * addr __attribute__ ((__unused__)),
+@@ -232,8 +391,15 @@ mprotect (void * addr __attribute__ ((__unused__)),
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -16994,10 +17211,16 @@ index 14d4f3e..ab1b4b6 100644
    if (!addr || (size_t)addr & (gbl->pagesize - 1))
 -    return EINVAL;
 +    return __set_errno (EINVAL);
++
++  {
++    int own;
++    if (__pmp_mprotect (addr, len, prot, &own))	/* (P54) */
++      return own;
++  }
  
    _kernel_oserror *err;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,3), ARMEABISUPPORT_MMAPOP_PROTECT,
-@@ -250,7 +363,7 @@ mprotect (void * addr __attribute__ ((__unused__)),
+@@ -250,7 +416,7 @@ mprotect (void * addr __attribute__ ((__unused__)),
     file it maps.  Filesystem operations on a file being mapped are
     unpredictable before this is done.  */
  int
@@ -17006,7 +17229,7 @@ index 14d4f3e..ab1b4b6 100644
  {
    const struct ul_global *gbl = &__ul_global;
  
-@@ -262,6 +375,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -262,9 +428,16 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
    off_t offset;
    int prot, flags, fd;
  
@@ -17014,7 +17237,16 @@ index 14d4f3e..ab1b4b6 100644
    if ((size_t)addr & (gbl->pagesize - 1))
      return __set_errno (EINVAL);
  
-@@ -282,9 +396,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
++  {
++    int own;
++    if (__pmp_msync (addr, len, &own))	/* (P54) */
++      return own;
++  }
++
+   err = _swix(ARMEABISupport_MMapOp, _INR(0,1)|_OUTR(0,5),
+ 				     ARMEABISUPPORT_MMAPOP_GET_INFO,
+ 				     addr,
+@@ -282,9 +455,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
    if (addr + len > mmap_addr + size)
      return __set_errno (ENOMEM);
  
@@ -17025,7 +17257,7 @@ index 14d4f3e..ab1b4b6 100644
      return __set_errno (EINVAL);
  
    /* If no length specified, flush the whole mapping.  */
-@@ -294,10 +406,29 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -294,10 +465,29 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
        addr = mmap_addr;
      }
  
@@ -17058,7 +17290,33 @@ index 14d4f3e..ab1b4b6 100644
  
    return fail ? __set_errno (EIO) : 0;
  }
-@@ -349,6 +480,49 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
+@@ -312,6 +502,12 @@ madvise (void * addr, size_t len, int advice)
+   if ((size_t)addr & (gbl->pagesize - 1))
+     return __set_errno (EINVAL);
+ 
++  {
++    int own;
++    if (__pmp_madvise (addr, len, advice, &own))	/* (P54) */
++      return own;
++  }
++
+   int fd;
+   _kernel_oserror *err;
+   err = _swix(ARMEABISupport_MMapOp, _INR(0,1)|_OUT(4),
+@@ -337,6 +533,12 @@ madvise (void * addr, size_t len, int advice)
+ void *
+ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
+ {
++  {
++    void *own;
++    if (__pmp_mremap (addr, old_len, new_len, may_move, &own))	/* (P54) */
++      return own;
++  }
++
+   _kernel_oserror *err;
+   void *result;
+   err = _swix(ARMEABISupport_MMapOp, _INR(0,4)|_OUT(0), ARMEABISUPPORT_MMAPOP_MREMAP,
+@@ -349,6 +551,49 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
    return err ? (void *)__ul_seterr (err, __errno_from_armeabisupport(err->errnum)) : result;
  }
  
@@ -17108,7 +17366,7 @@ index 14d4f3e..ab1b4b6 100644
  int shm_open(const char *name, int oflag, mode_t mode)
  {
    _kernel_oserror *err;
-@@ -359,7 +533,10 @@ int shm_open(const char *name, int oflag, mode_t mode)
+@@ -359,7 +604,10 @@ int shm_open(const char *name, int oflag, mode_t mode)
  						       mode,
  						       &fd);
  
@@ -17120,7 +17378,7 @@ index 14d4f3e..ab1b4b6 100644
  }
  
  int shm_unlink(const char *name)
-@@ -403,6 +580,9 @@ int __errno_from_armeabisupport (int errnum)
+@@ -403,6 +651,9 @@ int __errno_from_armeabisupport (int errnum)
    case ARMEABISUPPORT_ERROR_ENOMEM:
      error = ENOMEM;
      break;
@@ -17130,7 +17388,7 @@ index 14d4f3e..ab1b4b6 100644
    default:
      error = EOPSYS;
      break;
-@@ -410,3 +590,500 @@ int __errno_from_armeabisupport (int errnum)
+@@ -410,3 +661,500 @@ int __errno_from_armeabisupport (int errnum)
  
    return error;
  }
@@ -17630,6 +17888,941 @@ index 14d4f3e..ab1b4b6 100644
 +	     ARMEABISUPPORT_FILEOP_OPEN, ro_file, oflag & ~O_SHAREDFILE, mode,
 +	     &fd);
 +  return err ? fd_error (err) : fd;
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
+new file mode 100644
+index 0000000..aed00e2
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
+@@ -0,0 +1,929 @@
++/* Anonymous memory mappings in UnixLib's own dynamic area.
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P54): from riscos-unixlib-web (W29, W34, W36, W37, W42, W47c;
++   the web tree's file mappings, W33, and thread stacks, W30, stay
++   there), with a cache of freed pages (see pmp_cache below).
++
++   mmap (MAP_ANON, without MAP_SHARED), with
++   munmap, mprotect, madvise, msync and mremap on such mappings, are
++   served from a Physical Memory Pool dynamic area that this program owns,
++   instead of ARMEABISupport's mmap areas:
++
++   - the area belongs to this program alone and is removed when it exits
++     (ARMEABISupport left an empty "mmap#0" area behind after every run);
++   - pages are claimed when mapped and given their access at once, so no
++     abort handler maps pages in on first touch;
++   - protection is real: each page's access privilege is set with
++     OS_DynamicArea 22.  PROT_NONE doesn't depend on there being an
++     access privilege with no user access (RISC OS on Linux has none):
++     the page is mapped out but stays claimed, so any access faults and
++     mprotect back maps the same page, contents and all, in again.  A
++     page never committed has no memory behind it.  Read-only takes the
++     closest privilege that can't be written (it may be executable).
++
++   The PRM's rules (OS_DynamicArea 0, 21, 22, 23, 24; OS_Memory 18) are
++   followed: the area is a PMP (flag bit 20; "requires specific pages",
++   bit 8; not sparse); logical page N always holds PMP page N, so the
++   pool's maximum physical size only grows as far as the highest page
++   used; pages are claimed with "kernel picks" (-2) and released after
++   they are unmapped.
++
++   MAP_SHARED|MAP_ANON is here too (W34).  Not here (still
++   ARMEABISupport's): file mappings and shared memory between tasks.
++
++   *Set UnixLib$MMap armeabi before a program starts gives the old way, to
++   compare.  A program may set its area's largest size with
++   `int __unixlib_mmap_area_mb = <megabytes>;' (default 64; it was 96 in
++   the web tree: each area holds its maximum of address space, and a
++   browser's eight ran the machine out of it, 7 Dec).
++
++   W34: when the area is full, or a mapping is bigger than it, another
++   area is made ("<name> mmap 2", ...: up to PMP_AREAS, each the default
++   size or the mapping's, whichever is bigger), instead of going to
++   ARMEABISupport.  ARMEABISupport's areas can't be removed once made (its
++   handler refuses), so each one a program caused stayed until a restart
++   (Octane's zlib test asks for 128 MB at once).  All of ours go when the
++   program exits, also after a fatal signal (__exit_status ->
++   __dynamic_area_exit -> __munmap_all).  */
++
++#include <errno.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <swis.h>
++
++#include <internal/os.h>
++#include <internal/unix.h>
++#include <internal/local.h>
++#include <pthread.h>
++
++#ifndef OS_DynamicArea
++#define OS_DynamicArea 0x66
++#endif
++#ifndef OS_Memory
++#define OS_Memory 0x68
++#endif
++#ifndef OS_Module
++#define OS_Module 0x1E
++#endif
++#ifndef OS_SynchroniseCodeAreas
++#define OS_SynchroniseCodeAreas 0x6E
++#endif
++
++extern int __unixlib_mmap_area_mb __attribute__ ((weak));
++extern const char *const __dynamic_da_name __attribute__ ((weak));
++
++#define PAGE 4096u
++#define BATCH 128		/* page list entries per SWI */
++#define DEFAULT_AREA_MB 64
++#define DEFAULT_CACHE_MB 32
++
++/* What each logical page of the area is.  */
++enum
++{
++  PG_FREE = 0,			/* not part of any mapping */
++  PG_RESERVED = 1,		/* part of a mapping, no page behind it */
++  PG_MAPPED = 2,		/* part of a mapping, page mapped */
++  PG_HIDDEN = 3,		/* PROT_NONE: page kept (contents too), not
++				   mapped in, so any access faults */
++  PG_CACHED = 4			/* (P54) not part of any mapping, but its
++				   page is kept, mapped read/write */
++};
++
++/* (P54) Free for a new mapping.  */
++#define PG_AVAIL(k) ((k) == PG_FREE || (k) == PG_CACHED)
++
++#define PMP_AREAS 8
++
++struct pmp
++{
++  int area;
++  char *base;
++  unsigned pages;		/* logical size in pages */
++  unsigned phys_max;		/* the pool's maximum physical size */
++  unsigned char *kind;		/* per page: PG_* */
++  unsigned char *prot;		/* per page: the PROT_* given */
++  unsigned hint;		/* (P54) no page below this is PG_AVAIL */
++};
++
++static int pmp_state;		/* 0 not tried, 1 in use, -1 not available */
++static struct pmp pmps[PMP_AREAS];
++static int pmp_count;
++static unsigned pmp_default_pages;
++static unsigned *pmp_handler;	/* the areas' handler, in the RMA */
++static int pmp_ap[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
++static char pmp_name[32];
++
++/* 2026 (P54): the cache of freed pages.
++
++   Every page munmap gave back cost two SWIs (OS_DynamicArea 22 and 21:
++   map out, release), and every page mmap took cost two or three (21, 22,
++   and 22 again for a protection other than read/write).  With malloc
++   mapping blocks of 64 KB and over here (W42), a program that keeps
++   making and freeing such blocks made thousands of them; a thread on
++   another core waits for core 0 for each (Strada, stage 2: 11,747 calls
++   and 1.1 s of waiting per Octane run, MWC 0.40's table, 7 Dec).
++
++   So munmap of read/write pages keeps them (PG_CACHED: still claimed,
++   still mapped) and mmap takes cached pages before fresh ones, zeroing
++   them, with no SWI.  When more than the limit is cached, pages are
++   given back, highest first, down to three quarters of it, in lists of
++   up to BATCH pages a SWI.  *Set UnixLib$MMapCache <MB> before a
++   program starts sets the limit (default 32 MB); 0 turns the cache
++   off.  */
++static unsigned pmp_cache_max;	/* pages */
++static unsigned pmp_cached;	/* pages PG_CACHED now */
++
++/* (P54) Counts, for UnixLib$MallocStats (stdlib/alloc.c).  */
++static struct
++{
++  unsigned mmaps, munmaps, hits, pages_in, pages_out, swis;
++} pst;
++
++/* The access privilege for PROT_* bits (OS_Memory 18).  Privileged
++   modes get the same access as user mode, so a SWI given a buffer in a
++   mapping can use it as the program can, and no further.  */
++static int
++pmp_access (int prot)
++{
++  prot &= PROT_READ | PROT_WRITE | PROT_EXEC;
++  if (pmp_ap[prot] >= 0)
++    return pmp_ap[prot];
++  unsigned want = 0;
++  if (prot & PROT_EXEC)
++    want |= 1 | 8;
++  if (prot & PROT_WRITE)
++    want |= 2 | 16;
++  if (prot & PROT_READ)
++    want |= 4 | 32;
++  /* Writable or executable implies readable on ARM.  */
++  if (want & (3 | 24))
++    want |= 4 | 32;
++  int ap;
++  /* Exactly that; else nothing that may be written that shouldn't be
++     (other extra access allowed); else the user's access as asked.  */
++  unsigned nowrite = (prot & PROT_WRITE) ? 0 : (2 | 16);
++  if (_swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want, 0x3F, &ap)
++      && _swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want, want | nowrite, &ap)
++      && _swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want & 7, want & 7, &ap))
++    return -1;
++  pmp_ap[prot] = ap;
++  return ap;
++}
++
++/* The area's handler.  A PMP needs one (PRM, OS_DynamicArea 0); nothing
++   asks it to grow or shrink, but if anything does it refuses shrinking
++   (PreShrink and TestShrink: nothing may go) and allows the rest.  In
++   the RMA, as the kernel may call it while another task is paged in.  */
++static const unsigned pmp_handler_code[] = {
++  0xE3500002,			/* CMP   r0, #2      PreShrink */
++  0x03A02000,			/* MOVEQ r2, #0      nothing may go */
++  0xE3500004,			/* CMP   r0, #4      TestShrink */
++  0x03A03000,			/* MOVEQ r3, #0 */
++  0xE1500000,			/* CMP   r0, r0      V clear */
++  0xE1A0F00E			/* MOV   pc, lr */
++};
++
++/* Another area of at least PAGES pages, or NULL.  */
++static struct pmp *
++pmp_add (unsigned pages)
++{
++  if (pmp_count >= PMP_AREAS)
++    return NULL;
++  if (pages < pmp_default_pages)
++    pages = pmp_default_pages;
++
++  /* W37: bookkeeping, two bytes a page, from the RMA, not the heap.
++     malloc comes here (sysmalloc -> mmap) when its heap is full; a
++     calloc here then went back into malloc -> mmap -> pmp_add until the
++     stack overflowed (WebKit 2.52's jsc at ~520 MB on ROL).  The guard
++     stops any other way back in: that mmap fails with ENOMEM.  */
++  static int adding;
++  if (adding)
++    return NULL;
++  unsigned char *kind;
++  if (_swix (OS_Module, _IN (0) | _IN (3) | _OUT (2), 6, pages * 2, &kind))
++    return NULL;
++  memset (kind, 0, pages * 2);
++  adding = 1;
++
++  char name[40];
++  if (pmp_count)
++    snprintf (name, sizeof (name), "%s %d", pmp_name, pmp_count + 1);
++  else
++    strcpy (name, pmp_name);
++
++  /* Flags: bit 7 (not draggable), bit 8 (requires specific pages), bit
++     20 (physical memory pool).  The area's own access bits (0-3) don't
++     matter for a PMP: each page has its own.  */
++  int area;
++  void *base;
++  int max;
++  unsigned phys = 256;
++  pst.swis++;
++  if (_swix (OS_DynamicArea, _INR (0, 9) | _OUT (1) | _OUT (3) | _OUT (5),
++	     0, -1, 0, -1, (1 << 7) | (1 << 8) | (1 << 20), pages * PAGE,
++	     pmp_handler, 0, name, phys, &area, &base, &max))
++    {
++      _swix (OS_Module, _INR (0, 2), 7, 0, kind);
++      adding = 0;
++      return NULL;
++    }
++  if (!base || (unsigned) max < PAGE)
++    {
++      _swix (OS_DynamicArea, _INR (0, 1), 1, area);
++      _swix (OS_Module, _INR (0, 2), 7, 0, kind);
++      adding = 0;
++      return NULL;
++    }
++
++  struct pmp *a = &pmps[pmp_count++];
++  a->area = area;
++  a->base = base;
++  a->pages = (unsigned) max / PAGE;
++  if (a->pages > pages)
++    a->pages = pages;
++  a->phys_max = phys;
++  a->kind = kind;
++  a->prot = kind + pages;
++  a->hint = 0;
++  adding = 0;
++  return a;
++}
++
++static int
++pmp_open (void)
++{
++  if (pmp_state)
++    return pmp_state > 0;
++  pmp_state = -1;
++
++  const char *how = getenv ("UnixLib$MMap");
++  if (how && !strcmp (how, "armeabi"))
++    return 0;
++
++  unsigned mb = (&__unixlib_mmap_area_mb && __unixlib_mmap_area_mb > 0)
++		? (unsigned) __unixlib_mmap_area_mb : DEFAULT_AREA_MB;
++  if (mb > 1024)
++    mb = 1024;
++  pmp_default_pages = mb * (1024 * 1024 / PAGE);
++
++  /* (P54) The cache's limit.  */
++  const char *cache = getenv ("UnixLib$MMapCache");
++  unsigned cmb = DEFAULT_CACHE_MB;
++  if (cache && *cache >= '0' && *cache <= '9')
++    {
++      cmb = 0;
++      while (*cache >= '0' && *cache <= '9' && cmb < 4096)
++	cmb = cmb * 10 + (*cache++ - '0');
++    }
++  pmp_cache_max = cmb * (1024 * 1024 / PAGE);
++
++  void *code;
++  if (_swix (OS_Module, _IN (0) | _IN (3) | _OUT (2), 6,
++	     sizeof (pmp_handler_code), &code))
++    return 0;
++  memcpy (code, pmp_handler_code, sizeof (pmp_handler_code));
++  _swix (OS_SynchroniseCodeAreas, _INR (0, 2), 1, code,
++	 (char *) code + sizeof (pmp_handler_code) - 4);
++  pmp_handler = code;
++
++  if (&__dynamic_da_name && __dynamic_da_name)
++    {
++      strncpy (pmp_name, __dynamic_da_name, 24);
++      pmp_name[24] = '\0';
++      char *heap = strstr (pmp_name, " Heap");
++      if (heap)
++	*heap = '\0';
++      strcat (pmp_name, " mmap");
++    }
++  else
++    strcpy (pmp_name, "UnixLib mmap");
++
++  if (!pmp_add (pmp_default_pages))
++    {
++      _swix (OS_Module, _INR (0, 2), 7, 0, code);
++      pmp_handler = NULL;
++      return 0;
++    }
++  pmp_state = 1;
++  return 1;
++}
++
++/* W42: for malloc (stdlib/alloc.c): 1 if anonymous mmap is served from
++   this program's own area, so that large blocks can be mapped there and
++   given back when freed.  */
++int
++__pmp_available (void)
++{
++  __pthread_disable_ints ();
++  int ok = pmp_open ();
++  __pthread_enable_ints ();
++  return ok;
++}
++
++/* The area that holds [ADDR, ADDR+LEN), or NULL.  */
++static struct pmp *
++pmp_holds (const void *addr, size_t len)
++{
++  if (pmp_state <= 0)
++    return NULL;
++  const char *p = addr;
++  for (int i = 0; i < pmp_count; i++)
++    {
++      struct pmp *a = &pmps[i];
++      char *end = a->base + (size_t) a->pages * PAGE;
++      if (p >= a->base && p < end && len <= (size_t) (end - p))
++	return a;
++    }
++  return NULL;
++}
++
++int
++__pmp_mmap_holds (const void *addr, size_t len)
++{
++  return pmp_holds (addr, len) != NULL;
++}
++
++/* Let page indices up to TOP (exclusive) be used.  */
++static int
++pmp_grow_phys (struct pmp *a, unsigned top)
++{
++  if (top <= a->phys_max)
++    return 1;
++  unsigned want = ((top + 255) & ~255u) - a->phys_max;
++  unsigned got = 0;
++  pst.swis++;
++  _swix (OS_DynamicArea, _INR (0, 2) | _OUT (2), 23, a->area, want, &got);
++  a->phys_max += got;
++  return top <= a->phys_max;
++}
++
++/* Run a page list through OS_DynamicArea REASON (21 or 22).  */
++/* The last error from the OS here, for tests and diagnostics.  */
++char __pmp_mmap_error[96];
++
++static int
++pmp_list (struct pmp *a, int reason, unsigned (*list)[3], unsigned n)
++{
++  int *at = (int *) list;
++  int left = n;
++  while (left > 0)
++    {
++      int *was = at;
++      pst.swis++;
++      _kernel_oserror *e = _swix (OS_DynamicArea, _INR (0, 3) | _OUTR (2, 3),
++				  reason, a->area, at, left, &at, &left);
++      if (e)
++	{
++	  snprintf (__pmp_mmap_error, sizeof (__pmp_mmap_error),
++		    "OS_DynamicArea %d, page %d flags &%X: %s", reason, at[0],
++		    at[2], e->errmess);
++	  return 0;
++	}
++      /* W47c: no progress on this call (not only the first) ends it; it
++	 looped for ever before.  */
++      if (left && at == was)
++	return 0;
++    }
++  return 1;
++}
++
++/* (P54) Pages from INDEX on may be free again.  */
++static inline void
++pmp_hint (struct pmp *a, unsigned index)
++{
++  if (index < a->hint)
++    a->hint = index;
++}
++
++/* Give pages FIRST..FIRST+N-1 memory, mapped with PROT, zeroed.  Pages
++   already mapped keep their contents and take PROT.  (P54) Cached pages
++   are zeroed and used as they are (given PROT if it isn't read/write).  */
++static int
++pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
++{
++  if (!pmp_grow_phys (a, first + n))
++    return 0;
++  int ap_fill = pmp_access (prot | PROT_READ | PROT_WRITE);
++  int ap = pmp_access (prot);
++  if (ap_fill < 0 || ap < 0)
++    {
++      snprintf (__pmp_mmap_error, sizeof (__pmp_mmap_error),
++		"no access privilege for prot %d", ap < 0 ? prot : prot | 3);
++      return 0;
++    }
++
++  unsigned list[BATCH][3];
++  unsigned i = 0;
++  while (i < n)
++    {
++      /* A run of pages with nothing behind them: claim, map, zero.  */
++      unsigned run = 0;
++      while (i + run < n && run < BATCH
++	     && (a->kind[first + i + run] == PG_RESERVED
++		 || a->kind[first + i + run] == PG_FREE))
++	run++;
++      if (run)
++	{
++	  for (unsigned k = 0; k < run; k++)
++	    {
++	      list[k][0] = first + i + k;
++	      list[k][1] = (unsigned) -2;
++	      list[k][2] = 0;
++	    }
++	  if (!pmp_list (a, 21, list, run))
++	    return 0;
++	  for (unsigned k = 0; k < run; k++)
++	    {
++	      list[k][0] = first + i + k;
++	      list[k][1] = first + i + k;
++	      list[k][2] = ap_fill;
++	    }
++	  if (!pmp_list (a, 22, list, run))
++	    {
++	      /* (P54) Claimed but not mapped: give them back (the caller's
++		 release only gives back pages it knows are mapped).  */
++	      for (unsigned k = 0; k < run; k++)
++		list[k][1] = (unsigned) -1, list[k][2] = 0;
++	      pmp_list (a, 21, list, run);
++	      return 0;
++	    }
++	  pst.pages_in += run;
++	  memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
++	  for (unsigned k = 0; k < run; k++)
++	    {
++	      a->kind[first + i + k] = PG_MAPPED;
++	      a->prot[first + i + k] = prot;
++	    }
++	  if (ap != ap_fill)
++	    {
++	      for (unsigned k = 0; k < run; k++)
++		list[k][2] = ap;
++	      if (!pmp_list (a, 22, list, run))
++		return 0;
++	    }
++	  i += run;
++	  continue;
++	}
++      /* (P54) A run of cached pages: read/write already; zeroed.  */
++      while (i + run < n && run < BATCH
++	     && a->kind[first + i + run] == PG_CACHED)
++	run++;
++      if (run)
++	{
++	  memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
++	  pmp_cached -= run;
++	  for (unsigned k = 0; k < run; k++)
++	    {
++	      a->kind[first + i + k] = PG_MAPPED;
++	      a->prot[first + i + k] = prot;
++	    }
++	  if (ap != ap_fill)
++	    {
++	      for (unsigned k = 0; k < run; k++)
++		{
++		  list[k][0] = first + i + k;
++		  list[k][1] = first + i + k;
++		  list[k][2] = ap;
++		}
++	      if (!pmp_list (a, 22, list, run))
++		return 0;
++	    }
++	  i += run;
++	  continue;
++	}
++      /* A run of pages with memory (mapped, or hidden by PROT_NONE): mapped
++	 in with the new access, contents kept.  */
++      while (i + run < n && run < BATCH
++	     && (a->kind[first + i + run] == PG_MAPPED
++		 || a->kind[first + i + run] == PG_HIDDEN))
++	run++;
++      for (unsigned k = 0; k < run; k++)
++	{
++	  list[k][0] = first + i + k;
++	  list[k][1] = first + i + k;
++	  list[k][2] = ap;
++	  a->prot[first + i + k] = prot;
++	  a->kind[first + i + k] = PG_MAPPED;
++	}
++      if (!pmp_list (a, 22, list, run))
++	return 0;
++      i += run;
++    }
++  return 1;
++}
++
++/* Take the memory from pages FIRST..FIRST+N-1; they become KIND
++   (PG_RESERVED or PG_FREE).  (P54) Cached pages too.  */
++static void
++pmp_release (struct pmp *a, unsigned first, unsigned n, int kind)
++{
++  unsigned unmap[BATCH][3], give[BATCH][3];
++  unsigned i = 0;
++  while (i < n)
++    {
++      unsigned nu = 0, ng = 0;
++      while (i < n && ng < BATCH)
++	{
++	  int was = a->kind[first + i];
++	  if (was == PG_MAPPED || was == PG_CACHED)
++	    {
++	      unmap[nu][0] = first + i;
++	      unmap[nu][1] = (unsigned) -1;
++	      unmap[nu][2] = 0;
++	      nu++;
++	    }
++	  if (was == PG_MAPPED || was == PG_HIDDEN || was == PG_CACHED)
++	    {
++	      give[ng][0] = first + i;
++	      give[ng][1] = (unsigned) -1;
++	      give[ng][2] = 0;
++	      ng++;
++	    }
++	  if (was == PG_CACHED)
++	    pmp_cached--;
++	  a->kind[first + i] = kind;
++	  a->prot[first + i] = PROT_NONE;
++	  i++;
++	}
++      /* Unmap (22, page -1), then give the pages back (21, page -1).  */
++      if (nu)
++	pmp_list (a, 22, unmap, nu);
++      if (ng)
++	pmp_list (a, 21, give, ng);
++      pst.pages_out += ng;
++    }
++  if (kind == PG_FREE)
++    pmp_hint (a, first);
++}
++
++/* (P54) Cached pages beyond the limit go back to RISC OS, the highest
++   first, down to three quarters of it.  */
++static void
++pmp_trim (void)
++{
++  if (pmp_cached <= pmp_cache_max)
++    return;
++  unsigned target = pmp_cache_max - pmp_cache_max / 4;
++  for (int i = pmp_count - 1; i >= 0 && pmp_cached > target; i--)
++    {
++      struct pmp *a = &pmps[i];
++      unsigned p = a->pages;
++      while (p > 0 && pmp_cached > target)
++	{
++	  if (a->kind[p - 1] != PG_CACHED)
++	    {
++	      p--;
++	      continue;
++	    }
++	  unsigned end = p;
++	  while (p > 0 && a->kind[p - 1] == PG_CACHED
++		 && end - (p - 1) <= pmp_cached - target)
++	    p--;
++	  pmp_release (a, p, end - p, PG_FREE);
++	}
++    }
++}
++
++/* (P54) munmap of pages FIRST..FIRST+N-1: read/write pages are cached
++   (if the cache is on), the rest given back.  */
++static void
++pmp_uncommit (struct pmp *a, unsigned first, unsigned n)
++{
++  unsigned i = 0;
++  while (i < n)
++    {
++      unsigned run = 0;
++      while (i + run < n && pmp_cache_max
++	     && a->kind[first + i + run] == PG_MAPPED
++	     && a->prot[first + i + run] == (PROT_READ | PROT_WRITE))
++	run++;
++      if (run)
++	{
++	  for (unsigned k = 0; k < run; k++)
++	    {
++	      a->kind[first + i + k] = PG_CACHED;
++	      a->prot[first + i + k] = PROT_NONE;
++	    }
++	  pmp_cached += run;
++	  pmp_hint (a, first + i);
++	  i += run;
++	  continue;
++	}
++      while (i + run < n
++	     && !(pmp_cache_max && a->kind[first + i + run] == PG_MAPPED
++		  && a->prot[first + i + run] == (PROT_READ | PROT_WRITE)))
++	run++;
++      pmp_release (a, first + i, run, PG_FREE);
++      i += run;
++    }
++  pmp_trim ();
++}
++
++/* A free run of N pages, or -1.  (P54) Cached pages count as free; the
++   search starts at the area's hint.  */
++static int
++pmp_find (struct pmp *a, unsigned n)
++{
++  while (a->hint < a->pages && !PG_AVAIL (a->kind[a->hint]))
++    a->hint++;
++  unsigned run = 0;
++  for (unsigned p = a->hint; p < a->pages; p++)
++    {
++      run = PG_AVAIL (a->kind[p]) ? run + 1 : 0;
++      if (run == n)
++	return (int) (p + 1 - n);
++    }
++  return -1;
++}
++
++/* mmap for an anonymous private mapping, or (void *) -2 if it isn't
++   ours to do (UnixLib then uses ARMEABISupport as before).  */
++void *
++__pmp_mmap (void *addr, size_t len, int prot, int flags)
++{
++  /* W34: MAP_SHARED|MAP_ANON too.  Nothing else can reach an anonymous
++     mapping (there is no descriptor to open it by, and RISC OS has no
++     fork that would share it), so it is the same as a private one here;
++     in ARMEABISupport it left a "mmap#N" area behind for good.  */
++  if (!(flags & MAP_ANON) || !len)
++    return (void *) -2;
++  flags &= ~MAP_SHARED;
++  struct pmp *a = NULL;
++  if ((flags & MAP_FIXED) && !(a = pmp_holds (addr, len)))
++    return (void *) -2;
++  if (!(flags & MAP_FIXED) && !pmp_open ())
++    return (void *) -2;
++
++  unsigned n = (len + PAGE - 1) / PAGE;
++  void *result = (void *) -1;
++  __pthread_disable_ints ();
++  int first = -1;
++  if (flags & MAP_FIXED)
++    {
++      if ((size_t) addr & (PAGE - 1))
++	{
++	  __pthread_enable_ints ();
++	  return (void *) __set_errno (EINVAL);
++	}
++      first = ((char *) addr - a->base) / PAGE;
++      /* A new mapping replaces what was there: old contents go.  */
++      pmp_release (a, first, n, PG_RESERVED);
++    }
++  else
++    {
++      for (int i = 0; i < pmp_count && first < 0; i++)
++	{
++	  a = &pmps[i];
++	  first = pmp_find (a, n);
++	}
++      /* W34: full, or bigger than an area: another area.  */
++      if (first < 0 && (a = pmp_add (n + 256)) != NULL)
++	first = pmp_find (a, n);
++    }
++  if (first >= 0)
++    {
++      unsigned cached = 0;
++      for (unsigned k = 0; k < n; k++)
++	if (a->kind[first + k] == PG_FREE)
++	  a->kind[first + k] = PG_RESERVED;
++	else if (a->kind[first + k] == PG_CACHED)
++	  cached++;
++      pst.mmaps++;
++      if (cached == n && prot != PROT_NONE)
++	pst.hits++;
++      /* PROT_NONE: address space only, no memory behind it (P54: cached
++	 pages there go back).  */
++      if (prot == PROT_NONE && cached)
++	pmp_release (a, first, n, PG_RESERVED);
++      if (prot == PROT_NONE || pmp_commit (a, first, n, prot))
++	result = a->base + (size_t) first * PAGE;
++      else
++	{
++	  pmp_release (a, first, n, PG_FREE);
++	  errno = ENOMEM;
++	}
++    }
++  else
++    errno = ENOMEM;
++  __pthread_enable_ints ();
++  return result;
++}
++
++/* munmap, mprotect, madvise, msync, mremap on our mappings: 1 if handled
++   (*RESULT set), 0 if not ours.  */
++int
++__pmp_munmap (void *addr, size_t len, int *result)
++{
++  struct pmp *a = pmp_holds (addr, len);
++  if (!a)
++    return 0;
++  if ((size_t) addr & (PAGE - 1))
++    {
++      *result = __set_errno (EINVAL);
++      return 1;
++    }
++  unsigned first = ((char *) addr - a->base) / PAGE;
++  __pthread_disable_ints ();
++  pst.munmaps++;
++  pmp_uncommit (a, first, (len + PAGE - 1) / PAGE);	/* (P54) */
++  __pthread_enable_ints ();
++  *result = 0;
++  return 1;
++}
++
++int
++__pmp_mprotect (void *addr, size_t len, int prot, int *result)
++{
++  struct pmp *a = pmp_holds (addr, len);
++  if (!a)
++    return 0;
++  unsigned first = ((char *) addr - a->base) / PAGE;
++  unsigned n = (len + PAGE - 1) / PAGE;
++  __pthread_disable_ints ();
++  for (unsigned k = 0; k < n; k++)
++    if (PG_AVAIL (a->kind[first + k]))
++      {
++	__pthread_enable_ints ();
++	*result = __set_errno (ENOMEM);
++	return 1;
++      }
++  /* A page with nothing behind it gets memory (zeroed) when it is made
++     accessible; one made PROT_NONE keeps its page and its contents.  */
++  int ok = 1;
++  if (prot == PROT_NONE)
++    {
++      /* Mapped out, page kept (see the top of this file).  */
++      unsigned list[BATCH][3];
++      unsigned run = 0;
++      for (unsigned k = 0; k < n && ok; k++)
++	{
++	  if (a->kind[first + k] != PG_MAPPED)
++	    continue;
++	  list[run][0] = first + k;
++	  list[run][1] = (unsigned) -1;
++	  list[run][2] = 0;
++	  a->prot[first + k] = PROT_NONE;
++	  a->kind[first + k] = PG_HIDDEN;
++	  if (++run == BATCH)
++	    {
++	      ok = pmp_list (a, 22, list, run);
++	      run = 0;
++	    }
++	}
++      if (ok && run)
++	ok = pmp_list (a, 22, list, run);
++    }
++  else
++    ok = pmp_commit (a, first, n, prot);
++  __pthread_enable_ints ();
++  *result = ok ? 0 : __set_errno (ENOMEM);
++  return 1;
++}
++
++int
++__pmp_madvise (void *addr, size_t len, int advice, int *result)
++{
++  if (!pmp_holds (addr, len))
++    return 0;
++  /* MADV_DONTNEED and the like: the pages are kept (and so are their
++     contents).  Linux would hand back zeroed pages on the next touch,
++     which needs pages mapped in on demand; nothing in the programs this
++     library is for depends on the zeros.  */
++  (void) advice;
++  *result = 0;
++  return 1;
++}
++
++int
++__pmp_msync (void *addr, size_t len, int *result)
++{
++  if (!pmp_holds (addr, len))
++    return 0;
++  *result = 0;			/* nothing to write back */
++  return 1;
++}
++
++int
++__pmp_mremap (void *addr, size_t old_len, size_t new_len, int may_move,
++	      void **result)
++{
++  struct pmp *a = pmp_holds (addr, old_len);
++  if (!a)
++    return 0;
++  if ((size_t) addr & (PAGE - 1) || !new_len)
++    {
++      *result = (void *) __set_errno (EINVAL);
++      return 1;
++    }
++  unsigned first = ((char *) addr - a->base) / PAGE;
++  unsigned old_n = (old_len + PAGE - 1) / PAGE;
++  unsigned new_n = (new_len + PAGE - 1) / PAGE;
++  int prot = a->prot[first];
++  __pthread_disable_ints ();
++  if (new_n <= old_n)
++    {
++      pmp_uncommit (a, first + new_n, old_n - new_n);	/* (P54) */
++      *result = addr;
++      __pthread_enable_ints ();
++      return 1;
++    }
++  /* Grow in place if the pages after it are free.  */
++  unsigned k = old_n;
++  while (k < new_n && first + k < a->pages && PG_AVAIL (a->kind[first + k]))
++    k++;
++  if (k == new_n)
++    {
++      for (k = old_n; k < new_n; k++)
++	if (a->kind[first + k] == PG_FREE)
++	  a->kind[first + k] = PG_RESERVED;
++      /* (P54) cached pages: kept for the commit, or given back.  */
++      if (prot == PROT_NONE)
++	pmp_release (a, first + old_n, new_n - old_n, PG_RESERVED);
++      if (prot == PROT_NONE || pmp_commit (a, first + old_n, new_n - old_n, prot))
++	*result = addr;
++      else
++	{
++	  pmp_release (a, first + old_n, new_n - old_n, PG_FREE);
++	  *result = (void *) __set_errno (ENOMEM);
++	}
++      __pthread_enable_ints ();
++      return 1;
++    }
++  __pthread_enable_ints ();
++  if (!may_move)
++    {
++      *result = (void *) __set_errno (ENOMEM);
++      return 1;
++    }
++  void *moved = __pmp_mmap (NULL, new_len, prot | PROT_READ | PROT_WRITE,
++			    MAP_ANON | MAP_PRIVATE);
++  if (moved == (void *) -1 || moved == (void *) -2)
++    {
++      *result = (void *) __set_errno (ENOMEM);
++      return 1;
++    }
++  memcpy (moved, addr, old_n * PAGE);
++  int dummy;
++  if (!(prot & PROT_WRITE))
++    __pmp_mprotect (moved, new_len, prot, &dummy);
++  __pmp_munmap (addr, old_len, &dummy);
++  *result = moved;
++  return 1;
++}
++
++/* (P54) For UnixLib$MallocStats: OUT [0] mmaps, [1] munmaps, [2] mmaps
++   served wholly from the cache, [3] pages taken from RISC OS, [4] pages
++   given back, [5] SWIs, [6] pages cached now, [7] areas.  0 if the own
++   area isn't in use.  */
++int
++__pmp_stats (unsigned int *out)
++{
++  if (pmp_state <= 0)
++    return 0;
++  out[0] = pst.mmaps;
++  out[1] = pst.munmaps;
++  out[2] = pst.hits;
++  out[3] = pst.pages_in;
++  out[4] = pst.pages_out;
++  out[5] = pst.swis;
++  out[6] = pmp_cached;
++  out[7] = pmp_count;
++  return 1;
++}
++
++/* At exit (from __munmap_all, also after a fatal signal): the areas and
++   their handler go.  */
++void
++__pmp_mmap_exit (void)
++{
++  if (pmp_state <= 0)
++    return;
++  pmp_state = -1;
++  /* W36: every page is mapped out and given back (OS_DynamicArea 22 and
++     21, page -1), and the pool's size taken back to 0 (23), before the
++     area is removed.  Removing a PMP that still had pages didn't give
++     them back on RISC OS on Linux (ROM 5.31-30): each run of a program
++     lost all the memory its mappings held (a Pi went from 784 MB free to
++     2 MB in a few runs of a test claiming 340 MB).  */
++  for (int i = 0; i < pmp_count; i++)
++    {
++      extern void __ul_mwc_trace (const char *, unsigned int, unsigned int);
++      struct pmp *a = &pmps[i];
++      __ul_mwc_trace ("exit: own mmap area: pages, cached", a->pages,
++		      pmp_cached);
++      pmp_release (a, 0, a->pages, PG_FREE);
++      if (a->phys_max)
++	_swix (OS_DynamicArea, _INR (0, 2), 23, a->area, -(int) a->phys_max);
++      _swix (OS_DynamicArea, _INR (0, 1), 1, a->area);
++      _swix (OS_Module, _INR (0, 2), 7, 0, a->kind);
++      a->kind = a->prot = NULL;
++    }
++  pmp_count = 0;
++  if (pmp_handler)
++    _swix (OS_Module, _INR (0, 2), 7, 0, pmp_handler);
++  pmp_handler = NULL;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mmap64.c b/gcc4/recipe/files/gcc/libunixlib/sys/mmap64.c
 new file mode 100644
