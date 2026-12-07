@@ -27,6 +27,14 @@ struct mallinfo
 };
 
 extern struct mallinfo mallinfo (void) __THROW;
+
+/* 2026 (P54): mallopt's parameters, as glibc's.  */
+#define M_MXFAST            1
+#define M_TRIM_THRESHOLD   -1
+#define M_TOP_PAD          -2
+#define M_MMAP_THRESHOLD   -3
+#define M_MMAP_MAX         -4
+extern int mallopt (int __param, int __val) __THROW;
 /* A summary of the heap on stderr.  */
 extern void malloc_stats (void) __THROW;
 

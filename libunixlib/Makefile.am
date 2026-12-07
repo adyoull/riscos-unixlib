@@ -1079,7 +1079,8 @@ sys_src = \
 	sys/_vfork.s
 if ARM_EABI
 sys_src += \
-	sys/mman-armeabi.c
+	sys/mman-armeabi.c \
+	sys/mman-pmp.c
 else
 sys_src += \
 	sys/mman.c
@@ -1530,7 +1531,7 @@ unixlib_asm_deps = $(top_srcdir)/incl-local/internal/asm_dec.s \
 unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 $(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 
-libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 13:0:8 -Wl,--version-script -Wl,$(top_srcdir)/vscript
+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 14:0:9 -Wl,--version-script -Wl,$(top_srcdir)/vscript
 
 libm_la_SOURCES = libm-support/libm.c
 

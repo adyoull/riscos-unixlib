@@ -65,6 +65,10 @@
                mixed sizes for 2.5 s; malloc_stats (); with
                UnixLib$MallocStats <file> and UnixLib$MallocStatsEvery 1
                set, the file has two lines or more.
+     mapcache  (P54) mmap's freed pages are reused, zeroed, with no SWI;
+               2000 malloc/free pairs of 100 KB-2 MB on this core and on
+               another: maps, SWIs a pair (few, unless run with
+               UnixLib$MMapCache 0), every block checked.
      auxabort  (7 Dec) an aux thread with a 20 MB block calls abort ();
      auxfault  or reads its stack's guard page (a data abort), or
      auxtrap   runs an undefined instruction (as WebKit's WTFCrash):
@@ -1266,6 +1270,121 @@ abort_worker (void *arg)
   return p;
 }
 
+/* ---- (P54) the own mmap area and its cache ----------------------------- */
+
+#include <sys/mman.h>
+extern int __pmp_stats (unsigned int *);
+
+static int mc_cache_on;
+
+/* Pairs of malloc/free of 100 KB to 2 MB, 8 live, each filled and
+   checked; the SWIs the own mmap area made, per pair.  */
+static void *
+mc_churn (void *arg)
+{
+  long bad = 0;
+  int k = arg != NULL;
+  unsigned int seed = 777 + k;
+  char *live[8] = { 0 };
+  size_t len[8] = { 0 };
+  for (int n = 0; n < 2000; n++)
+    {
+      int i = n & 7;
+      if (live[i])
+	{
+	  if (live[i][0] != (char) i || live[i][len[i] - 1] != (char) ~i)
+	    bad++;
+	  free (live[i]);
+	}
+      seed = seed * 1103515245u + 12345u;
+      len[i] = 100000 + (seed >> 8) % 1900000;
+      live[i] = malloc (len[i]);
+      if (!live[i])
+	{
+	  bad++;
+	  continue;
+	}
+      live[i][0] = (char) i;
+      live[i][len[i] - 1] = (char) ~i;
+    }
+  for (int i = 0; i < 8; i++)
+    free (live[i]);
+  return (void *) bad;
+}
+
+static int
+mapcache_mode (void)
+{
+  int bad = 0;
+  unsigned int v0[8], v1[8];
+  const char *c = getenv ("UnixLib$MMapCache");
+  mc_cache_on = !(c && c[0] == '0');
+
+  /* Direct mmap: reused pages come back zeroed, whatever protection.  */
+  size_t n = 1u << 20;
+  char *p = mmap (NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (p == MAP_FAILED || !__pmp_stats (v0))
+    {
+      printf ("WRONG: no own mmap area (mmap %p)\nFAIL\n", p);
+      return 1;
+    }
+  memset (p, 0xAA, n);
+  munmap (p, n);
+  char *q = mmap (NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  int nz = 0;
+  for (size_t i = 0; q != MAP_FAILED && i < n; i += 512)
+    nz += q[i] != 0;
+  __pmp_stats (v1);
+  printf ("mapcache: 1 MB mapped, filled, unmapped and mapped again: %s,"
+	  " %d of %u samples not zero, from the cache %u, SWIs %u\n",
+	  q == p ? "same place" : "elsewhere", nz, (unsigned) (n / 512),
+	  v1[2] - v0[2], v1[5] - v0[5]);
+  if (q == MAP_FAILED || nz)
+    bad++;
+  if (mc_cache_on && (v1[2] - v0[2] != 1 || v1[5] != v0[5]))
+    printf ("WRONG: not from the cache\n"), bad++;
+  munmap (q, n);
+  char *r = mmap (NULL, n, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0);
+  nz = 0;
+  for (size_t i = 0; r != MAP_FAILED && i < n; i += 512)
+    nz += r[i] != 0;
+  if (r == MAP_FAILED || nz)
+    printf ("WRONG: read-only mapping of cached pages: %d not zero\n", nz),
+      bad++;
+  munmap (r, n);
+
+  /* malloc's large blocks (W42), on this core and on another.  */
+  for (int k = 0; k < 2; k++)
+    {
+      __pmp_stats (v0);
+      long long t0 = now_ns ();
+      void *res;
+      if (k == 0)
+	res = mc_churn (NULL);
+      else
+	{
+	  pthread_t t;
+	  make (&t, mc_churn, (void *) 1);
+	  pthread_join (t, &res);
+	}
+      long long t1 = now_ns ();
+      __pmp_stats (v1);
+      printf ("mapcache: 2000 malloc/free pairs of 100 KB-2 MB on %s: %lld ms,"
+	      " maps %u (from the cache %u), SWIs %u (%.2f a pair), pages taken"
+	      " %u given back %u, cached now %u KB; %ld wrong\n",
+	      k ? "another core" : "this core", (t1 - t0) / 1000000,
+	      v1[0] - v0[0], v1[2] - v0[2], v1[5] - v0[5],
+	      (v1[5] - v0[5]) / 2000.0, v1[3] - v0[3], v1[4] - v0[4],
+	      v1[6] * 4, (long) res);
+      if (res != NULL || v1[0] - v0[0] < 1000)
+	bad++;
+      if (mc_cache_on && v1[5] - v0[5] > 400)
+	printf ("WRONG: too many SWIs with the cache on\n"), bad++;
+    }
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
 /* ---- (P39) aux threads' malloc caches -------------------------------- */
 
 #define TC_THREADS 4
@@ -1668,6 +1787,8 @@ main (int argc, char **argv)
 
   if (strcmp (mode, "mstats") == 0)
     return mstats_mode ();
+  if (strcmp (mode, "mapcache") == 0)
+    return mapcache_mode ();
   if (strcmp (mode, "auxabort") == 0 || strcmp (mode, "auxfault") == 0
       || strcmp (mode, "auxtrap") == 0)
     {

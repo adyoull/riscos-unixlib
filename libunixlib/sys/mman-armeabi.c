@@ -61,6 +61,32 @@ void *__mmap_offset32 (void *addr, size_t len, int prot, int flags, int fd,
 
 static char coredump_dir[256];
 
+/* 2026 (P54, from riscos-unixlib-web W29): anonymous mappings are
+   UnixLib's own (mman-pmp.c); each returns "not ours" for anything
+   else.  */
+extern void *__pmp_mmap (void *addr, size_t len, int prot, int flags);
+extern int __pmp_munmap (void *addr, size_t len, int *result);
+extern int __pmp_mprotect (void *addr, size_t len, int prot, int *result);
+extern int __pmp_madvise (void *addr, size_t len, int advice, int *result);
+extern int __pmp_msync (void *addr, size_t len, int *result);
+extern int __pmp_mremap (void *addr, size_t old_len, size_t new_len,
+			 int may_move, void **result);
+extern void __pmp_mmap_exit (void);
+
+/* *Set UnixLib$MMapLog 1: each anonymous mapping that goes to
+   ARMEABISupport (and so leaves an "mmap#N" area behind) is reported on
+   stderr (from riscos-unixlib-web W33).  */
+static void
+mmap_log (const char *what, size_t len, int prot, int flags)
+{
+  static int state = -1;
+  if (state < 0)
+    state = getenv ("UnixLib$MMapLog") != NULL;
+  if (state)
+    fprintf (stderr, "UnixLib: %s: len %zu prot %d flags 0x%x\n",
+	     what, len, prot, flags);
+}
+
 void
 __init_coredump (const char *dir)
 {
@@ -119,7 +145,9 @@ __unixlib_write_coredump (const char *dir)
 void
 __munmap_all (void)
 {
-  /* NOOP. This is handled by ARMEABISupport.  */
+  /* ARMEABISupport's mappings are handled by ARMEABISupport; UnixLib's
+     own area (P54) goes here.  */
+  __pmp_mmap_exit ();
 }
 
 /* Map addresses starting near ADDR and extending for LEN bytes.  from
@@ -171,6 +199,19 @@ __mmap_offset32 (void *addr, size_t len, int prot, int flags, int fd,
   /* We don't support MAP_COPY.  */
   if (flags & MAP_COPY)
     return (void *) __set_errno (ENOSYS);
+
+  /* 2026 (P54): anonymous memory from UnixLib's own area.  When that is
+     full, a mapping that may go anywhere is ARMEABISupport's, as before
+     (riscos-unixlib-web W30).  */
+  if (flags & MAP_ANON)
+    {
+      void *own = __pmp_mmap (addr, len, prot, flags);
+      if (own == (void *) -1 && errno == ENOMEM && !(flags & MAP_FIXED))
+	own = (void *) -2;
+      if (own != (void *) -2)
+	return own;
+      mmap_log ("anonymous mmap via ARMEABISupport", len, prot, flags);
+    }
 
   /* We don't support MAP_PRIVATE. However, we will just use MAP_SHARED instead
      rather than changing all the user code calling us.  */
@@ -278,6 +319,12 @@ munmap (void * addr, size_t len)
 {
   PTHREAD_UNSAFE
 
+  {
+    int own;
+    if (__pmp_munmap (addr, len, &own))	/* (P54) */
+      return own;
+  }
+
   _kernel_oserror *err;
   void *mmap_addr;
   size_t size;
@@ -348,6 +395,12 @@ mprotect (void * addr __attribute__ ((__unused__)),
   if (!addr || (size_t)addr & (gbl->pagesize - 1))
     return __set_errno (EINVAL);
 
+  {
+    int own;
+    if (__pmp_mprotect (addr, len, prot, &own))	/* (P54) */
+      return own;
+  }
+
   _kernel_oserror *err;
   err = _swix(ARMEABISupport_MMapOp, _INR(0,3), ARMEABISUPPORT_MMAPOP_PROTECT,
 						addr,
@@ -378,6 +431,12 @@ msync (void * addr, size_t len, int syncflags)
   FDOP_CALLER ();
   if ((size_t)addr & (gbl->pagesize - 1))
     return __set_errno (EINVAL);
+
+  {
+    int own;
+    if (__pmp_msync (addr, len, &own))	/* (P54) */
+      return own;
+  }
 
   err = _swix(ARMEABISupport_MMapOp, _INR(0,1)|_OUTR(0,5),
 				     ARMEABISUPPORT_MMAPOP_GET_INFO,
@@ -443,6 +502,12 @@ madvise (void * addr, size_t len, int advice)
   if ((size_t)addr & (gbl->pagesize - 1))
     return __set_errno (EINVAL);
 
+  {
+    int own;
+    if (__pmp_madvise (addr, len, advice, &own))	/* (P54) */
+      return own;
+  }
+
   int fd;
   _kernel_oserror *err;
   err = _swix(ARMEABISupport_MMapOp, _INR(0,1)|_OUT(4),
@@ -468,6 +533,12 @@ madvise (void * addr, size_t len, int advice)
 void *
 mremap (void * addr, size_t old_len, size_t new_len, int may_move)
 {
+  {
+    void *own;
+    if (__pmp_mremap (addr, old_len, new_len, may_move, &own))	/* (P54) */
+      return own;
+  }
+
   _kernel_oserror *err;
   void *result;
   err = _swix(ARMEABISupport_MMapOp, _INR(0,4)|_OUT(0), ARMEABISUPPORT_MMAPOP_MREMAP,
