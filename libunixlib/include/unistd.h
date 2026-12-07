@@ -175,6 +175,35 @@ extern __off64_t lseek64 (int __fd, __off64_t __offset, int __whence)
 /* Close the file descriptor fd.  This is a cancellation point.  */
 extern int close (int __fd);
 
+/* 2026 (riscos-unixlib-web W41): read or write NBYTES at OFFSET without
+   moving the file position.  RISC OS files only (else ESPIPE).  These are
+   cancellation points.  */
+#if defined __USE_UNIX98 || defined __USE_XOPEN2K8
+# ifndef __USE_FILE_OFFSET64
+extern __ssize_t pread (int __fd, void *__buf, size_t __nbytes,
+			__off_t __offset) __wur;
+extern __ssize_t pwrite (int __fd, const void *__buf, size_t __n,
+			 __off_t __offset) __wur;
+# else
+#  ifdef __REDIRECT
+extern __ssize_t __REDIRECT (pread, (int __fd, void *__buf, size_t __nbytes,
+				     __off64_t __offset), pread64) __wur;
+extern __ssize_t __REDIRECT (pwrite, (int __fd, const void *__buf,
+				      size_t __nbytes, __off64_t __offset),
+			     pwrite64) __wur;
+#  else
+#   define pread pread64
+#   define pwrite pwrite64
+#  endif
+# endif
+# ifdef __USE_LARGEFILE64
+extern __ssize_t pread64 (int __fd, void *__buf, size_t __nbytes,
+			  __off64_t __offset) __wur;
+extern __ssize_t pwrite64 (int __fd, const void *__buf, size_t __n,
+			   __off64_t __offset) __wur;
+# endif
+#endif
+
 /* Read nbytes into buf from fd.  This is a cancellation point.  */
 extern __ssize_t read (int __fd, void *__buf, size_t __nbytes)
      __nonnull ((2)) __wur;

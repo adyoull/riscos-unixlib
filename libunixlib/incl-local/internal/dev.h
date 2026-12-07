@@ -74,6 +74,11 @@ extern void *__fsopen (struct __unixlib_fd *__fd, const char *__fname, int __mod
 extern int __fsclose (struct __unixlib_fd *__fd);
 extern int __fsread (struct __unixlib_fd *__fd, void *__data, int __nbyte);
 extern int __fswrite (struct __unixlib_fd *__fd, const void *__data, int __nbyte);
+/* 2026 (W41): pread/pwrite on a RISC OS file (unix/pread.c).  */
+extern __ssize_t __fspread (struct __unixlib_fd *__fd, void *__data,
+			  size_t __nbyte, unsigned long long __off);
+extern __ssize_t __fspwrite (struct __unixlib_fd *__fd, const void *__data,
+			   size_t __nbyte, unsigned long long __off);
 extern __off_t __fslseek (struct __unixlib_fd *__fd, __off_t __lpos, int __whence);
 /* 2026: lseek64 for RISC OS files, positions 0 to 4GB-1.  */
 extern __off64_t __fslseek64 (struct __unixlib_fd *__fd, __off64_t __lpos,

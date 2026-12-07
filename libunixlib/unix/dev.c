@@ -612,6 +612,81 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
   return nbyte - not_written;
 }
 
+/* 2026 (W41): pread and pwrite (unix/pread.c).  OS_GBPB 3 and 1 read or
+   write at a given position but leave the file pointer after the bytes
+   moved, so it is read first and put back; the thread switcher is held
+   off meanwhile, so another thread's read, write or lseek on the same
+   descriptor can't come in between (the position a thread sees is never
+   moved by a pread).  A position remembered past the extent (W28) isn't
+   touched.  OFF is checked by the caller.  */
+ssize_t
+__fspread (struct __unixlib_fd *file_desc, void *data, size_t nbyte,
+	   unsigned long long off)
+{
+  int handle = (int) file_desc->devicehandle->handle;
+  const _kernel_oserror *err;
+  __off_t ptr, extent;
+  unsigned left = 0;
+  ssize_t done = 0;
+
+  if (file_desc->dflag & FILE_ISDIR)
+    return __set_errno (EISDIR);
+#ifdef __ARM_EABI__
+  if (nbyte > 0)
+    touch_stack_pages (data, nbyte);
+#endif
+  __pthread_disable_ints ();
+  if ((err = SWI_OS_Args_GetFilePtr (handle, &ptr)) == NULL
+      && (err = SWI_OS_Args_GetExtent (handle, &extent)) == NULL
+      && off < (unsigned long) extent)
+    {
+      unsigned long count = (unsigned long) extent - (unsigned long) off;
+      if (count > nbyte)
+	count = nbyte;
+      err = _swix (OS_GBPB, _INR (0, 4) | _OUT (3), 3, handle, data,
+		   (unsigned) count, (unsigned) off, &left);
+      if (!err)
+	done = (ssize_t) (count - left);
+      const _kernel_oserror *err2 = SWI_OS_Args_SetFilePtr (handle, ptr);
+      if (!err)
+	err = err2;
+    }
+  __pthread_enable_ints ();
+  if (err)
+    return __ul_seterr (err, EOPSYS);
+  return done;
+}
+
+ssize_t
+__fspwrite (struct __unixlib_fd *file_desc, const void *data, size_t nbyte,
+	    unsigned long long off)
+{
+  int handle = (int) file_desc->devicehandle->handle;
+  const _kernel_oserror *err;
+  __off_t ptr;
+  unsigned left = 0;
+  ssize_t done = 0;
+
+  if (file_desc->dflag & FILE_ISDIR)
+    return __set_errno (EISDIR);
+  __pthread_disable_ints ();
+  if ((err = SWI_OS_Args_GetFilePtr (handle, &ptr)) == NULL)
+    {
+      /* Past the extent RISC OS fills the gap with zeros, as POSIX does.  */
+      err = _swix (OS_GBPB, _INR (0, 4) | _OUT (3), 1, handle, data,
+		   (unsigned) nbyte, (unsigned) off, &left);
+      if (!err)
+	done = (ssize_t) (nbyte - left);
+      const _kernel_oserror *err2 = SWI_OS_Args_SetFilePtr (handle, ptr);
+      if (!err)
+	err = err2;
+    }
+  __pthread_enable_ints ();
+  if (err)
+    return __ul_seterr (err, EOPSYS);
+  return done;
+}
+
 __off_t
 __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
 {
