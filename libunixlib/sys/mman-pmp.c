@@ -73,6 +73,8 @@
 #endif
 
 extern int __unixlib_mmap_area_mb __attribute__ ((weak));
+/* (P60) A program's own cache limit, in MB (0 turns the cache off).  */
+extern int __unixlib_mmap_cache_mb __attribute__ ((weak));
 extern const char *const __dynamic_da_name __attribute__ ((weak));
 
 #define PAGE 4096u
@@ -132,7 +134,7 @@ static char pmp_name[32];
    given back, highest first, down to three quarters of it, in lists of
    up to BATCH pages a SWI.  *Set UnixLib$MMapCache <MB> before a
    program starts sets the limit (default 32 MB); 0 turns the cache
-   off.  */
+   off.  (P60) Or the program's __unixlib_mmap_cache_mb.  */
 static unsigned pmp_cache_max;	/* pages */
 static unsigned pmp_cached;	/* pages PG_CACHED now */
 
@@ -270,9 +272,15 @@ pmp_open (void)
     mb = 1024;
   pmp_default_pages = mb * (1024 * 1024 / PAGE);
 
-  /* (P54) The cache's limit.  */
+  /* (P54) The cache's limit.  (P60) A program may set its own with
+     `int __unixlib_mmap_cache_mb = <megabytes>;' (Strada: Octane's large
+     blocks overflowed 32 MB, 7 Dec); UnixLib$MMapCache still overrides
+     it, for trying other sizes.  */
   const char *cache = getenv ("UnixLib$MMapCache");
   unsigned cmb = DEFAULT_CACHE_MB;
+  if (&__unixlib_mmap_cache_mb && __unixlib_mmap_cache_mb >= 0)
+    cmb = __unixlib_mmap_cache_mb < 4096
+	  ? (unsigned) __unixlib_mmap_cache_mb : 4096;
   if (cache && *cache >= '0' && *cache <= '9')
     {
       cmb = 0;
