@@ -61,6 +61,14 @@
                are checked.
      lines     (P35) this thread writes 20,000 text lines with fprintf to a
                file (64 KB buffer): prints the time; checks the file.
+     mstats    (P52) mallinfo () adds up; two threads churn blocks of
+               mixed sizes for 2.5 s; malloc_stats (); with
+               UnixLib$MallocStats <file> and UnixLib$MallocStatsEvery 1
+               set, the file has two lines or more.
+     auxabort  (7 Dec) an aux thread with a 20 MB block calls abort ();
+     auxfault  or reads its stack's guard page (a data abort), or
+     auxtrap   runs an undefined instruction (as WebKit's WTFCrash):
+               then bigcount (no Block left).
      slotgrow  an aux thread mallocs and fills 24 MB in 64 KB blocks, so
                the heap grows the wimpslot from the worker (riscos-mesa's
                GL thread, 3 Dec: a translation fault in sysmalloc).  Run
@@ -1123,6 +1131,141 @@ bigcount_mode (void)
   return n != 0;
 }
 
+/* ---- (P52) UnixLib$MallocStats, mallinfo -------------------------- */
+
+#include <malloc.h>
+
+#define MS_SLOTS 2000
+static void *ms_p[2][MS_SLOTS];
+static unsigned int ms_seed[2] = { 12345, 67890 };
+
+static unsigned int
+ms_rand (int k)
+{
+  ms_seed[k] = ms_seed[k] * 1103515245u + 12345u;
+  return ms_seed[k] >> 8;
+}
+
+/* Fill and free blocks of mixed sizes, one in 16 of them 600 bytes to
+   60 KB, for about SECS seconds (a fragmenting load).  */
+static long
+ms_churn (int k, double secs)
+{
+  long n = 0;
+  long long end = now_ns () + (long long) (secs * 1e9);
+  while (now_ns () < end)
+    for (int r = 0; r < 4096; r++, n++)
+      {
+	unsigned int i = ms_rand (k) % MS_SLOTS, v = ms_rand (k);
+	free (ms_p[k][i]);
+	size_t sz = (v & 15) == 0 ? 600 + v % 60000 : 16 + v % 500;
+	ms_p[k][i] = malloc (sz);
+	if (ms_p[k][i])
+	  memset (ms_p[k][i], k, sz < 64 ? sz : 64);
+      }
+  return n;
+}
+
+static void *
+ms_worker (void *arg)
+{
+  (void) arg;
+  return (void *) ms_churn (1, 2.5);
+}
+
+static int
+mstats_mode (void)
+{
+  int bad = 0;
+  struct mallinfo a = mallinfo ();
+  printf ("mallinfo: arena %d in use %d free %d top %d\n", a.arena,
+	  a.uordblks, a.fordblks, a.keepcost);
+  if (a.arena <= 0 || a.uordblks + a.fordblks != a.arena)
+    printf ("WRONG: in use + free != arena\n"), bad++;
+  char *big = malloc (1u << 20);
+  struct mallinfo b = mallinfo ();
+  if (big == NULL || b.uordblks - a.uordblks < (1 << 20)
+      || b.uordblks + b.fordblks != b.arena)
+    printf ("WRONG: 1 MB block: in use %d -> %d\n", a.uordblks, b.uordblks),
+      bad++;
+  free (big);
+  pthread_t t;
+  make (&t, ms_worker, NULL);
+  long n0 = ms_churn (0, 2.5);
+  void *r;
+  pthread_join (t, &r);
+  printf ("churn: %ld + %ld malloc/free pairs\n", n0, (long) r);
+  struct mallinfo c = mallinfo ();
+  printf ("mallinfo: arena %d in use %d free %d (chunks %d, fast %d)"
+	  " top %d mapped %d/%d\n", c.arena, c.uordblks, c.fordblks,
+	  c.ordblks, c.smblks, c.keepcost, c.hblks, c.hblkhd);
+  if (c.uordblks + c.fordblks != c.arena || c.ordblks < 2)
+    printf ("WRONG: after the churn\n"), bad++;
+  fflush (stdout);
+  malloc_stats ();
+  const char *f = getenv ("UnixLib$MallocStats");
+  if (f == NULL)
+    printf ("(UnixLib$MallocStats not set: file not checked)\n");
+  else
+    {
+      FILE *fp = fopen (f, "r");
+      char line[700], last[700] = "";
+      int lines = 0, since = 0;
+      while (fp && fgets (line, sizeof (line), fp))
+	{
+	  if (strncmp (line, "mallocstats ", 12) == 0)
+	    lines++, strcpy (last, line);
+	  if (strstr (line, "since last: malloc "))
+	    since++;
+	}
+      if (fp)
+	fclose (fp);
+      printf ("stats file: %d lines, last: %s", lines, last);
+      if (lines < 2 || since != lines)
+	printf ("WRONG: expected 2 or more lines\n"), bad++;
+    }
+  for (int k = 0; k < 2; k++)
+    for (int i = 0; i < MS_SLOTS; i++)
+      free (ms_p[k][i]);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
+/* (P46, 7 Dec) an aux thread with a block in a Block area calls abort ()
+   or faults: run bigcount afterwards (none left).  */
+static void *
+abort_worker (void *arg)
+{
+  int in;
+  void *p = malloc (20u << 20);
+  block_areas (p, &in);
+  printf ("aux thread: 20 MB in a Block area: %d; %s\n", in,
+	  arg ? "faults" : "calls abort ()");
+  fflush (stdout);
+  if (arg == (void *) 2)
+    {
+      /* As WebKit's WTFCrash: a trap (an undefined instruction).  (Its
+	 write to &BBADBEEF first doesn't fault on a Pi 4: something is
+	 mapped there, so it's not done here.)  */
+      __asm__ volatile ("udf #0" ::: "memory");
+      printf ("WRONG: still running after the trap\n");
+      fflush (stdout);
+      return p;
+    }
+  else if (arg)
+    {
+      /* A data abort: this thread's stack guard page.  */
+      pthread_attr_t a;
+      pthread_getattr_np (pthread_self (), &a);
+      volatile char c = *((volatile char *) a.stackaddr - 4096);
+      (void) c;
+    }
+  else
+    abort ();
+  printf ("WRONG: still running\n");
+  return p;
+}
+
 /* ---- (P39) aux threads' malloc caches -------------------------------- */
 
 #define TC_THREADS 4
@@ -1523,6 +1666,17 @@ main (int argc, char **argv)
   pthread_t t[8];
   void *r;
 
+  if (strcmp (mode, "mstats") == 0)
+    return mstats_mode ();
+  if (strcmp (mode, "auxabort") == 0 || strcmp (mode, "auxfault") == 0
+      || strcmp (mode, "auxtrap") == 0)
+    {
+      make (&t[0], abort_worker,
+	    (void *) (long) (mode[3] == 'f' ? 1 : mode[3] == 't' ? 2 : 0));
+      pthread_join (t[0], NULL);
+      printf ("WRONG: joined\n");
+      return 1;
+    }
   if (strcmp (mode, "lines") == 0)
     return lines_mode ();
   if (strcmp (mode, "walltime") == 0)

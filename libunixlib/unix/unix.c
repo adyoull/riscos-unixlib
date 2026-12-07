@@ -617,6 +617,13 @@ __exit_status (int return_code)
   if (gbl->pthread_system_running && __pthread_ticker_owner ())
     __pthread_disable_ints ();
 
+  /* 2026 (P52): UnixLib$MallocStats' last line, while the heap is still
+     there.  */
+  {
+    extern void __ul_malloc_stats_exit (void);
+    __ul_malloc_stats_exit ();
+  }
+
 #ifndef __ARM_EABI__
   /* Disable profiling. If profiling was not enabled, then this function
      will have nothing to do.  */

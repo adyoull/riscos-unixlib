@@ -103,6 +103,7 @@ static unsigned int heap_max_free;	/* one accepted where RISC OS chose
 static unsigned int chain_blocked;	/* a base where an area couldn't be
 					   made (0: none): don't keep trying */
 static char heap_area_name[48];
+static void heap_note_err (const char *what, const _kernel_oserror *e);
 
 /* Number of segments started so far (malloc handles that call as
    non-contiguous).  */
@@ -179,7 +180,12 @@ heap_make_area (int base)
 	return -1;
       want /= 2;
       if (want < (1u << 20))
-	return -1;
+	{
+	  /* (P52) Nowhere for even 1 MB: the address space is used up.  */
+	  if (base == -1)
+	    heap_note_err ("making a heap area (no address space)", NULL);
+	  return -1;
+	}
     }
   if ((base != -1 && got_base != (unsigned int) base) || max == 0)
     {
@@ -497,6 +503,62 @@ __dynamic_area_extra_exit (void)
   big_remove_tail (0);
 }
 
+/* 2026 (P52): for UnixLib$MallocStats (stdlib/alloc.c): the last error
+   RISC OS gave the heap (growing an area, or making one), and the
+   heap's areas.  */
+static const char *heap_err_what;
+static unsigned int heap_err_num, heap_errs;
+static char heap_err_mess[64];
+
+static void
+heap_note_err (const char *what, const _kernel_oserror *e)
+{
+  int i;
+  heap_errs++;
+  heap_err_what = what;
+  heap_err_num = e ? (unsigned int) e->errnum : 0;
+  for (i = 0; e && i < (int) sizeof (heap_err_mess) - 1
+	      && e->errmess[i] >= ' '; i++)
+    heap_err_mess[i] = e->errmess[i];
+  heap_err_mess[i] = '\0';
+}
+
+/* OUT: [0] heap areas, [1] their size, [2] their maxima (address space
+   held), [3] segments started, [4] Block areas (P37), [5] their size,
+   [6] their maxima, [7] errors so far; *WHAT, *NUM, *MESS the last.
+   With malloc's lock held.  */
+void
+__ul_heap_info (unsigned int *out, const char **what, unsigned int *num,
+		const char **mess)
+{
+  unsigned int size, max;
+  int i, n = heap_area_count;
+
+  for (i = 0; i < 8; i++)
+    out[i] = 0;
+  if (__ul_global.dynamic_num != -1)
+    for (i = 0; i < (n ? n : 1); i++)
+      if (_swix (OS_DynamicArea, _INR(0,1) | _OUT(2) | _OUT(5), 2,
+		 n ? heap_areas[i].num : __ul_global.dynamic_num,
+		 &size, &max) == NULL)
+	{
+	  out[0]++;
+	  out[1] += size;
+	  out[2] += max;
+	}
+  out[3] = (unsigned int) __heap_areas_made;
+  for (i = 0; i < big_area_count; i++)
+    {
+      out[4]++;
+      out[5] += big_areas[i].size;
+      out[6] += big_areas[i].max;
+    }
+  out[7] = heap_errs;
+  *what = heap_err_what;
+  *num = heap_err_num;
+  *mess = heap_err_mess;
+}
+
 /* brk function for dynamic areas.  */
 static int
 brk_da (unsigned int addr)
@@ -571,9 +633,11 @@ brk_da (unsigned int addr)
 	  step = want < room ? want : room;
 	  regs[0] = a->num;
 	  regs[1] = (int) step;
-	  if (__os_swi (OS_ChangeDynamicArea, regs))
+	  const _kernel_oserror *cerr = __os_swi (OS_ChangeDynamicArea, regs);
+	  if (cerr)
 	    {
 	      unsigned int size;
+	      heap_note_err ("growing a heap area", cerr);	/* (P52) */
 #ifdef DEBUG
 	      debug_printf ("-- brk: OS_ChangeDynamicArea failed\n");
 #endif
@@ -597,6 +661,7 @@ brk_da (unsigned int addr)
 	  want = step < want ? want - step : 0;
 	  if (step == 0)
 	    {
+	      heap_note_err ("growing a heap area (nothing added)", NULL);
 	      heap_drop_empty ();
 	      return __set_errno (ENOMEM);
 	    }
