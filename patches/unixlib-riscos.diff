@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..00a1dcd 100644
+index e887b17..b1444e3 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,6 +622,7 @@ netlib_src = \
@@ -135,7 +135,7 @@ index e887b17..00a1dcd 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 12:0:7 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 13:0:8 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
@@ -2442,6 +2442,37 @@ index 898d16e..ca57fdb 100644
  #define LLONG_MAX 0x7fffffffffffffffLL
  
  /* Maximum value that an unsigned long long int can hold.  */
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/malloc.h b/gcc4/recipe/files/gcc/libunixlib/include/malloc.h
+index c3ea78d..00754b8 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/malloc.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/malloc.h
+@@ -10,6 +10,26 @@
+ 
+ __BEGIN_DECLS
+ 
++/* 2026 (P52): SVID/glibc mallinfo.  The heap (arena) is what malloc has
++   taken with sbrk; hblks/hblkhd are its mapped blocks (P37's areas).  */
++struct mallinfo
++{
++  int arena;    /* non-mmapped space allocated from system */
++  int ordblks;  /* number of free chunks */
++  int smblks;   /* number of fastbin blocks */
++  int hblks;    /* number of mmapped regions */
++  int hblkhd;   /* space in mmapped regions */
++  int usmblks;  /* maximum total allocated space */
++  int fsmblks;  /* space available in freed fastbin blocks */
++  int uordblks; /* total allocated space */
++  int fordblks; /* total free space */
++  int keepcost; /* top-most, releasable (via malloc_trim) space */
++};
++
++extern struct mallinfo mallinfo (void) __THROW;
++/* A summary of the heap on stderr.  */
++extern void malloc_stats (void) __THROW;
++
+ extern void *malloc_unlocked (void *state, size_t bytes);
+ extern void free_unlocked (void *state, void * mem);
+ extern void *realloc_unlocked (void *state, void *ptr, size_t bytes);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/math.h b/gcc4/recipe/files/gcc/libunixlib/include/math.h
 index 52312b1..aa5b711 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/math.h
@@ -12693,10 +12724,32 @@ index 7bb9f46..d41061e 100644
  			}
  			nread += p - buf;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..2eb4384 100644
+index 46a40ba..6521852 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-@@ -1300,6 +1300,21 @@ void     public_mSTATs(void);
+@@ -741,20 +741,7 @@ extern "C" {
+ /* #define HAVE_USR_INCLUDE_MALLOC_H */
+ 
+ 
+-/* SVID2/XPG mallinfo structure */
+-
+-struct mallinfo {
+-  int arena;    /* non-mmapped space allocated from system */
+-  int ordblks;  /* number of free chunks */
+-  int smblks;   /* number of fastbin blocks */
+-  int hblks;    /* number of mmapped regions */
+-  int hblkhd;   /* space in mmapped regions */
+-  int usmblks;  /* maximum total allocated space */
+-  int fsmblks;  /* space available in freed fastbin blocks */
+-  int uordblks; /* total allocated space */
+-  int fordblks; /* total free space */
+-  int keepcost; /* top-most, releasable (via malloc_trim) space */
+-};
++/* SVID2/XPG mallinfo structure: 2026 (P52), in <malloc.h>.  */
+ 
+ /*
+   SVID/XPG defines four standard parameter numbers for mallopt,
+@@ -1300,6 +1287,21 @@ void     public_mSTATs(void);
  
  #define M_MMAP_MAX             -4
  
@@ -12718,7 +12771,33 @@ index 46a40ba..2eb4384 100644
  #ifndef DEFAULT_MMAP_MAX
  #if HAVE_MMAP
  #define DEFAULT_MMAP_MAX       (65536)
-@@ -2019,6 +2034,11 @@ static __inline void malloc_init_state(mstate av)
+@@ -1989,6 +1991,25 @@ typedef struct malloc_state *mstate;
+ 
+ static void malloc_consolidate (mstate av);
+ 
++/* 2026 (P52): counts of the work malloc does, for UnixLib$MallocStats
++   (see the end of this file).  Kept always (a few increments, with
++   malloc's lock held); the stats print the change since the last line.
++   For telling whether a long-running program slows down because the
++   heap fragments (Strada's Speedometer runs, 6 Dec): the steps taken to
++   keep large bins sorted and to search them, and how often the fast
++   bins are merged (on a large request, and on a free that makes a chunk
++   of 128 KB or more: FASTBIN_CONSOLIDATION_THRESHOLD).  */
++static struct
++{
++  unsigned int mallocs, frees;
++  unsigned int consol_malloc, consol_free, consol_chunks;
++  unsigned int unsorted, sort_ins, sort_steps, scans, scan_steps;
++  unsigned int sbrks, sbrk_fails, fails, fail_size;
++} mst;
++#define MST(f) (mst.f++)
++static int mst_state;
++static void mst_maybe (mstate av);
++
+ /*
+    All uses of av_ are via get_malloc_state().
+    At most one "call" to get_malloc_state is made per invocation of
+@@ -2019,6 +2040,11 @@ static __inline void malloc_init_state(mstate av)
    av->top_pad        = DEFAULT_TOP_PAD;
    av->n_mmaps_max    = DEFAULT_MMAP_MAX;
    av->mmap_threshold = DEFAULT_MMAP_THRESHOLD;
@@ -12730,7 +12809,7 @@ index 46a40ba..2eb4384 100644
    av->trim_threshold = DEFAULT_TRIM_THRESHOLD;
  
  #if MORECORE_CONTIGUOUS
-@@ -2406,6 +2426,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2406,6 +2432,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    CHUNK_SIZE_T    sum;            /* for updating stats */
  
    size_t          pagemask  = av->pagesize - 1;
@@ -12739,7 +12818,7 @@ index 46a40ba..2eb4384 100644
  
    /*
      If there is space available in fastbins, consolidate and retry
-@@ -2446,7 +2468,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2446,7 +2474,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
      /* Don't try if size wraps around 0 */
      if ((CHUNK_SIZE_T)(size) > (CHUNK_SIZE_T)(nb)) {
  
@@ -12751,7 +12830,7 @@ index 46a40ba..2eb4384 100644
  
        if (mm != (char*)(MORECORE_FAILURE)) {
  
-@@ -2528,6 +2554,12 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2528,6 +2560,12 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    if (contiguous(av))
      size -= old_size;
  
@@ -12764,7 +12843,7 @@ index 46a40ba..2eb4384 100644
    /*
      Round to a multiple of page size.
      If MORECORE is not contiguous, this ensures that we only call it
-@@ -2544,8 +2576,20 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2544,8 +2582,23 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
      below even if we cannot call MORECORE.
    */
  
@@ -12773,6 +12852,9 @@ index 46a40ba..2eb4384 100644
 +    __heap_new_area_ok = 1;	/* 2026: only this call may start a new area */
      fst_brk = (char*)(MORECORE(size));
 +    __heap_new_area_ok = 0;
++    MST (sbrks);
++    if (fst_brk == (char*)(MORECORE_FAILURE))
++      MST (sbrk_fails);
 +  }
 +
 +  /* 2026: the space is in a new heap area.  Handle it as non-contiguous
@@ -12786,7 +12868,7 @@ index 46a40ba..2eb4384 100644
  
    /*
      If have mmap, try using it as a backup when MORECORE fails or
-@@ -2557,7 +2601,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2557,7 +2610,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    */
  
  #if HAVE_MMAP
@@ -12799,7 +12881,7 @@ index 46a40ba..2eb4384 100644
  
      /* Cannot merge with old top, so add its size back in */
      if (contiguous(av))
-@@ -2768,6 +2816,9 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2768,6 +2825,9 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
        }
      }
  
@@ -12809,7 +12891,90 @@ index 46a40ba..2eb4384 100644
      /* Update statistics */
      sum = av->sbrked_mem;
      if (sum > (CHUNK_SIZE_T)(av->max_sbrked_mem))
-@@ -3358,7 +3409,11 @@ void free_unlocked (void *state, void * mem)
+@@ -2798,6 +2858,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+   }
+ 
+   /* catch all failure paths */
++  MST (fails);
++  mst.fail_size = nb;
+   MALLOC_FAILURE_ACTION;
+   return 0;
+ }
+@@ -2904,6 +2966,9 @@ void *malloc_unlocked (void *state, size_t bytes)
+   */
+ 
+   checked_request2size(bytes, nb);
++  MST (mallocs);
++  if (__builtin_expect (mst_state == 2, 0))
++    mst_maybe (av);	/* (P52) */
+ 
+   /*
+     Bypass search if no frees yet
+@@ -2961,8 +3026,10 @@ void *malloc_unlocked (void *state, size_t bytes)
+ 
+   else {
+     idx = largebin_index(nb);
+-    if (have_fastchunks(av))
++    if (have_fastchunks(av)) {
++      MST (consol_malloc);
+       malloc_consolidate(av);
++    }
+   }
+ 
+   /*
+@@ -2976,6 +3043,7 @@ void *malloc_unlocked (void *state, size_t bytes)
+   while ( (victim = unsorted_chunks(av)->bk) != unsorted_chunks(av)) {
+     bck = victim->bk;
+     size = chunksize(victim);
++    MST (unsorted);
+ 
+     /*
+        If a small request, try to use last remainder if it is the
+@@ -3040,8 +3108,11 @@ void *malloc_unlocked (void *state, size_t bytes)
+ 
+           /* maintain large bins in sorted order */
+           size |= PREV_INUSE; /* Or with inuse bit to speed comparisons */
+-          while ((CHUNK_SIZE_T)(size) < (CHUNK_SIZE_T)(fwd->size))
++          MST (sort_ins);
++          while ((CHUNK_SIZE_T)(size) < (CHUNK_SIZE_T)(fwd->size)) {
++            MST (sort_steps);
+             fwd = fwd->fd;
++          }
+           bck = fwd->bk;
+         }
+       }
+@@ -3066,8 +3137,10 @@ void *malloc_unlocked (void *state, size_t bytes)
+   if (!in_smallbin_range(nb)) {
+     bin = bin_at(av, idx);
+ 
++    MST (scans);
+     for (victim = last(bin); victim != bin; victim = victim->bk) {
+       size = chunksize(victim);
++      MST (scan_steps);
+ 
+       if ((CHUNK_SIZE_T)(size) >= (CHUNK_SIZE_T)(nb)) {
+         remainder_size = size - nb;
+@@ -3235,6 +3308,7 @@ void free_unlocked (void *state, void * mem)
+   if (mem != 0) {
+     p = mem2chunk(mem);
+     size = chunksize(p);
++    MST (frees);
+ 
+     check_inuse_chunk(p);
+     /*
+@@ -3333,8 +3407,10 @@ void free_unlocked (void *state, void * mem)
+       */
+ 
+       if ((CHUNK_SIZE_T)(size) >= FASTBIN_CONSOLIDATION_THRESHOLD) {
+-        if (have_fastchunks(av))
++        if (have_fastchunks(av)) {
++          MST (consol_free);
+           malloc_consolidate(av);
++        }
+ 
+ #ifndef MORECORE_CANNOT_TRIM
+         if ((CHUNK_SIZE_T)(chunksize(av->top)) >=
+@@ -3358,7 +3434,11 @@ void free_unlocked (void *state, void * mem)
        INTERNAL_SIZE_T offset = p->prev_size;
        av->n_mmaps--;
        av->mmapped_mem -= (size + offset);
@@ -12821,7 +12986,15 @@ index 46a40ba..2eb4384 100644
        /* munmap returns non-zero on failure */
        assert(ret == 0);
  #endif
-@@ -3645,7 +3700,11 @@ void *realloc_unlocked (void *state, void * oldmem, size_t bytes)
+@@ -3424,6 +3504,7 @@ static void malloc_consolidate(mstate av)
+         do {
+           check_inuse_chunk(p);
+           nextp = p->fd;
++          MST (consol_chunks);
+ 
+           /* Slightly streamlined version of consolidation code in free() */
+           size = p->size & ~PREV_INUSE;
+@@ -3645,7 +3726,11 @@ void *realloc_unlocked (void *state, void * oldmem, size_t bytes)
      if (oldsize == newsize - offset)
        return oldmem;
  
@@ -12833,7 +13006,7 @@ index 46a40ba..2eb4384 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +3964,296 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +3990,298 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -12879,6 +13052,8 @@ index 46a40ba..2eb4384 100644
 +   programs without MWC, don't use it.  The cache is given back to the
 +   heap when the thread's node is freed (pthread/mwcrun.c, aux_free).
 +   UnixLib$MallocCache set to 0 turns it off.  */
++#include <stdio.h>
++#include <time.h>
 +#include <internal/identity.h>
 +#include <internal/mwc.h>
 +#include <swis.h>
@@ -13130,7 +13305,7 @@ index 46a40ba..2eb4384 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4266,39 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4294,39 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -13170,7 +13345,7 @@ index 46a40ba..2eb4384 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4312,42 @@ void __free (void *ptr)
+@@ -3930,6 +4340,42 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -13213,6 +13388,367 @@ index 46a40ba..2eb4384 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
+@@ -4051,6 +4497,354 @@ int __malloc_trim (size_t bytes)
+ weak_alias (__malloc_trim, malloc_trim)
+ 
+ 
++/* 2026 (P52): mallinfo () and malloc_stats (), and UnixLib$MallocStats.
++
++   *Set UnixLib$MallocStats <file> before a program starts, and a line is
++   added to the file every 5 seconds (UnixLib$MallocStatsEvery <seconds>
++   sets the interval, 1 to 3600) while the program mallocs, and one at
++   exit: the heap's areas (size, and the address space their maxima
++   hold), the top chunk, what is in use and free, the free chunks by
++   kind with the largest, and since the previous line the work done: the
++   calls that took malloc's lock, fast bin merges (and the chunks they
++   took), unsorted chunks binned, large-bin inserts and the steps their
++   sorting took, large-bin scans and their steps, sbrk calls and
++   failures, failed requests (and the last size), and the last error
++   RISC OS gave the heap.  Written with the file SWIs (no stdio, no
++   heap), with malloc's lock held.  Each line takes a walk of the free
++   chunks.  */
++/* (mst_state: 0 off, 2 on) */
++static char mst_file[200];
++static unsigned int mst_every_ns_hi;	/* interval, in 2^20 ns units */
++static unsigned int mst_tick;
++static long long mst_last, mst_t0;
++static __typeof__ (mst) mst_prev;
++
++static char *
++mst_s (char *p, const char *t)
++{
++  while (*t)
++    *p++ = *t++;
++  return p;
++}
++
++static char *
++mst_u (char *p, unsigned int v)
++{
++  char d[12];
++  int m = 0;
++  do
++    d[m++] = '0' + v % 10;
++  while ((v /= 10) != 0);
++  while (m)
++    *p++ = d[--m];
++  return p;
++}
++
++/* V bytes as "N.NM" (or "NK" below 1 MB).  */
++static char *
++mst_m (char *p, unsigned int v)
++{
++  if (v < (1u << 20))
++    return mst_s (mst_u (p, (v + 1023) >> 10), "K");
++  p = mst_u (p, v >> 20);
++  *p++ = '.';
++  p = mst_u (p, ((v & 0xFFFFF) * 10) >> 20);
++  return mst_s (p, "M");
++}
++
++/* The free chunks: OUT [0] fast count, [1] bytes, [2] small count,
++   [3] bytes, [4] large count, [5] bytes, [6] unsorted count, [7] bytes,
++   [8] largest (top not included), [9] top.  */
++static void
++mst_walk (mstate av, unsigned int *out)
++{
++  for (int i = 0; i < 10; i++)
++    out[i] = 0;
++  if (av->max_fast == 0)
++    return;
++  for (int i = 0; i < NFASTBINS; i++)
++    for (mchunkptr q = av->fastbins[i]; q != 0; q = q->fd)
++      {
++	out[0]++;
++	out[1] += chunksize (q);
++	if (chunksize (q) > out[8])
++	  out[8] = chunksize (q);
++      }
++  for (int i = 1; i < NBINS; i++)
++    {
++      mbinptr b = bin_at (av, i);
++      int k = i == 1 ? 6 : i < NSMALLBINS ? 2 : 4;
++      for (mchunkptr q = last (b); q != b; q = q->bk)
++	{
++	  unsigned int sz = chunksize (q);
++	  out[k]++;
++	  out[k + 1] += sz;
++	  if (sz > out[8])
++	    out[8] = sz;
++	}
++    }
++  out[9] = av->top ? chunksize (av->top) : 0;
++}
++
++extern void __ul_heap_info (unsigned int *out, const char **what,
++			    unsigned int *num, const char **mess);
++
++/* One line of the stats, into LINE (at least 600 bytes).  */
++static int
++mst_line (mstate av, char *line, const char *when)
++{
++  unsigned int w[10], h[8], num;
++  const char *what, *mess;
++  char *p = line;
++
++  mst_walk (av, w);
++  __ul_heap_info (h, &what, &num, &mess);
++  unsigned int fr = w[1] + w[3] + w[5] + w[7] + w[9];
++  unsigned int arena = av->sbrked_mem;
++  p = mst_s (p, "mallocstats ");
++  p = mst_s (p, when);
++  p = mst_s (p, ": heap ");
++  p = mst_m (p, arena);
++  if (h[0] == 0)
++    p = mst_s (p, " (application slot)");
++  else
++    {
++      p = mst_s (p, " (areas ");
++      p = mst_u (p, h[0]);
++      p = mst_s (p, " size ");
++      p = mst_m (p, h[1]);
++      p = mst_s (p, " of max ");
++      p = mst_m (p, h[2]);
++      p = mst_s (p, ", segments ");
++      p = mst_u (p, h[3] + 1);
++      p = mst_s (p, ")");
++    }
++  p = mst_s (p, " in use ");
++  p = mst_m (p, arena > fr ? arena - fr : 0);
++  p = mst_s (p, " free ");
++  p = mst_m (p, fr);
++  p = mst_s (p, " top ");
++  p = mst_m (p, w[9]);
++  p = mst_s (p, "; free chunks fast ");
++  p = mst_u (p, w[0]);
++  p = mst_s (p, "/");
++  p = mst_m (p, w[1]);
++  p = mst_s (p, " small ");
++  p = mst_u (p, w[2]);
++  p = mst_s (p, "/");
++  p = mst_m (p, w[3]);
++  p = mst_s (p, " large ");
++  p = mst_u (p, w[4]);
++  p = mst_s (p, "/");
++  p = mst_m (p, w[5]);
++  p = mst_s (p, " unsorted ");
++  p = mst_u (p, w[6]);
++  p = mst_s (p, "/");
++  p = mst_m (p, w[7]);
++  p = mst_s (p, " largest ");
++  p = mst_m (p, w[8]);
++  p = mst_s (p, "; mapped ");
++  p = mst_u (p, av->n_mmaps);
++  p = mst_s (p, "/");
++  p = mst_m (p, av->mmapped_mem);
++  p = mst_s (p, " (Block areas ");
++  p = mst_u (p, h[4]);
++  p = mst_s (p, " max ");
++  p = mst_m (p, h[6]);
++  p = mst_s (p, ")\n  since last: malloc ");
++  p = mst_u (p, mst.mallocs - mst_prev.mallocs);
++  p = mst_s (p, " free ");
++  p = mst_u (p, mst.frees - mst_prev.frees);
++  p = mst_s (p, " merges on malloc ");
++  p = mst_u (p, mst.consol_malloc - mst_prev.consol_malloc);
++  p = mst_s (p, " on free ");
++  p = mst_u (p, mst.consol_free - mst_prev.consol_free);
++  p = mst_s (p, " chunks ");
++  p = mst_u (p, mst.consol_chunks - mst_prev.consol_chunks);
++  p = mst_s (p, " unsorted ");
++  p = mst_u (p, mst.unsorted - mst_prev.unsorted);
++  p = mst_s (p, " sorted inserts ");
++  p = mst_u (p, mst.sort_ins - mst_prev.sort_ins);
++  p = mst_s (p, " steps ");
++  p = mst_u (p, mst.sort_steps - mst_prev.sort_steps);
++  p = mst_s (p, " scans ");
++  p = mst_u (p, mst.scans - mst_prev.scans);
++  p = mst_s (p, " steps ");
++  p = mst_u (p, mst.scan_steps - mst_prev.scan_steps);
++  p = mst_s (p, " sbrk ");
++  p = mst_u (p, mst.sbrks - mst_prev.sbrks);
++  p = mst_s (p, " failed ");
++  p = mst_u (p, mst.sbrk_fails - mst_prev.sbrk_fails);
++  p = mst_s (p, "; requests failed ");
++  p = mst_u (p, mst.fails);
++  if (mst.fails)
++    {
++      p = mst_s (p, " (last ");
++      p = mst_u (p, mst.fail_size);
++      p = mst_s (p, " bytes)");
++    }
++  if (h[7])
++    {
++      p = mst_s (p, "; heap errors ");
++      p = mst_u (p, h[7]);
++      p = mst_s (p, ", last ");
++      p = mst_s (p, what ? what : "?");
++      if (num)
++	{
++	  p = mst_s (p, ": &");
++	  for (int i = 0; i < 8; i++)
++	    *p++ = "0123456789ABCDEF"[(num >> (28 - 4 * i)) & 15];
++	}
++      if (mess && *mess)
++	{
++	  p = mst_s (p, " ");
++	  p = mst_s (p, mess);
++	}
++    }
++  *p++ = '\n';
++  *p = '\0';
++  mst_prev = mst;
++  return p - line;
++}
++
++static void
++mst_append (const char *line, int n)
++{
++  int fh = 0;
++  unsigned int ext = 0;
++  if (_swix (OS_Find, _INR(0,1) | _OUT(0), 0xCC, mst_file, &fh) != NULL
++      || fh == 0)
++    if (_swix (OS_Find, _INR(0,1) | _OUT(0), 0x8C, mst_file, &fh) != NULL
++	|| fh == 0)
++      return;
++  (void) _swix (OS_Args, _INR(0,1) | _OUT(2), 2, fh, &ext);
++  (void) _swix (OS_GBPB, _INR(0,4), 1, fh, line, n, ext);
++  (void) _swix (OS_Find, _INR(0,1), 0, fh);
++}
++
++static long long
++mst_now (void)
++{
++  struct timespec ts;
++  if (clock_gettime (CLOCK_MONOTONIC, &ts) != 0)
++    return 0;
++  return (long long) ts.tv_sec * 1000000000LL + ts.tv_nsec;
++}
++
++static char mst_buf[640];
++
++/* With malloc's lock held, from malloc_unlocked: every 4096 calls, look
++   at the time.  */
++static void
++mst_maybe (mstate av)
++{
++  if (++mst_tick < 4096)
++    return;
++  mst_tick = 0;
++  long long now = mst_now ();
++  if (now - mst_last < (long long) mst_every_ns_hi << 20)
++    return;
++  mst_last = now;
++  char when[24], *p = when;
++  unsigned int ds = (unsigned int) ((now - mst_t0) / 100000000LL);
++  p = mst_u (p, ds / 10);
++  *p++ = '.';
++  p = mst_u (p, ds % 10);
++  mst_s (p, "s")[0] = '\0';
++  int n = mst_line (av, mst_buf, when);
++  mst_append (mst_buf, n);
++}
++
++static void
++mst_init (void)
++{
++  int len = 0;
++  char v[12];
++  if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$MallocStats",
++	     mst_file, sizeof (mst_file) - 1, 0, 3, &len) != NULL
++      || len <= 0 || len >= (int) sizeof (mst_file))
++    return;
++  mst_file[len] = '\0';
++  unsigned int secs = 5;
++  if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$MallocStatsEvery",
++	     v, sizeof (v) - 1, 0, 3, &len) == NULL
++      && len > 0 && len < (int) sizeof (v))
++    {
++      unsigned int u = 0;
++      int i;
++      for (i = 0; i < len && v[i] >= '0' && v[i] <= '9'; i++)
++	u = u * 10 + (v[i] - '0');
++      if (i > 0 && u >= 1 && u <= 3600)
++	secs = u;
++    }
++  /* (2^20 ns units: an interval of up to an hour fits.)  */
++  mst_every_ns_hi = (unsigned int) ((secs * 1000000000ULL) >> 20);
++  mst_t0 = mst_last = mst_now ();
++  mst_state = 2;
++}
++
++/* At exit (unix/unix.c), before the heap goes: the last line.  Once.  */
++void
++__ul_malloc_stats_exit (void)
++{
++  struct ul_global *gbl = &__ul_global;
++  if (mst_state != 2 || gbl->malloc_state == NULL)
++    return;
++  mst_state = 0;
++  if (gbl->pthread_system_running)
++    __pthread_disable_ints ();
++  int n = mst_line ((mstate) gbl->malloc_state, mst_buf, "at exit");
++  mst_append (mst_buf, n);
++  if (gbl->pthread_system_running)
++    __pthread_enable_ints ();
++}
++
++struct mallinfo __mallinfo (void)
++{
++  struct ul_global *gbl = &__ul_global;
++  mstate av = (mstate) gbl->malloc_state;
++  struct mallinfo mi;
++  unsigned int w[10];
++
++  memset (&mi, 0, sizeof (mi));
++  if (av == NULL)
++    return mi;
++  if (gbl->pthread_system_running)
++    __pthread_disable_ints ();
++  mst_walk (av, w);
++  unsigned int fr = w[1] + w[3] + w[5] + w[7] + w[9];
++  mi.arena = av->sbrked_mem;
++  mi.ordblks = w[2] + w[4] + w[6] + 1;
++  mi.smblks = w[0];
++  mi.hblks = av->n_mmaps;
++  mi.hblkhd = av->mmapped_mem;
++  mi.usmblks = av->max_total_mem;
++  mi.fsmblks = w[1];
++  mi.uordblks = av->sbrked_mem > fr ? av->sbrked_mem - fr : 0;
++  mi.fordblks = fr;
++  mi.keepcost = w[9];
++  if (gbl->pthread_system_running)
++    __pthread_enable_ints ();
++  return mi;
++}
++weak_alias (__mallinfo, mallinfo)
++
++/* glibc's: a summary on stderr (here the stats' line).  */
++void __malloc_stats (void)
++{
++  struct ul_global *gbl = &__ul_global;
++  static char buf[640];
++  if (gbl->malloc_state == NULL)
++    return;
++  if (gbl->pthread_system_running)
++    __pthread_disable_ints ();
++  int n = mst_line ((mstate) gbl->malloc_state, buf, "malloc_stats");
++  if (gbl->pthread_system_running)
++    __pthread_enable_ints ();
++  fwrite (buf, 1, n, stderr);
++}
++weak_alias (__malloc_stats, malloc_stats)
++
+ /*
+    There is exactly one instance of this struct in this malloc.
+    If you are adapting this malloc in a way that does NOT use a static
+@@ -4066,4 +4860,5 @@ void __ul_malloc_init (void)
+ {
+   __ul_global.malloc_state = (void *) &gbl_state;
+   malloc_init_state (__ul_global.malloc_state);
++  mst_init ();	/* (P52) */
+ }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/atexit.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/atexit.c
 index 79e92bd..af7d269 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/atexit.c
@@ -15186,10 +15722,10 @@ index 0d6ed94..4e5fb4f 100644
  	SUB	sp, sp, #2*4
  	ADD	a2, sp, #4	@ Space for __ul_global.sulproc->sul_fork
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/brk.c b/gcc4/recipe/files/gcc/libunixlib/sys/brk.c
-index bce2b55..1d76896 100644
+index bce2b55..ddd2ff1 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/brk.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/brk.c
-@@ -59,6 +59,444 @@
+@@ -59,6 +59,506 @@
  
  #define align(x) ((x + 3) & ~3)
  
@@ -15237,6 +15773,7 @@ index bce2b55..1d76896 100644
 +static unsigned int chain_blocked;	/* a base where an area couldn't be
 +					   made (0: none): don't keep trying */
 +static char heap_area_name[48];
++static void heap_note_err (const char *what, const _kernel_oserror *e);
 +
 +/* Number of segments started so far (malloc handles that call as
 +   non-contiguous).  */
@@ -15313,7 +15850,12 @@ index bce2b55..1d76896 100644
 +	return -1;
 +      want /= 2;
 +      if (want < (1u << 20))
-+	return -1;
++	{
++	  /* (P52) Nowhere for even 1 MB: the address space is used up.  */
++	  if (base == -1)
++	    heap_note_err ("making a heap area (no address space)", NULL);
++	  return -1;
++	}
 +    }
 +  if ((base != -1 && got_base != (unsigned int) base) || max == 0)
 +    {
@@ -15631,10 +16173,66 @@ index bce2b55..1d76896 100644
 +  big_remove_tail (0);
 +}
 +
++/* 2026 (P52): for UnixLib$MallocStats (stdlib/alloc.c): the last error
++   RISC OS gave the heap (growing an area, or making one), and the
++   heap's areas.  */
++static const char *heap_err_what;
++static unsigned int heap_err_num, heap_errs;
++static char heap_err_mess[64];
++
++static void
++heap_note_err (const char *what, const _kernel_oserror *e)
++{
++  int i;
++  heap_errs++;
++  heap_err_what = what;
++  heap_err_num = e ? (unsigned int) e->errnum : 0;
++  for (i = 0; e && i < (int) sizeof (heap_err_mess) - 1
++	      && e->errmess[i] >= ' '; i++)
++    heap_err_mess[i] = e->errmess[i];
++  heap_err_mess[i] = '\0';
++}
++
++/* OUT: [0] heap areas, [1] their size, [2] their maxima (address space
++   held), [3] segments started, [4] Block areas (P37), [5] their size,
++   [6] their maxima, [7] errors so far; *WHAT, *NUM, *MESS the last.
++   With malloc's lock held.  */
++void
++__ul_heap_info (unsigned int *out, const char **what, unsigned int *num,
++		const char **mess)
++{
++  unsigned int size, max;
++  int i, n = heap_area_count;
++
++  for (i = 0; i < 8; i++)
++    out[i] = 0;
++  if (__ul_global.dynamic_num != -1)
++    for (i = 0; i < (n ? n : 1); i++)
++      if (_swix (OS_DynamicArea, _INR(0,1) | _OUT(2) | _OUT(5), 2,
++		 n ? heap_areas[i].num : __ul_global.dynamic_num,
++		 &size, &max) == NULL)
++	{
++	  out[0]++;
++	  out[1] += size;
++	  out[2] += max;
++	}
++  out[3] = (unsigned int) __heap_areas_made;
++  for (i = 0; i < big_area_count; i++)
++    {
++      out[4]++;
++      out[5] += big_areas[i].size;
++      out[6] += big_areas[i].max;
++    }
++  out[7] = heap_errs;
++  *what = heap_err_what;
++  *num = heap_err_num;
++  *mess = heap_err_mess;
++}
++
  /* brk function for dynamic areas.  */
  static int
  brk_da (unsigned int addr)
-@@ -89,35 +527,80 @@ brk_da (unsigned int addr)
+@@ -89,35 +589,83 @@ brk_da (unsigned int addr)
        return __set_errno (EINVAL);
      }
  
@@ -15691,9 +16289,11 @@ index bce2b55..1d76896 100644
 +	  step = want < room ? want : room;
 +	  regs[0] = a->num;
 +	  regs[1] = (int) step;
-+	  if (__os_swi (OS_ChangeDynamicArea, regs))
++	  const _kernel_oserror *cerr = __os_swi (OS_ChangeDynamicArea, regs);
++	  if (cerr)
 +	    {
 +	      unsigned int size;
++	      heap_note_err ("growing a heap area", cerr);	/* (P52) */
  #ifdef DEBUG
 -	  debug_printf ("-- brk: OS_ChangeDynamicArea failed\n");
 +	      debug_printf ("-- brk: OS_ChangeDynamicArea failed\n");
@@ -15720,6 +16320,7 @@ index bce2b55..1d76896 100644
 +	  want = step < want ? want - step : 0;
 +	  if (step == 0)
 +	    {
++	      heap_note_err ("growing a heap area (nothing added)", NULL);
 +	      heap_drop_empty ();
 +	      return __set_errno (ENOMEM);
 +	    }
@@ -15730,7 +16331,7 @@ index bce2b55..1d76896 100644
      }
  
    /* At this point, we know that we can always satisfy a request to
-@@ -139,8 +622,14 @@ brk_da (unsigned int addr)
+@@ -139,8 +687,14 @@ brk_da (unsigned int addr)
        mem->dabreak = addr;
  
        /* See if we can give some memory back to the system by
@@ -15747,7 +16348,7 @@ index bce2b55..1d76896 100644
  
        /* Align size down to multiple of 32K, thereby sticking to the
  	 rule that we provide a small buffer space to reduce the number
-@@ -319,6 +808,50 @@ sbrk (intptr_t delta)
+@@ -319,6 +873,50 @@ sbrk (intptr_t delta)
      }
  }
  
@@ -15798,7 +16399,7 @@ index bce2b55..1d76896 100644
  /* sbrk for internal UnixLib callers (i.e. malloc) that are aware that
     space allocated may not be contiguous.  No need to be thread safe
     as the internal callers should already have ensured that context switching
-@@ -363,8 +896,42 @@ __internal_sbrk (int incr)
+@@ -363,8 +961,42 @@ __internal_sbrk (int incr)
        /* Dynamic areas are in use.  */
        unsigned int oldbrk = mem->dabreak;
  
@@ -18816,7 +19417,7 @@ index 9fe830b..b11c820 100644
      return __set_errno (EINVAL);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..15f286e 100644
+index 7f47f19..dcbd50d 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -24,6 +24,9 @@
@@ -18995,7 +19596,7 @@ index 7f47f19..15f286e 100644
  
    _Exit (status);
  }
-@@ -351,27 +489,134 @@ exit (int status)
+@@ -351,27 +489,141 @@ exit (int status)
  void
  _Exit (int status)
  {
@@ -19133,10 +19734,17 @@ index 7f47f19..15f286e 100644
 +  if (gbl->pthread_system_running && __pthread_ticker_owner ())
 +    __pthread_disable_ints ();
 +
++  /* 2026 (P52): UnixLib$MallocStats' last line, while the heap is still
++     there.  */
++  {
++    extern void __ul_malloc_stats_exit (void);
++    __ul_malloc_stats_exit ();
++  }
++
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -381,11 +626,10 @@ _exit (int return_code)
+@@ -381,11 +633,10 @@ _exit (int return_code)
    /* Interval timers must be stopped.  */
    __stop_itimers ();
  
@@ -19149,7 +19757,7 @@ index 7f47f19..15f286e 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +667,10 @@ _exit (int return_code)
+@@ -423,6 +674,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -19160,7 +19768,7 @@ index 7f47f19..15f286e 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -434,9 +682,34 @@ _exit (int return_code)
+@@ -434,9 +689,34 @@ _exit (int return_code)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
    __free_process (sulproc);
@@ -19196,10 +19804,10 @@ index 7f47f19..15f286e 100644
    debug_printf ("-- __exit(): Calling sul_exit with return code=%d\n", status);
  #endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..7786bc1 100644
+index 606421f..40086f2 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,32 @@ VERSION {
+@@ -5,6 +5,34 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
@@ -19215,6 +19823,8 @@ index 606421f..7786bc1 100644
 +     __ul_self;
 +     __ul_mwc_*;
 +     __ul_bkl_*;
++     __ul_heap_info;
++     __ul_malloc_stats_exit;
 +     __ul_upcall6_*;
 +     __ul_jmp_restore;
 +     __ul_in_signal_handler;
@@ -19232,7 +19842,7 @@ index 606421f..7786bc1 100644
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +42,19 @@ VERSION {
+@@ -16,12 +44,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -19252,7 +19862,7 @@ index 606421f..7786bc1 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +159,11 @@ VERSION {
+@@ -126,6 +161,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -19264,7 +19874,7 @@ index 606421f..7786bc1 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +175,9 @@ VERSION {
+@@ -137,6 +177,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
