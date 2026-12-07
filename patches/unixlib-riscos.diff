@@ -4929,7 +4929,7 @@ index dc80526..97f0012 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..b217cb6 100644
+index 4343190..24c4b44 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -2,7 +2,13 @@
@@ -4954,7 +4954,20 @@ index 4343190..b217cb6 100644
  
  /* #define PTHREAD_DEBUG
  #define PTHREAD_DEBUG_CONTEXT
-@@ -44,6 +51,12 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -38,12 +45,25 @@ __pthread_cleanup_idle (pthread_t node)
+ #endif
+   node->state = STATE_UNALLOCED;
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P62): a core-0 thread's malloc cache goes back to the heap
++     (an aux thread's goes in aux_free, pthread/mwcrun.c).  The thread has
++     ended, so nothing else uses it.  */
++  __ul_tcache_release_unlocked (node);
++#endif
++
+   if (node->saved_context)
+     {
+ #if !defined(__SOFTFP__) && defined(__VFP_FP__)
        int context = node->saved_context->vfpcontext;
        /* Paranoia - just in case the context is active */
        _swix(VFPSupport_DestroyContext, _INR(0, 1), context & ~1, 0);
@@ -4967,7 +4980,7 @@ index 4343190..b217cb6 100644
        /* Free the memory if it wasn't stack allocated */
        if (!(context & 1))
          free_unlocked (gbl->malloc_state, (void *)context);
-@@ -61,6 +74,11 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -61,6 +81,11 @@ __pthread_cleanup_idle (pthread_t node)
  #endif
        node->stack = NULL;
      }
@@ -4979,7 +4992,7 @@ index 4343190..b217cb6 100644
  
    /* Free the node if it is detached.  If it is not detached, then we
       cannot do anything until another thread joins with it.  */
-@@ -74,6 +92,163 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -74,6 +99,163 @@ __pthread_cleanup_idle (pthread_t node)
  #endif
  }
  
@@ -5143,7 +5156,7 @@ index 4343190..b217cb6 100644
  /* Round robin scheduler.
     Occurs under a callback from the call_every interrupt.  */
  void
-@@ -89,8 +264,42 @@ __pthread_context_switch (void)
+@@ -89,8 +271,42 @@ __pthread_context_switch (void)
    __pthread_running_thread->thread_errno = errno;
  #endif
  
@@ -5186,7 +5199,7 @@ index 4343190..b217cb6 100644
    /* Loop around the list looking for a thread that is running.  */
    int iter = 0;
    do
-@@ -113,7 +322,9 @@ __pthread_context_switch (void)
+@@ -113,7 +329,9 @@ __pthread_context_switch (void)
        next = __pthread_running_thread->next;
  
        /* Free up any idle threads that are found */
@@ -5197,7 +5210,7 @@ index 4343190..b217cb6 100644
          {
            if (__pthread_thread_list->state == STATE_IDLE)
              {
-@@ -130,16 +341,34 @@ __pthread_context_switch (void)
+@@ -130,16 +348,34 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -5234,7 +5247,7 @@ index 4343190..b217cb6 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +386,9 @@ __pthread_context_switch (void)
+@@ -157,6 +393,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -5244,7 +5257,7 @@ index 4343190..b217cb6 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,7 +397,14 @@ __pthread_context_switch (void)
+@@ -165,7 +404,14 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -13038,7 +13051,7 @@ index 7bb9f46..d41061e 100644
  			}
  			nread += p - buf;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..b475fd6 100644
+index 46a40ba..31540bc 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -741,20 +741,7 @@ extern "C" {
@@ -13570,7 +13583,7 @@ index 46a40ba..b475fd6 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +4109,298 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +4109,314 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -13685,13 +13698,29 @@ index 46a40ba..b475fd6 100644
 +    out[i] = tc_n[i];
 +}
 +
-+/* The calling aux thread, if it has (or may have) a cache.  */
++/* The calling thread, if it has (or may have) a cache.
++
++   2026 (P62): threads on core 0 too (the main thread included), not only
++   aux threads.  Strada (7 Dec): core 0's malloc/free pairs took 3 to 6
++   times as long as a worker's, every one taking the lock (and, once MWC
++   had run a thread in the task, the big cross-core lock as well), where
++   a worker's mostly hit its cache.  A core-0 thread can be switched by
++   UnixLib's ticker at any point, but only the thread itself uses its
++   cache (a finished thread's goes back to the heap in
++   __pthread_cleanup_idle, when it can no longer run), and a thread that
++   is switched away and back is still the running thread, so reading
++   __pthread_running_thread and then using its cache is safe without the
++   lock.  *Set UnixLib$MallocCache 0 turns the caches off, as before.  */
 +static __inline pthread_t
 +tc_thread (void)
 +{
-+  if (__ul_mwc_tpreg < 0)
-+    return NULL;
-+  return __ul_mwc_thread ();
++  if (__ul_mwc_tpreg >= 0)
++    {
++      pthread_t t = __ul_mwc_thread ();
++      if (t != NULL)
++	return t;		/* an aux thread */
++    }
++  return __pthread_running_thread;	/* (P62) on core 0; NULL early on */
 +}
 +
 +/* The size a malloc of BYTES takes from, or -1; *REQ is the request to
@@ -13869,7 +13898,7 @@ index 46a40ba..b475fd6 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4413,39 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4429,44 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -13891,7 +13920,11 @@ index 46a40ba..b475fd6 100644
 +	    }
 +	  TC_COUNT_EV (1);
 +	}
-+      __pthread_disable_ints ();
++      /* (P62: a core-0 thread may be the only thread: then no lock, as
++	 below.  An aux thread means the thread system is running.)  */
++      int lock = gbl->pthread_system_running;
++      if (lock)
++	__pthread_disable_ints ();
 +      if (tc == NULL && tc_state != 1)
 +	tc = tc_make_unlocked (gbl->malloc_state, t);
 +      if (tc != NULL && idx >= 0)
@@ -13902,14 +13935,15 @@ index 46a40ba..b475fd6 100644
 +	}
 +      else
 +	ptr = malloc_unlocked (gbl->malloc_state, bytes);
-+      __pthread_enable_ints ();
++      if (lock)
++	__pthread_enable_ints ();
 +      return ptr;
 +    }
 +#endif
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4459,42 @@ void __free (void *ptr)
+@@ -3930,6 +4480,45 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -13940,9 +13974,12 @@ index 46a40ba..b475fd6 100644
 +		{
 +		  /* (P43) Full: give half back in one taking.  */
 +		  TC_COUNT_EV (3);
-+		  __pthread_disable_ints ();
++		  int lock = gbl->pthread_system_running;	/* (P62) */
++		  if (lock)
++		    __pthread_disable_ints ();
 +		  tc_flush_put_unlocked (gbl->malloc_state, tc, idx, ptr, size);
-+		  __pthread_enable_ints ();
++		  if (lock)
++		    __pthread_enable_ints ();
 +		  return;
 +		}
 +	    }
@@ -13952,7 +13989,7 @@ index 46a40ba..b475fd6 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
-@@ -4050,6 +4615,444 @@ int __malloc_trim (size_t bytes)
+@@ -4050,6 +4639,444 @@ int __malloc_trim (size_t bytes)
  }
  weak_alias (__malloc_trim, malloc_trim)
  
@@ -14397,7 +14434,7 @@ index 46a40ba..b475fd6 100644
  
  /*
     There is exactly one instance of this struct in this malloc.
-@@ -4066,4 +5069,5 @@ void __ul_malloc_init (void)
+@@ -4066,4 +5093,5 @@ void __ul_malloc_init (void)
  {
    __ul_global.malloc_state = (void *) &gbl_state;
    malloc_init_state (__ul_global.malloc_state);
