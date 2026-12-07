@@ -73,6 +73,197 @@ extern int __pmp_mremap (void *addr, size_t old_len, size_t new_len,
 			 int may_move, void **result);
 extern void __pmp_mmap_exit (void);
 
+/* 2026 (P57, from riscos-unixlib-web W33): a mapping of one of UnixLib's
+   own RISC OS files lives in UnixLib's own area too (sys/mman-pmp.c, P54):
+   the file is read in, and a shared writable mapping is written back by
+   munmap, msync and the exit.  Through ARMEABISupport each program that
+   mapped a file (fontconfig's caches, SQLite) left a 100 MB "mmap#0" area
+   behind until a restart.
+
+   Changed from the web tree: the file is read and written with pread64 and
+   pwrite64 (P55), so the descriptor's position never moves and no other
+   thread sees it moved; a shared writable mapping keeps a descriptor of
+   its own (a dup), so closing the one it was made from (as POSIX allows)
+   or reusing its number doesn't lose or misdirect the write-back; a
+   munmap of part of such a mapping keeps the rest; mremap follows it;
+   the exit writes them back before the descriptors are closed; and when
+   the table of them is full, the mapping goes to ARMEABISupport as
+   before.  Only the bytes of the file the mapping covers are written back
+   (not the end of its last page).  */
+extern __ssize_t pread64 (int, void *, size_t, __off64_t);
+extern __ssize_t pwrite64 (int, const void *, size_t, __off64_t);
+extern int __pmp_mmap_holds (const void *addr, size_t len);
+
+#define OWN_FILE_MAX 64
+static struct
+{
+  char *addr;			/* NULL: free */
+  size_t len;			/* bytes of the file mapped */
+  int fd;			/* our dup of the descriptor */
+  __off64_t offset;
+} own_files[OWN_FILE_MAX];
+
+static int
+own_file_slot (void)
+{
+  for (int i = 0; i < OWN_FILE_MAX; i++)
+    if (own_files[i].addr == NULL)
+      return i;
+  return -1;
+}
+
+/* Write back what of [LO, HI) is in shared file mappings.  FORGET (munmap):
+   then drop that part of them (a mapping cut in two is kept as two).  With
+   the switcher held off.  */
+static void
+own_file_sync_1 (char *lo, char *hi, int forget)
+{
+  for (int i = 0; i < OWN_FILE_MAX; i++)
+    {
+      char *a = own_files[i].addr;
+      size_t len = own_files[i].len;
+      if (a == NULL || a + len <= lo || a >= hi)
+	continue;
+      char *from = a < lo ? lo : a;
+      char *to = a + len < hi ? a + len : hi;
+      int fd = own_files[i].fd;
+      if (!BADF (fd))
+	(void) pwrite64 (fd, from, to - from,
+			 own_files[i].offset + (from - a));
+      if (!forget)
+	continue;
+      if (from == a && to == a + len)
+	{
+	  close (fd);
+	  own_files[i].addr = NULL;
+	}
+      else if (from == a)
+	{
+	  own_files[i].addr = to;
+	  own_files[i].len = a + len - to;
+	  own_files[i].offset += to - a;
+	}
+      else if (to == a + len)
+	own_files[i].len = from - a;
+      else
+	{
+	  /* A hole in the middle: the part after it is another mapping.  */
+	  int j = own_file_slot ();
+	  int fd2 = j >= 0 ? dup (fd) : -1;
+	  if (fd2 >= 0)
+	    {
+	      own_files[j].addr = to;
+	      own_files[j].len = a + len - to;
+	      own_files[j].fd = fd2;
+	      own_files[j].offset = own_files[i].offset + (to - a);
+	    }
+	  own_files[i].len = from - a;
+	}
+    }
+}
+
+static void
+own_file_sync (void *addr, size_t len, int forget)
+{
+  __pthread_disable_ints ();
+  own_file_sync_1 (addr, (char *) addr + len, forget);
+  __pthread_enable_ints ();
+}
+
+/* At exit, before the descriptors are closed (unix/unix.c): write back
+   every shared file mapping.  Not in a forked child, whose mappings are
+   its parent's.  */
+void
+__ul_mmap_files_exit (void)
+{
+  if (__dynamic_area_refcount > 1)
+    return;
+  for (int i = 0; i < OWN_FILE_MAX; i++)
+    if (own_files[i].addr != NULL)
+      own_file_sync_1 (own_files[i].addr,
+		       own_files[i].addr + own_files[i].len, 1);
+}
+
+/* mmap of UnixLib's RISC OS file FD in the own area, or (void *) -2 to
+   go on through ARMEABISupport.  */
+static void *
+own_file_map (void *addr, size_t len, int prot, int flags, int fd,
+	      unsigned long offset)
+{
+  struct __unixlib_fd *file_desc = getfd (fd);
+  int mode = file_desc->fflag & O_ACCMODE;
+  int shared = (flags & MAP_SHARED) && (prot & PROT_WRITE);
+
+  /* POSIX: the descriptor must be open for reading, and for writing too
+     for a shared writable mapping.  */
+  if (mode == O_WRONLY || (shared && mode != O_RDWR))
+    return (void *) __set_errno (EACCES);
+
+  __pthread_disable_ints ();
+  int slot = shared ? own_file_slot () : 0;
+  if (slot >= 0 && shared)
+    own_files[slot].addr = (char *) 1;	/* taken */
+  __pthread_enable_ints ();
+  if (slot < 0)
+    return (void *) -2;			/* table full: ARMEABISupport's */
+  int keep = shared ? dup (fd) : -1;
+  if (shared && keep < 0)
+    {
+      own_files[slot].addr = NULL;
+      return (void *) -2;
+    }
+
+  void *own = __pmp_mmap (addr, len, PROT_READ | PROT_WRITE,
+			  (flags & ~MAP_SHARED) | MAP_ANON);
+  if (own == (void *) -1 && !(flags & MAP_FIXED))
+    own = (void *) -2;			/* own area full */
+  if (own == (void *) -1 || own == (void *) -2)
+    {
+      if (shared)
+	{
+	  close (keep);
+	  own_files[slot].addr = NULL;
+	}
+      return own;
+    }
+
+  size_t count = 0;
+  while (count < len)
+    {
+      __ssize_t size = pread64 (fd, (char *) own + count, len - count,
+				FILE_OFFSET (offset) + count);
+      if (size < 0)
+	{
+	  int save_errno = errno;
+	  int dummy;
+	  __pmp_munmap (own, len, &dummy);
+	  if (shared)
+	    {
+	      close (keep);
+	      own_files[slot].addr = NULL;
+	    }
+	  return (void *) __set_errno (save_errno);
+	}
+      if (size == 0)
+	break;
+      count += size;
+    }
+  /* The pages came zeroed: past the file's end stays zero.  */
+  if (shared)
+    {
+      own_files[slot].len = len;
+      own_files[slot].fd = keep;
+      own_files[slot].offset = FILE_OFFSET (offset);
+      own_files[slot].addr = own;
+    }
+  if (prot != (PROT_READ | PROT_WRITE))
+    {
+      int dummy;
+      __pmp_mprotect (own, len, prot, &dummy);
+    }
+  return own;
+}
+
 /* *Set UnixLib$MMapLog 1: each anonymous mapping that goes to
    ARMEABISupport (and so leaves an "mmap#N" area behind) is reported on
    stderr (from riscos-unixlib-web W33).  */
@@ -186,8 +377,8 @@ mmap_set_prot (void *result, size_t size, int prot, int fill_prot)
 }
 
 /* mmap, and mmap64 for offsets up to 4GB-1.  */
-void *
-__mmap_offset32 (void *addr, size_t len, int prot, int flags, int fd,
+static void *
+mmap_offset32_1 (void *addr, size_t len, int prot, int flags, int fd,
 		 unsigned long offset)
 {
   struct ul_global *gbl = &__ul_global;
@@ -211,6 +402,16 @@ __mmap_offset32 (void *addr, size_t len, int prot, int flags, int fd,
       if (own != (void *) -2)
 	return own;
       mmap_log ("anonymous mmap via ARMEABISupport", len, prot, flags);
+    }
+
+  /* 2026 (P57): UnixLib's own RISC OS files in UnixLib's own area.  */
+  if (fd != -1 && !(flags & MAP_ANON) && len && !BADF (fd)
+      && getfd (fd)->devicehandle->type == DEV_RISCOS)
+    {
+      void *own = own_file_map (addr, len, prot, flags, fd, offset);
+      if (own != (void *) -2)
+	return own;
+      mmap_log ("file mmap via ARMEABISupport", len, prot, flags);
     }
 
   /* We don't support MAP_PRIVATE. However, we will just use MAP_SHARED instead
@@ -314,13 +515,15 @@ __mmap_offset32 (void *addr, size_t len, int prot, int flags, int fd,
 
 /* Deallocate any mapping for the region starting at ADDR and extending LEN
    bytes.  Returns 0 if successful, -1 for errors (and sets errno).  */
-int
-munmap (void * addr, size_t len)
+static int
+munmap_1 (void * addr, size_t len)
 {
   PTHREAD_UNSAFE
 
   {
     int own;
+    if (__pmp_mmap_holds (addr, len))
+      own_file_sync (addr, len, 1);	/* (P57) */
     if (__pmp_munmap (addr, len, &own))	/* (P54) */
       return own;
   }
@@ -384,8 +587,8 @@ munmap (void * addr, size_t len)
 /* Change the memory protection of the region starting at ADDR and
    extending LEN bytes to PROT.  Returns 0 if successful, -1 for errors
    (and sets errno).  */
-int
-mprotect (void * addr __attribute__ ((__unused__)),
+static int
+mprotect_1 (void * addr __attribute__ ((__unused__)),
 	  size_t len __attribute__ ((__unused__)),
 	  int prot __attribute__ ((__unused__)))
 {
@@ -434,6 +637,8 @@ msync (void * addr, size_t len, int syncflags)
 
   {
     int own;
+    if (__pmp_mmap_holds (addr, len))
+      own_file_sync (addr, len, 0);	/* (P57) */
     if (__pmp_msync (addr, len, &own))	/* (P54) */
       return own;
   }
@@ -494,8 +699,8 @@ msync (void * addr, size_t len, int syncflags)
 
 /* Advise the system about particular usage patterns the program follows
    for the region starting at ADDR and extending LEN bytes.  */
-int
-madvise (void * addr, size_t len, int advice)
+static int
+madvise_1 (void * addr, size_t len, int advice)
 {
   const struct ul_global *gbl = &__ul_global;
 
@@ -530,13 +735,34 @@ madvise (void * addr, size_t len, int advice)
    from ADDR.  The return value is the actual mapping address chosen or
    (void *) -1 for errors (in which case `errno' is set).  */
 
-void *
-mremap (void * addr, size_t old_len, size_t new_len, int may_move)
+static void *
+mremap_1 (void * addr, size_t old_len, size_t new_len, int may_move)
 {
   {
+    /* (P57) A shared file mapping: written back where it shrinks, and
+       followed if it moves.  */
+    int fi = -1;
+    if (__pmp_mmap_holds (addr, old_len))
+      {
+	__pthread_disable_ints ();
+	for (int i = 0; i < OWN_FILE_MAX; i++)
+	  if (own_files[i].addr == addr)
+	    fi = i;
+	if (fi >= 0 && new_len < own_files[fi].len)
+	  {
+	    own_file_sync_1 ((char *) addr + new_len,
+			     (char *) addr + own_files[fi].len, 0);
+	    own_files[fi].len = new_len;
+	  }
+	__pthread_enable_ints ();
+      }
     void *own;
     if (__pmp_mremap (addr, old_len, new_len, may_move, &own))	/* (P54) */
-      return own;
+      {
+	if (fi >= 0 && own != MAP_FAILED)
+	  own_files[fi].addr = own;
+	return own;
+      }
   }
 
   _kernel_oserror *err;
@@ -1157,4 +1383,68 @@ __armeabi_open_shared (const char *ux_file, int oflag, int mode)
 	     ARMEABISUPPORT_FILEOP_OPEN, ro_file, oflag & ~O_SHAREDFILE, mode,
 	     &fd);
   return err ? fd_error (err) : fd;
+}
+
+/* 2026 (P56, from riscos-unixlib-web W38): *Set UnixLib$MMapTrace 1:
+   every mmap, munmap, mprotect, madvise and mremap with its arguments and
+   result on stderr (finding what maps over a program's code or stack).
+   Formatted into a buffer of its own and written with write (), not
+   stdio: malloc maps through here (P54) with its lock held, and a stdio
+   buffer allocated now would go back into malloc.  */
+static int
+mmap_trace_on (void)
+{
+  static int state = -1;
+  if (state < 0)
+    state = getenv ("UnixLib$MMapTrace") != NULL;
+  return state;
+}
+
+#define MMAP_TRACE(...) \
+  do { if (mmap_trace_on ()) { int e_ = errno; char b_[160]; \
+       int n_ = snprintf (b_, sizeof (b_), "UnixLib mmap trace: " __VA_ARGS__); \
+       if (n_ > 0) write (2, b_, n_ < (int) sizeof (b_) ? n_ : (int) sizeof (b_) - 1); \
+       errno = e_; } } while (0)
+
+void *
+__mmap_offset32 (void *addr, size_t len, int prot, int flags, int fd,
+		 unsigned long offset)
+{
+  void *r = mmap_offset32_1 (addr, len, prot, flags, fd, offset);
+  MMAP_TRACE ("mmap %p %zu prot %d flags 0x%x fd %d off %lu -> %p\n",
+	      addr, len, prot, flags, fd, offset, r);
+  return r;
+}
+
+int
+munmap (void * addr, size_t len)
+{
+  int r = munmap_1 (addr, len);
+  MMAP_TRACE ("munmap %p %zu -> %d\n", addr, len, r);
+  return r;
+}
+
+int
+mprotect (void * addr, size_t len, int prot)
+{
+  int r = mprotect_1 (addr, len, prot);
+  MMAP_TRACE ("mprotect %p %zu prot %d -> %d\n", addr, len, prot, r);
+  return r;
+}
+
+int
+madvise (void * addr, size_t len, int advice)
+{
+  int r = madvise_1 (addr, len, advice);
+  MMAP_TRACE ("madvise %p %zu advice %d -> %d\n", addr, len, advice, r);
+  return r;
+}
+
+void *
+mremap (void * addr, size_t old_len, size_t new_len, int may_move)
+{
+  void *r = mremap_1 (addr, old_len, new_len, may_move);
+  MMAP_TRACE ("mremap %p %zu %zu %d -> %p\n", addr, old_len, new_len,
+	      may_move, r);
+  return r;
 }

@@ -18,6 +18,7 @@ VERSION {
      __ul_mwc_*;
      __ul_bkl_*;
      __ul_heap_info;
+     __ul_mmap_files_exit;
      __ul_malloc_stats_exit;
      __ul_upcall6_*;
      __ul_jmp_restore;

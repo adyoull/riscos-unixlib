@@ -69,6 +69,10 @@
                2000 malloc/free pairs of 100 KB-2 MB on this core and on
                another: maps, SWIs a pair (few, unless run with
                UnixLib$MMapCache 0), every block checked.
+     profile   (P58) run with UnixLib$Profile <prefix>: two threads on
+               this core spin for 1 s, then _exit; "profcheck DIR PREFIX"
+               then checks the profile file (a total, the heaviest line
+               in the spin).
      auxabort  (7 Dec) an aux thread with a 20 MB block calls abort ();
      auxfault  or reads its stack's guard page (a data abort), or
      auxtrap   runs an undefined instruction (as WebKit's WTFCrash):
@@ -1385,6 +1389,84 @@ mapcache_mode (void)
   return bad != 0;
 }
 
+/* ---- (P58) UnixLib$Profile ------------------------------------------ */
+
+#include <dirent.h>
+
+/* Two threads on this core spin here for a second: the ticker switches
+   between them, and each switch is a sample.  */
+static volatile unsigned prof_sink;
+__attribute__ ((noinline)) static void *
+prof_busy (void *arg)
+{
+  long long end = now_ns () + 1000000000LL;
+  unsigned x = (unsigned) (long) arg;
+  while (now_ns () < end)
+    for (int i = 0; i < 10000; i++)
+      x = x * 1103515245u + 12345u;
+  prof_sink = x;
+  return NULL;
+}
+
+/* "profile": spin, then exit through _exit (W43: the profile is written
+   however the program ends).  "profcheck DIR PREFIX": the newest file
+   DIR/PREFIX<pid> has a total and its heaviest line is in prof_busy.  */
+static int
+profile_mode (int argc, char **argv)
+{
+  if (strcmp (argv[1], "profile") == 0)
+    {
+      pthread_t t;
+      pthread_create (&t, NULL, prof_busy, (void *) 1);	/* this core */
+      prof_busy ((void *) 2);
+      pthread_join (t, NULL);
+      printf ("profile: spun 1 s in two threads on this core; _exit\n");
+      fflush (stdout);
+      _exit (0);
+    }
+  if (argc < 4)
+    return 1;
+  DIR *d = opendir (argv[2]);
+  struct dirent *e;
+  char best[300] = "";
+  while (d && (e = readdir (d)) != NULL)
+    if (strncmp (e->d_name, argv[3], strlen (argv[3])) == 0)
+      snprintf (best, sizeof best, "%s.%s", argv[2], e->d_name);
+  if (d)
+    closedir (d);
+  FILE *f = best[0] ? fopen (best, "r") : NULL;
+  unsigned ref = 0, total = 0, dropped = 0, lines = 0, hw = 0, hpc = 0;
+  char line[200];
+  while (f && fgets (line, sizeof line, f))
+    {
+      unsigned pc, lr, w, c;
+      if (sscanf (line, "ref %x", &ref) == 1
+	  || sscanf (line, "total %u dropped %u", &total, &dropped) == 2)
+	continue;
+      if (sscanf (line, "%x %x %u %u", &pc, &lr, &w, &c) == 4)
+	{
+	  lines++;
+	  if (w > hw)
+	    hw = w, hpc = pc;
+	}
+    }
+  if (f)
+    fclose (f);
+  remove (best);
+  /* (within 512 bytes of its start: the compiler may put prof_busy_end
+     anywhere)  */
+  int in = hpc - (unsigned) prof_busy < 512;
+  /* (the spin calls now_ns: its time counts as prof_busy's callee, and
+     may be the heaviest; accept that too)  */
+  int in2 = hpc >= (unsigned) now_ns && hpc < (unsigned) now_ns + 512;
+  printf ("profcheck: %s: total %u cs, dropped %u, %u lines, heaviest %u cs"
+	  " at &%08X (%s)\n", best[0] ? best : "no file", total, dropped,
+	  lines, hw, hpc, in ? "in prof_busy" : in2 ? "in now_ns" : "elsewhere");
+  int ok = best[0] && total >= 50 && lines > 0 && (in || in2);
+  printf ("%s\n", ok ? "PASS" : "FAIL");
+  return !ok;
+}
+
 /* ---- (P39) aux threads' malloc caches -------------------------------- */
 
 #define TC_THREADS 4
@@ -1789,6 +1871,8 @@ main (int argc, char **argv)
     return mstats_mode ();
   if (strcmp (mode, "mapcache") == 0)
     return mapcache_mode ();
+  if (strcmp (mode, "profile") == 0 || strcmp (mode, "profcheck") == 0)
+    return profile_mode (argc, argv);
   if (strcmp (mode, "auxabort") == 0 || strcmp (mode, "auxfault") == 0
       || strcmp (mode, "auxtrap") == 0)
     {

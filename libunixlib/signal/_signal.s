@@ -814,6 +814,21 @@ __h_cback:
 	B	__h_cback_common
 
 return_quickly:
+	@ 2026 (P58, from riscos-unixlib-web W40): a profile is being made
+	@ (pthread/context.c): note the pc (a1 here on both ways in), which
+	@ no switch will sample.  a2-a4 are reloaded from the block below.
+	LDR	a3, .L9b		@=__pthread_prof_ring
+ PICEQ "LDR	a3, [r11, a3]"
+	LDR	a2, [a3, #0]		@ enabled
+	TEQ	a2, #0
+	BEQ	1f
+	LDR	a2, [a3, #4]		@ head
+	AND	a4, a2, #255
+	ADD	a4, a3, a4, LSL #2
+	STR	a1, [a4, #8]		@ pc[head & 255]
+	ADD	a2, a2, #1
+	STR	a2, [a3, #4]
+1:
 	LDR	a3, .L9+4		@=__ul_global
  PICEQ "LDR	a3, [r11, a3]"
 	LDR	a1, [a3, #GBL_PVOPS]
@@ -841,6 +856,8 @@ pv_return_quickly:
 #ifndef PIC
 	WORD	_DYNAMIC		@ .L9+12 (2026; weak)
 #endif
+.L9b:
+	WORD	__pthread_prof_ring	@ 2026 (P58)
 
 	@ This is the common entry point for many of the RISC OS exception
 	@ handlers.  On entry, assume that all registers are corrupted.

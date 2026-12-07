@@ -6,6 +6,9 @@
 #define __UL_RAW_RUNNING_THREAD 1
 
 #include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 #include <errno.h>
 #include <time.h>
 #include <pthread.h>
@@ -89,6 +92,163 @@ __pthread_cleanup_idle (pthread_t node)
 #endif
 }
 
+/* 2026 (P58, from riscos-unixlib-web W27, W40, W43): a sampling profile,
+   for finding where a program's time goes on a real machine.  Off unless the system variable
+   UnixLib$Profile is set when the program starts; its value is the
+   start of a file name, and "<value><pid>" is written when the program
+   ends, however it ends (W43; here from __exit_status, unix/unix.c,
+   while the heap is still there).  Only threads on core 0 are sampled
+   (MWC's aux threads aren't switched by the ticker), and a program
+   with one thread has no switches to sample.
+
+   Each time the thread ticker's callback switches threads (every
+   centisecond or so that the program is running in user mode with more
+   than one thread), the interrupted thread's pc and lr are counted, with
+   the time since the last sample as the weight.  A callback waits for
+   the program to come back to user mode, so the whole of a long SWI (a
+   file, a name lookup, Wimp_Poll and every other task's turn) lands on
+   the one sample after it, whose pc is the return from that SWI.
+
+   The file: "ref <address of __pthread_context_switch>" (to place the
+   program: a split image's code is where its dynamic area is), the total,
+   then "pc lr centiseconds samples up1 up2 up3" lines in no order (up:
+   likely return addresses found on the stack, nearest first).  */
+void __pthread_context_switch (void);
+struct prof_entry { unsigned pc, lr, up[3], weight, count; };
+#define PROF_SIZE 16384			/* a power of two */
+static struct prof_entry *prof_table;
+static unsigned prof_last, prof_dropped, prof_total;
+
+/* 2026 (W40): ticks the callback can't switch at, because the interrupted
+   pc is outside the program (JIT code in an mmap area, shared library
+   code, ROM code in user mode): signal/_signal.s (return_quickly) puts the
+   pc here when "enabled" is set, and prof_sample takes them in at the next
+   switch, one tick each.  Before, their time landed on that next sample.  */
+struct __pthread_prof_ring
+{
+  volatile unsigned enabled, head;
+  volatile unsigned pc[256];
+};
+struct __pthread_prof_ring __pthread_prof_ring;
+static unsigned prof_ring_tail;
+static char prof_name[200];
+
+void
+__pthread_prof_write (void)
+{
+  struct prof_entry *t = prof_table;
+  /* (Not in a forked child: the table is its parent's.)  */
+  if (t == NULL || __dynamic_area_refcount > 1)
+    return;
+  prof_table = NULL;			/* no more samples */
+  __pthread_prof_ring.enabled = 0;
+  FILE *f = fopen (prof_name, "w");
+  if (f == NULL)
+    return;
+  fprintf (f, "ref %08x\ntotal %u dropped %u\n",
+	   (unsigned) &__pthread_context_switch, prof_total, prof_dropped);
+  for (int i = 0; i < PROF_SIZE; i++)
+    if (t[i].count)
+      fprintf (f, "%08x %08x %u %u %08x %08x %08x\n", t[i].pc, t[i].lr,
+	       t[i].weight, t[i].count, t[i].up[0], t[i].up[1], t[i].up[2]);
+  fclose (f);
+}
+
+void
+__pthread_prof_init (void)
+{
+  /* W43: from RISC OS itself: this runs before UnixLib has made the
+     program's environment (unix.c), when getenv finds nothing, so no
+     profile was ever started.  */
+  char buf[sizeof (prof_name) - 16];
+  const char *name = __getenv_from_os ("UnixLib$Profile", buf, sizeof (buf), NULL);
+  if (name == NULL || name[0] == '\0' || strlen (name) >= sizeof (buf) - 1)
+    return;
+  struct prof_entry *t = calloc (PROF_SIZE, sizeof (struct prof_entry));
+  if (t == NULL)
+    return;
+  sprintf (prof_name, "%s%d", name, (int) getpid ());
+  _swix (OS_ReadMonotonicTime, _OUT(0), &prof_last);
+  prof_table = t;
+  prof_ring_tail = __pthread_prof_ring.head;
+  __pthread_prof_ring.enabled = 1;
+  /* W43: written however the program ends (__pthread_prof_write, from
+     __exit_status): WebKit's processes leave by _exit, which doesn't run
+     atexit's functions.  */
+}
+
+static void
+prof_add (unsigned pc, unsigned lr, const unsigned up[3], unsigned weight)
+{
+  struct prof_entry *t = prof_table;
+  unsigned h = (pc * 2654435761u) ^ (lr * 40503u) ^ (up[0] * 2246822519u)
+	       ^ (up[1] * 3266489917u) ^ (up[2] * 668265263u);
+  for (int probe = 0; probe < 32; probe++)
+    {
+      struct prof_entry *e = &t[(h + probe) & (PROF_SIZE - 1)];
+      if (e->count == 0
+	  || (e->pc == pc && e->lr == lr && e->up[0] == up[0]
+	      && e->up[1] == up[1] && e->up[2] == up[2]))
+	{
+	  e->pc = pc;
+	  e->lr = lr;
+	  e->up[0] = up[0];
+	  e->up[1] = up[1];
+	  e->up[2] = up[2];
+	  e->weight += weight;
+	  e->count++;
+	  return;
+	}
+    }
+  prof_dropped += weight;
+}
+
+static void
+prof_sample (const struct __pthread_saved_context *context)
+{
+  unsigned now, pc = (unsigned) context->r[15] & ~1u,
+	   lr = (unsigned) context->r[14] & ~1u;
+  if (_swix (OS_ReadMonotonicTime, _OUT(0), &now))
+    return;
+  /* The ticks noted outside the program since the last switch.  */
+  static const unsigned none[3] = { 0, 0, 0 };
+  unsigned head = __pthread_prof_ring.head, outside = head - prof_ring_tail;
+  if (outside > 256)
+    {
+      prof_dropped += outside - 256;
+      prof_ring_tail = head - 256;
+      outside = 256;
+    }
+  for (; prof_ring_tail != head; prof_ring_tail++)
+    prof_add (__pthread_prof_ring.pc[prof_ring_tail & 255] & ~1u, 0, none, 1);
+  unsigned weight = now - prof_last;
+  prof_last = now;
+  prof_total += outside;
+  weight = weight > outside ? weight - outside : 1;
+  prof_total += weight;
+  /* Who called: the first three words on the thread's stack that could
+     be return addresses into the program (within 128 MB of this
+     function; lr is often not one, in a leaf or inside _swix).  Only to
+     the end of the stack pointer's page, which is certainly there.  */
+  unsigned up[3] = { 0, 0, 0 };
+  {
+    const unsigned *sp = (const unsigned *) ((unsigned) context->r[13] & ~3u);
+    const unsigned *end = (const unsigned *) (((unsigned) sp + 4096) & ~4095u);
+    unsigned here = (unsigned) &__pthread_context_switch;
+    int found = 0;
+    if (end - sp > 96)
+      end = sp + 96;
+    for (; sp < end && found < 3; sp++)
+      {
+	unsigned v = *sp & ~1u;
+	if (v - (here - 0x8000000u) < 0x10000000u && v != pc && v != lr
+	    && (found == 0 || v != up[found - 1]))
+	  up[found++] = v;
+      }
+  }
+  prof_add (pc, lr, up, weight);
+}
+
 /* Round robin scheduler.
    Occurs under a callback from the call_every interrupt.  */
 void
@@ -103,6 +263,10 @@ __pthread_context_switch (void)
   /* For a thread-based 'errno' we don't need this.  */
   __pthread_running_thread->thread_errno = errno;
 #endif
+
+  /* 2026 (P58): the profile, if one is being made.  */
+  if (prof_table != NULL && __pthread_running_thread->saved_context != NULL)
+    prof_sample (__pthread_running_thread->saved_context);
 
   /* 2026: every 64 switches (about 1.3 s), check that the Wimp filters
      are registered for the task we are now (pthread/ticker.c).  */

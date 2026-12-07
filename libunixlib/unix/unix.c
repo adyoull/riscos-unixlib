@@ -623,6 +623,10 @@ __exit_status (int return_code)
     extern void __ul_malloc_stats_exit (void);
     __ul_malloc_stats_exit ();
   }
+#if !defined(__TARGET_SCL__)
+  /* 2026 (P58): UnixLib$Profile's file, however the program ends.  */
+  __pthread_prof_write ();
+#endif
 
 #ifndef __ARM_EABI__
   /* Disable profiling. If profiling was not enabled, then this function
@@ -688,6 +692,14 @@ __exit_status (int return_code)
   if (!gbl->escape_disabled)
     SWI_OS_Byte (229, 0, 0, NULL, NULL);
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  {
+    /* 2026 (P57): shared file mappings written back while their
+       descriptors are still open.  */
+    extern void __ul_mmap_files_exit (void);
+    __ul_mmap_files_exit ();
+  }
+#endif
   __free_process (sulproc);
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   __ul_mwc_trace ("exit: descriptors closed", status, 0);

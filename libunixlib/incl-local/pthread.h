@@ -352,6 +352,9 @@ extern stack_t __pthread_new_stack (pthread_t node);
 
 /* Main scheduling code */
 extern void __pthread_context_switch (void);
+/* 2026 (P58): the sampling profile (context.c).  */
+extern void __pthread_prof_init (void);
+extern void __pthread_prof_write (void);
 
 /* 2026: wait for another thread from inside a call that holds thread
    switching off: 1 if it yielded (or there was nothing to yield to), 0 if
