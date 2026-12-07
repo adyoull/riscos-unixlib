@@ -492,7 +492,10 @@ __fsclose (struct __unixlib_fd *file_desc)
     return __ul_seterr (err, EOPSYS);
 
   char *buffer;
-  if (file_desc->fflag & O_UNLINKED)
+  /* 2026 (P59, W47): not while the program is being stopped from
+     outside: the name is made in the heap, whose lock a stopped thread
+     may hold (the file is then left, as after a crash).  */
+  if ((file_desc->fflag & O_UNLINKED) && !__unixlib_stopped)
     buffer = __canonicalise_handle (fhandle);
   else
     buffer = NULL;

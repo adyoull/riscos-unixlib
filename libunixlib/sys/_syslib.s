@@ -571,6 +571,13 @@ no_dynamic_area:
 #endif
 #endif
 
+	@ 2026 (P59, from riscos-unixlib-web W47b): the top of the main
+	@ thread's stack, for the exit handler (signal/_signal.s __h_exit):
+	@ below the main VFP context's space, which the exit handler uses.
+	LDR	a4, ___ul_main_stack_top
+ PICEQ "LDR	a4, [v4, a4]"
+	STR	sp, [a4]
+
 	@ We need to create this now so that we have its address to give to
 	@ the callback handler, but we can initialise it later.
 	MOV	a1, #6
@@ -806,6 +813,9 @@ ___dynamic_no_da:
 ___stack_size:
 	WORD	__stack_size
 	DECLARE_OBJECT ___stack_size
+___ul_main_stack_top:
+	WORD	__ul_main_stack_top
+	DECLARE_OBJECT ___ul_main_stack_top
 
 	@ Can only be used to report fatal errors under certain conditions.
 	@ Be sure that at this point the UnixLib environment handlers
@@ -866,6 +876,13 @@ error_table:
 	.word	error_no_stack
 error_table_end:
 	DECLARE_OBJECT error_table
+
+	@ 2026 (P59): the top of the main thread's stack (0 until it is made).
+	.global	__ul_main_stack_top
+	.hidden	__ul_main_stack_top
+__ul_main_stack_top:
+	.word	0
+	DECLARE_OBJECT __ul_main_stack_top
 
 	.text
 

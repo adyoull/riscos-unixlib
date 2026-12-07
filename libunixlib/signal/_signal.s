@@ -1045,10 +1045,25 @@ __h_exit:
 	@ can not be trusted as we come here when OS_Exit is called
 	@ and this can be from anywhere (including the <Alt><Break>
 	@ TaskManager implementation).
-	BL	__setup_signalhandler_stack
+	@ 2026 (P59, from riscos-unixlib-web W47, W47b): on the main thread's
+	@ stack, from its top, when there is one.  No thread runs again after
+	@ this, so its frames can go; the 4 KB signal handler stack, which
+	@ nothing checks, was too small for the way out (Strada's network
+	@ task overran it and hung).
+	PIC_LOAD a4
+	LDR	a3, .Lmainstacktop	@=__ul_main_stack_top
+ PICEQ "LDR	a3, [a4, a3]"
+	LDR	a1, [a3]
+	TEQ	a1, #0
+	MOVNE	sp, a1
+	MOVNE	fp, #0
+	BLEQ	__setup_signalhandler_stack
 
-	MOV	a1, #EXIT_FAILURE
-	B	exit
+	@ Ended as SIGKILL would (unix/unix.c): no atexit functions, static
+	@ destructors or stdio flush.  This used to be exit (EXIT_FAILURE).
+	B	__unixlib_exit_handler
+.Lmainstacktop:
+	WORD	__ul_main_stack_top
 	DECLARE_FUNCTION __h_exit
 
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

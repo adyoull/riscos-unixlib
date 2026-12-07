@@ -16,6 +16,7 @@
 #include <fpu_control.h>
 #include <sys/param.h>
 #include <sys/wait.h>
+#include <signal.h>
 
 #include <unixlib/local.h>
 #include <internal/fd.h>
@@ -524,6 +525,48 @@ _exit (int status)
   __exit_status (__W_EXITCODE (status & 0xff, 0));
 }
 
+/* 2026 (P59, from riscos-unixlib-web W47, W47b, by Andrew Youll): the exit
+   handler's (__h_exit) way out.  OS_Exit reaches UnixLib's exit handler
+   only when something other than UnixLib's own exit calls it (that puts
+   the parent's handlers back first): in practice the Wimp's Watchdog,
+   when Alt+Break's "Stop" is chosen for the current task.  It calls
+   OS_Exit from a callback, so whichever of the program's threads was
+   running is stopped at any point: inside malloc, holding a stream's
+   lock, half way through changing an object.  This used to call exit
+   (EXIT_FAILURE): the atexit functions, the C++ static destructors and
+   the stdio flush ran from there, on the 4 KB signal handler stack (which
+   nothing checks), with the other threads still being switched to.  A
+   big C++ program then hung, with the desktop, or crashed.  Now it ends
+   as SIGKILL would on Unix: thread switching stops first (threads on
+   other cores are stopped by __exit_status, P17), so the running thread
+   is the only one left; then only the releases __exit_status makes: the
+   ticker and its filters, the descriptors (sockets closed, so other
+   tasks see the end of their connections), the dynamic areas and the
+   handlers.  Those that would use the heap (the MallocStats and Profile
+   files, an unlinked file's removal) are left out.  A UnixLib parent
+   sees SIGKILL.  */
+int __unixlib_stopped attribute_hidden;
+
+void
+__unixlib_exit_handler (void)
+{
+  __unixlib_stopped = 1;
+
+  /* W47b: the main thread's VFP context, before any VFP instruction:
+     after the Watchdog's error box the task's context isn't the active
+     one, and the first VFP instruction on the way out was an undefined
+     instruction: SIGILL, then an exit within the exit.  */
+  __pthread_vfp_main_context ();
+
+  /* No more thread switches.  __pthread_prog_fini then skips this, and
+     still detaches from PThreadTicker and frees the RMA block.  */
+  if (__ul_global.pthread_system_running)
+    __pthread_stop_ticker ();
+  __ul_global.pthread_system_running = 0;
+
+  __exit_status (__W_EXITCODE (0, SIGKILL));
+}
+
 /* Final process termination. 'return_code' is a 16-bit
    encoded quantity as defined by <sys/wait.h>.
    Also called via __unixlib_fatal() so don't assume too much.
@@ -621,11 +664,14 @@ __exit_status (int return_code)
      there.  */
   {
     extern void __ul_malloc_stats_exit (void);
-    __ul_malloc_stats_exit ();
+    if (!__unixlib_stopped)	/* (P59) */
+      __ul_malloc_stats_exit ();
   }
 #if !defined(__TARGET_SCL__)
-  /* 2026 (P58): UnixLib$Profile's file, however the program ends.  */
-  __pthread_prof_write ();
+  /* 2026 (P58): UnixLib$Profile's file, however the program ends (P59:
+     not when stopped from outside: it uses stdio and the heap).  */
+  if (!__unixlib_stopped)
+    __pthread_prof_write ();
 #endif
 
 #ifndef __ARM_EABI__

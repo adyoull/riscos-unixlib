@@ -450,6 +450,13 @@ extern void __free_process (struct __sul_process *process)
    _exit takes a plain exit code.  */
 extern void __exit_status (int __status) __attribute__ ((__noreturn__));
 
+/* 2026 (P59, from riscos-unixlib-web W47): the program is being stopped
+   from outside (OS_Exit with UnixLib's exit handler in place: the Wimp's
+   Alt+Break Stop).  Ends it as SIGKILL would; __unixlib_stopped is then
+   1, for the steps on the way out that would otherwise use the heap.  */
+extern void __unixlib_exit_handler (void) __attribute__ ((__noreturn__));
+extern int __unixlib_stopped attribute_hidden;
+
 #ifdef __ARM_EABI__
 /* 2026: register the program's .fini_array to run at exit (I1;
    stdlib/atexit.c), called from __main in sys/_syslib.s.  */
