@@ -390,8 +390,13 @@ enum
 #define _SC_NPROCESSORS_ONLN _SC_NPROCESSORS_ONLN
 #define _SC_NPROCESSORS_CONF _SC_NPROCESSORS_CONF
 
-/* Get the value of the system variable NAME.  */
-extern long int sysconf (int __name) __THROW __attribute__ ((__const__));
+/* Get the value of the system variable NAME.  2026 (P61): not
+   __attribute__ ((__const__)) any more (glibc's has __THROW only): its
+   answers change while a program runs (_SC_NPROCESSORS_ONLN after
+   pthread_mwc_default_np, _SC_OPEN_MAX after setrlimit), and with const
+   GCC reused an earlier answer or called it before the call that changes
+   it (the Octave port's OpenBLAS saw 1 processor with 4, 7 Dec).  */
+extern long int sysconf (int __name) __THROW;
 
 
 /* Get the process id of the calling process.  */
