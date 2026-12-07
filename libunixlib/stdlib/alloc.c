@@ -4220,13 +4220,29 @@ __ul_tcache_stats (unsigned int *out)
     out[i] = tc_n[i];
 }
 
-/* The calling aux thread, if it has (or may have) a cache.  */
+/* The calling thread, if it has (or may have) a cache.
+
+   2026 (P62): threads on core 0 too (the main thread included), not only
+   aux threads.  Strada (7 Dec): core 0's malloc/free pairs took 3 to 6
+   times as long as a worker's, every one taking the lock (and, once MWC
+   had run a thread in the task, the big cross-core lock as well), where
+   a worker's mostly hit its cache.  A core-0 thread can be switched by
+   UnixLib's ticker at any point, but only the thread itself uses its
+   cache (a finished thread's goes back to the heap in
+   __pthread_cleanup_idle, when it can no longer run), and a thread that
+   is switched away and back is still the running thread, so reading
+   __pthread_running_thread and then using its cache is safe without the
+   lock.  *Set UnixLib$MallocCache 0 turns the caches off, as before.  */
 static __inline pthread_t
 tc_thread (void)
 {
-  if (__ul_mwc_tpreg < 0)
-    return NULL;
-  return __ul_mwc_thread ();
+  if (__ul_mwc_tpreg >= 0)
+    {
+      pthread_t t = __ul_mwc_thread ();
+      if (t != NULL)
+	return t;		/* an aux thread */
+    }
+  return __pthread_running_thread;	/* (P62) on core 0; NULL early on */
 }
 
 /* The size a malloc of BYTES takes from, or -1; *REQ is the request to
@@ -4431,7 +4447,11 @@ void *__malloc (size_t bytes)
 	    }
 	  TC_COUNT_EV (1);
 	}
-      __pthread_disable_ints ();
+      /* (P62: a core-0 thread may be the only thread: then no lock, as
+	 below.  An aux thread means the thread system is running.)  */
+      int lock = gbl->pthread_system_running;
+      if (lock)
+	__pthread_disable_ints ();
       if (tc == NULL && tc_state != 1)
 	tc = tc_make_unlocked (gbl->malloc_state, t);
       if (tc != NULL && idx >= 0)
@@ -4442,7 +4462,8 @@ void *__malloc (size_t bytes)
 	}
       else
 	ptr = malloc_unlocked (gbl->malloc_state, bytes);
-      __pthread_enable_ints ();
+      if (lock)
+	__pthread_enable_ints ();
       return ptr;
     }
 #endif
@@ -4486,9 +4507,12 @@ void __free (void *ptr)
 		{
 		  /* (P43) Full: give half back in one taking.  */
 		  TC_COUNT_EV (3);
-		  __pthread_disable_ints ();
+		  int lock = gbl->pthread_system_running;	/* (P62) */
+		  if (lock)
+		    __pthread_disable_ints ();
 		  tc_flush_put_unlocked (gbl->malloc_state, tc, idx, ptr, size);
-		  __pthread_enable_ints ();
+		  if (lock)
+		    __pthread_enable_ints ();
 		  return;
 		}
 	    }

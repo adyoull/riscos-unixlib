@@ -45,6 +45,13 @@ __pthread_cleanup_idle (pthread_t node)
 #endif
   node->state = STATE_UNALLOCED;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P62): a core-0 thread's malloc cache goes back to the heap
+     (an aux thread's goes in aux_free, pthread/mwcrun.c).  The thread has
+     ended, so nothing else uses it.  */
+  __ul_tcache_release_unlocked (node);
+#endif
+
   if (node->saved_context)
     {
 #if !defined(__SOFTFP__) && defined(__VFP_FP__)

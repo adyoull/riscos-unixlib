@@ -53,6 +53,10 @@
                Block area.
      bigleak   (P37) a 20 MB block not freed before exit; then run
                bigcount: none of this program's Block areas are left.
+     tcache0   (P62) the same with threads on this core.
+     mallocs0  (P62) 1,000,000 free/malloc pairs (64 live; 16-512 bytes,
+               then 1-8 KB) on the main thread, on another core, on the
+               main thread again, and on another thread on this core: ms.
      tcache    (P39) 4 aux threads, 3 rounds: each mallocs blocks of 1 to
                600 bytes (P40: a quarter up to 20 KB) and fills them, frees some itself, reallocs and
                callocs some, and passes the rest to the next thread to
@@ -1475,6 +1479,7 @@ static unsigned char *tc_pass[TC_THREADS][TC_BLOCKS];
 static size_t tc_pass_len[TC_THREADS][TC_BLOCKS];
 static volatile int tc_bad;
 static volatile int tc_arrived;
+static int tc_core0;		/* (P62) tcache0: threads on this core */
 
 static void
 tc_fill (unsigned char *p, size_t n, unsigned int seed)
@@ -1579,22 +1584,25 @@ tc_worker (void *arg)
 	bad++;
       free (mine[k]);
     }
-  if (tp () == NULL && mwc)
+  if (tp () == NULL && mwc && !tc_core0)
     bad += 1000;		/* not on another core */
   __atomic_fetch_add (&tc_bad, bad, __ATOMIC_SEQ_CST);
   return NULL;
 }
 
 static int
-tcache_mode (void)
+tcache_mode (int core0)
 {
   long long t0 = now_ns ();
+  tc_core0 = core0;
   for (int round = 0; round < 3; round++)
     {
       pthread_t t[TC_THREADS];
       tc_arrived = 0;
       for (int i = 0; i < TC_THREADS; i++)
-	if (make (&t[i], tc_worker, (void *) (intptr_t) i) != 0)
+	if ((core0 ? pthread_create (&t[i], NULL, tc_worker,
+				     (void *) (intptr_t) i)
+		   : make (&t[i], tc_worker, (void *) (intptr_t) i)) != 0)
 	  tc_bad++;
       for (int i = 0; i < TC_THREADS; i++)
 	pthread_join (t[i], NULL);
@@ -1607,10 +1615,83 @@ tcache_mode (void)
 	tc_bad++;
       free (p);
     }
-  printf ("tcache: 3 rounds of %d threads x %d blocks in %lld ms, %d wrong\n%s\n",
-	  TC_THREADS, TC_BLOCKS, (now_ns () - t0) / 1000000, tc_bad,
+  printf ("tcache%s: 3 rounds of %d threads x %d blocks in %lld ms, %d wrong\n%s\n",
+	  core0 ? " (threads on this core)" : "", TC_THREADS, TC_BLOCKS, (now_ns () - t0) / 1000000, tc_bad,
 	  tc_bad ? "FAIL" : "PASS");
   return tc_bad != 0;
+}
+
+/* ---- (P62) core 0's malloc cache ------------------------------------ */
+
+/* Strada's measurement (7 Dec): 1,000,000 free/malloc pairs, 64 blocks
+   live, random sizes, each block written and checked.  */
+static void *
+pairs (void *arg)
+{
+  int big = (int) (intptr_t) arg;
+  void *live[64] = { 0 };
+  size_t len[64] = { 0 };
+  unsigned int r = 99991;
+  long bad = 0;
+  for (int n = 0; n < 1000000; n++)
+    {
+      int i = n & 63;
+      if (live[i])
+	{
+	  if (((unsigned char *) live[i])[len[i] - 1] != (unsigned char) len[i])
+	    bad++;
+	  free (live[i]);
+	}
+      r = r * 1103515245u + 12345u;
+      len[i] = big ? 1024 + (r >> 8) % 7169 : 16 + (r >> 8) % 497;
+      live[i] = malloc (len[i]);
+      if (live[i] == NULL)
+	bad++;
+      else
+	((unsigned char *) live[i])[len[i] - 1] = (unsigned char) len[i];
+    }
+  for (int i = 0; i < 64; i++)
+    free (live[i]);
+  return (void *) bad;
+}
+
+static long long
+time_pairs (int where, int big, long *bad)
+{
+  long long t0 = now_ns ();
+  void *r = NULL;
+  if (where == 0)
+    r = pairs ((void *) (intptr_t) big);
+  else
+    {
+      pthread_t t;
+      if (where == 1)
+	make (&t, pairs, (void *) (intptr_t) big);
+      else
+	pthread_create (&t, NULL, pairs, (void *) (intptr_t) big);
+      pthread_join (t, &r);
+    }
+  *bad += (long) r;
+  return (now_ns () - t0) / 1000000;
+}
+
+static int
+mallocs0_mode (void)
+{
+  long bad = 0;
+  for (int big = 0; big < 2; big++)
+    {
+      long long m1 = time_pairs (0, big, &bad);
+      long long w = time_pairs (1, big, &bad);
+      long long m2 = time_pairs (0, big, &bad);
+      long long c0 = time_pairs (2, big, &bad);
+      printf ("mallocs0: 1,000,000 pairs of %s: main thread %lld ms, a thread"
+	      " on another core %lld ms, main thread again %lld ms, another"
+	      " thread on this core %lld ms\n", big ? "1-8 KB" : "16-512 bytes",
+	      m1, w, m2, c0);
+    }
+  printf ("%ld wrong\n%s\n", bad, bad ? "FAIL" : "PASS");
+  return bad != 0;
 }
 
 /* ---- (P43) bursts of frees ------------------------------------------- */
@@ -1893,7 +1974,11 @@ main (int argc, char **argv)
   if (strcmp (mode, "bursts") == 0)
     return bursts_mode ();
   if (strcmp (mode, "tcache") == 0)
-    return tcache_mode ();
+    return tcache_mode (0);
+  if (strcmp (mode, "tcache0") == 0)
+    return tcache_mode (1);
+  if (strcmp (mode, "mallocs0") == 0)
+    return mallocs0_mode ();
   if (strcmp (mode, "bigblock") == 0)
     return bigblock_mode ();
   if (strcmp (mode, "bigoff") == 0)
