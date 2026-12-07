@@ -2271,6 +2271,51 @@ The 1 ms waits are unchanged (1,003–1,004 µs on core 0, 1,213–1,218 µs on 
 - **Pi 4, MWC 0.38, `mwcruntest mstats`:** a large-bin insert took 1.5 steps, against 6 on rc36. Each 2.5 s churn made 2.53 million pairs on core 0, against 2.17 million on rc36.
 - **The full set,** including `tcache` and `mallocs`, gives the same results as rc36.
 
+### P54. Anonymous `mmap` in UnixLib's own area, with a cache of freed pages; malloc maps blocks of 64 KB and over there; `mallopt` (`sys/mman-pmp.c`, `sys/mman-armeabi.c`, `stdlib/alloc.c`, `include/malloc.h`) - commit `d54ae25`
+
+**Problem.**
+- **ARMEABISupport's mapping areas stay behind.** Every anonymous `mmap` went to an ARMEABISupport "mmap#N" area. Those can't be removed once made, so each program that mapped memory left areas until a restart (OpenTTD, Strada).
+- **The heap never shrinks.** It's in dynamic areas that only give memory back from the top, so a large block that was freed stays with the program.
+- **riscos-unixlib-web already solved both.** W29 and W34–W42 serve anonymous `mmap` from areas of the program's own and map malloc's blocks of 64 KB and over there. But every page `mmap` took and `munmap` gave back cost two or three SWIs.
+  - From a thread on another core each of those SWIs waits for core 0. In Strada's stage 2 that was 11,747 calls and 1.1 s of waiting per Octane run (MWC 0.40's table, 7 Dec).
+
+**Change.**
+- **From the web tree** (W29, W34, W36, W37, W42, W47c, W48, by Andrew Youll):
+  - **`sys/mman-pmp.c` serves anonymous `mmap`** from physical memory pool areas named "<program> mmap", "… mmap 2" and so on, up to 8. They're removed at exit, after a fatal signal too, with their pages given back. `munmap`, `mprotect`, `madvise`, `msync` and `mremap` work on these mappings.
+  - **When the areas are full,** a mapping goes to ARMEABISupport as before.
+  - **`*Set UnixLib$MMap armeabi`** gives the old way. **`UnixLib$MMapLog 1`** reports each fallback.
+  - **Not brought over:** the web tree's file mappings (W33) and thread stacks (W30).
+- **Areas default to 64 MB,** not 96. Each area holds its maximum of address space, and a browser with eight ran the machine out of it.
+- **New: a cache of freed pages.**
+  - `munmap` keeps read/write pages claimed and mapped, and `mmap` takes them first, zeroed, with no SWI.
+  - Above the limit, pages are given back, highest first, down to three quarters of it. The limit is 32 MB, set with `UnixLib$MMapCache <MB>`; 0 turns the cache off.
+  - Page lists carry up to 128 pages a SWI (was 64).
+  - The search for free pages starts at a hint per area.
+  - A page claimed but not mapped when the map SWI fails is now given back.
+- **malloc (W42):** a block of 64 KB or more that the heap's top can't take is mapped in the own area, so `free` gives its memory back. P37's areas still take blocks of 16 MB and over, falling back to the own area.
+- **`mallopt` (W48):** it was declared but never defined. `M_MMAP_THRESHOLD` sets the 64 KB, and `M_MMAP_MAX` limits P37's blocks (0 stops both). `<malloc.h>` now declares `mallopt` and the `M_` constants.
+- **`UnixLib$MallocStats`** adds a line for the own area: maps (and how many came from the cache), unmaps, pages taken and given back, SWIs, and pages cached.
+- **libtool `-version-info` 14:0:9.**
+
+**Verification.** Pi 4, MWC 0.40.
+- **`mwcruntest mapcache` (new):**
+  - 1 MB mapped, filled, unmapped and mapped again comes back at the same place, all zero, from the cache, with no SWI.
+  - Then 2,000 malloc/free pairs of 100 KB–2 MB, 8 blocks live, each block checked:
+
+    | | This core | Another core |
+    |---|---|---|
+    | Cache on: SWIs a pair | 0.04 | 0.00 |
+    | Cache on: time | 653 ms | 629 ms |
+    | Cache off (`UnixLib$MMapCache 0`): SWIs a pair | 9.9 | 9.8 |
+    | Cache off: time | 1,329 ms | 3,523 ms |
+
+  - The same with the heap in the slot.
+- **From the web tree:**
+  - `pmptest`: zeroed, writable, a 16 MB read/write/execute block with guard pages runs code, `PROT_NONE` and back keeps contents, `mremap` in place and moved, and the area is gone after exit.
+  - `bigmaptest`: 40, 128 and 70 MB in three areas of its own; after `munmap`, 100 MB in the area the 128 MB left; no "mmap#N" area made; none left after exit.
+  - `heapfulltest`: with the heap capped at 8 MB, 200 MB of 64 KB blocks, twice.
+- **The full set gives the same results as rc37.**
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
