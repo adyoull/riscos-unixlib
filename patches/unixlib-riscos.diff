@@ -2925,7 +2925,7 @@ index 95184b4..2ed1933 100644
  
  /* Set file access permissions for file to mode.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/unistd.h b/gcc4/recipe/files/gcc/libunixlib/include/unistd.h
-index be382ba..d990514 100644
+index be382ba..96fc162 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/unistd.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/unistd.h
 @@ -175,6 +175,35 @@ extern __off64_t lseek64 (int __fd, __off64_t __offset, int __whence)
@@ -2964,7 +2964,7 @@ index be382ba..d990514 100644
  /* Read nbytes into buf from fd.  This is a cancellation point.  */
  extern __ssize_t read (int __fd, void *__buf, size_t __nbytes)
       __nonnull ((2)) __wur;
-@@ -343,10 +372,23 @@ enum
+@@ -343,13 +372,31 @@ enum
      _SC_2_SW_DEV,
      _SC_2_LOCALEDEF,
  
@@ -2988,9 +2988,19 @@ index be382ba..d990514 100644
 +#define _SC_NPROCESSORS_ONLN _SC_NPROCESSORS_ONLN
 +#define _SC_NPROCESSORS_CONF _SC_NPROCESSORS_CONF
  
- /* Get the value of the system variable NAME.  */
- extern long int sysconf (int __name) __THROW __attribute__ ((__const__));
-@@ -608,11 +650,39 @@ extern void sync (void) __THROW;
+-/* Get the value of the system variable NAME.  */
+-extern long int sysconf (int __name) __THROW __attribute__ ((__const__));
++/* Get the value of the system variable NAME.  2026 (P61): not
++   __attribute__ ((__const__)) any more (glibc's has __THROW only): its
++   answers change while a program runs (_SC_NPROCESSORS_ONLN after
++   pthread_mwc_default_np, _SC_OPEN_MAX after setrlimit), and with const
++   GCC reused an earlier answer or called it before the call that changes
++   it (the Octave port's OpenBLAS saw 1 processor with 4, 7 Dec).  */
++extern long int sysconf (int __name) __THROW;
+ 
+ 
+ /* Get the process id of the calling process.  */
+@@ -608,11 +655,39 @@ extern void sync (void) __THROW;
     This function is a cancellation point.  */
  extern int fsync (int __fd);
  
