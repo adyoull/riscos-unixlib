@@ -2439,6 +2439,40 @@ Strada asked for a way to set the limit from the program, as it already sets its
 - **`sysconftest` (new):** `sysconf`, opt in, `sysconf` again, at `-O2`. With the old header GCC emits one call to `sysconf`; with the new one, two.
 - **On the Pi 4 (MWC 0.40):** 1 processor before the opt-in, 4 after.
 
+### P62. Threads on core 0 get P39's malloc cache too (`stdlib/alloc.c`, `pthread/context.c`) - commit `f7e08e2`
+
+**Problem.**
+- **Measured by Strada (7 Dec)** with 1,000,000 free/malloc pairs of 16–512 bytes:
+
+  | Where | Time |
+  |---|---|
+  | Worker thread | 65 ms |
+  | Main thread, before any worker thread | 208 ms |
+  | Main thread, after a worker thread has existed | 380 ms |
+
+- **Why:** core-0 threads had no cache, so every call took the lock, and once MWC had run a thread, the big cross-core lock too.
+- **Who pays it:** WebKit's main thread in normal mode always does, and so do other programs' core-0 threads (SolveSpace, CuraEngine, Lumen).
+
+**Change.**
+- **`tc_thread` now gives the running thread on core 0** as well as an aux thread.
+- **No lock is needed:** a core-0 thread can be switched by the ticker at any point, but only the thread itself uses its cache, and a thread switched away and back is still the running thread. So the lookup and the cache are safe without a lock.
+- **A finished core-0 thread's cache goes back to the heap** in `__pthread_cleanup_idle`, when it can no longer run.
+- **With one thread** (the thread system not running), the miss path takes no lock, as malloc's own doesn't.
+- **`UnixLib$MallocCache 0`** still turns the caches off.
+
+**Verification.** Pi 4, MWC 0.40, `mwcruntest mallocs0` (new), times in ms:
+
+| | Main thread, before a worker | Worker | Main thread, after | Another core-0 thread |
+|---|---|---|---|---|
+| rc42, 16–512 bytes | 210 | 51 | 383 | 385 |
+| P62, 16–512 bytes | 49 | 50 | 52 | 54 |
+| rc42, 1–8 KB | 410 | 139 | 409 | 407 |
+| P62, 1–8 KB | 138 | 145 | 138 | 139 |
+
+- **With the cache off** (`UnixLib$MallocCache 0`), the times are as rc42's.
+- **`tcache0` (new):** 4 core-0 threads pass blocks between them for 3 rounds, with every block checked: 0 wrong, three times.
+- **The full set,** including `tcache` and `mallocs`, gives the same results as rc42.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
