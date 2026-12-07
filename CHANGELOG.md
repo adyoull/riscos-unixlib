@@ -5,6 +5,15 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc39 (2026-12-07, pre-release, tag v5.0.3.13-rc39)
+
+5.0.3.13-rc38 plus P55 to P58, all from riscos-unixlib-web. libtool `-version-info` 15:0:10 (new interfaces). On the owner's Pi 4 with MWC 0.40 loaded, the full set gives the same results as rc38.
+
+- **New: `pread`, `pwrite`, `pread64`, `pwrite64`** (P55). They're atomic between threads.
+- **File mappings no longer leave an ARMEABISupport "mmap#0" area behind** (P57). A mapping of a file is read into the program's own area, and a shared writable one is written back by `munmap`, `msync` and the exit.
+- **New: `UnixLib$MMapTrace`** traces the mmap calls (P56).
+- **New: `UnixLib$Profile`** writes a sampling profile when the program ends (P58).
+
 ## 5.0.3.13-rc38 (2026-12-07, pre-release, tag v5.0.3.13-rc38)
 
 5.0.3.13-rc37 plus P54. libtool `-version-info` 14:0:9 (new interfaces). On the owner's Pi 4 with MWC 0.40 loaded, the full set gives the same results as rc37.
