@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc37 (2026-12-07, pre-release, tag v5.0.3.13-rc37)
+
+5.0.3.13-rc36 plus P53. libtool `-version-info` 13:0:8 (unchanged). On the owner's Pi 4 with MWC 0.38 loaded, the full set gives the same results as rc36.
+
+- **malloc no longer slows down as a long-running program's heap fragments** (P53). In each large bin, only the first chunk of each size is visited when keeping the bin in order and searching it, not every chunk. That's glibc's way. There are also 128 bins, not 96.
+  - A heap with 20,000 free chunks of 1,000 sizes took 19 steps an insert and a search, against about 1,450.
+  - Strada's Speedometer runs had reached 1,750.
+
 ## 5.0.3.13-rc36 (2026-12-07, pre-release, tag v5.0.3.13-rc36)
 
 5.0.3.13-rc35 plus P52. libtool `-version-info` 13:0:8 (new interfaces). On the owner's Pi 4 with MWC 0.38 loaded, the full set gives the same results as rc35.

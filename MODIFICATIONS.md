@@ -2242,6 +2242,35 @@ The 1 ms waits are unchanged (1,003–1,004 µs on core 0, 1,213–1,218 µs on 
 - `auxabort`, `auxfault` and `auxtrap` (new) check P46 against a crash on another core. An aux thread with a 20 MB block calls `abort ()`, reads its guard page, or runs an undefined instruction. Each time the program ends with the signal and `bigcount` finds no Block area left.
 - The full set gives the same results as rc35.
 
+### P53. malloc's large bins: a ring of sizes, and 128 bins (`stdlib/alloc.c`) - commit `087fdc0`
+
+**Problem.**
+- **How dlmalloc 2.7.2 kept its large bins:** each bin of free chunks of 256 bytes and over was kept in size order by walking it chunk by chunk. That happened when a chunk went into the bin, and again when a large request searched its own bin.
+- **What it cost Strada:** P52's statistics on its Speedometer runs (Pi 4, 7 Dec) showed free large chunks climbing from about 5,000 to 30,000–62,000. Steps per insert went from 45 to 1,400–1,750, and steps per search to over 1,000. The web task's malloc calls fell from 1–1.8 million to about 150,000 per 5 seconds, and the score from 12 to 4 runs a minute.
+
+**Change.**
+- **A ring of sizes, as in glibc.** In a large bin, the first chunk of each size is on a ring of the bin's sizes (`fd_nextsize`, `bk_nextsize`). These fields are in the free chunk, past `bk`, and aren't part of `MIN_CHUNK_SIZE`. An insert or a search now visits each size once, not each chunk:
+  - a chunk of a size already there goes second in its size, so the ring doesn't change;
+  - a search goes up the ring from the smallest size, and takes a chunk after the first of its size when there is one;
+  - `unlink` puts the next chunk of the same size in a first chunk's place, or takes the size out of the ring.
+- **Every large chunk put on the unsorted list has `fd_nextsize` 0,** which `unlink` checks. That's from `free`, `malloc_consolidate` and the three split remainders.
+- **128 bins, not 96:** 8 a power of two from 256 bytes to 64 KB, and 4 from 64 KB to 16 MB. That spreads the sizes WebKit's DOM, strings and styles churn over twice as many bins.
+
+**Verification.**
+- **Host test (new), `tests/host/malloc`,** run by `make check`. `alloc.c` is built with fakes for the heap:
+  - 2 million random mallocs, frees, reallocs, callocs and memaligns of 1 byte to 300 KB, with every block's contents checked;
+  - every large bin checked 400 times: in order, the first of each size on the ring and the rest off it, the ring complete both ways, and unsorted chunks off it;
+  - `mallinfo` adds up.
+- **A fragmented heap:** 20,000 free chunks of 1,000 sizes, then 20,000 malloc/free pairs.
+
+  | | Steps an insert | Steps a search |
+  |---|---|---|
+  | rc36 | 1,459 | 1,431 |
+  | P53 | 19 | 19 |
+
+- **Pi 4, MWC 0.38, `mwcruntest mstats`:** a large-bin insert took 1.5 steps, against 6 on rc36. Each 2.5 s churn made 2.53 million pairs on core 0, against 2.17 million on rc36.
+- **The full set,** including `tcache` and `mallocs`, gives the same results as rc36.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
