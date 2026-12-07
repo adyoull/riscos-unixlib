@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc42 (2026-12-07, pre-release, tag v5.0.3.13-rc42)
+
+5.0.3.13-rc41 plus P61. libtool `-version-info` 15:0:10 (unchanged). A header change; the library's code is as in rc41.
+
+- **Fixed: `sysconf` was declared `__attribute__ ((__const__))`** (P61). GCC could reuse an earlier answer, so `sysconf (_SC_NPROCESSORS_ONLN)` after `pthread_mwc_default_np (1)` could still say 1. Programs pick up the fix when they're rebuilt.
+
 ## 5.0.3.13-rc41 (2026-12-07, pre-release, tag v5.0.3.13-rc41)
 
 5.0.3.13-rc40 plus P60. libtool `-version-info` 15:0:10 (unchanged). On the owner's Pi 4 with MWC 0.40 loaded, the tests give the same results as rc40.

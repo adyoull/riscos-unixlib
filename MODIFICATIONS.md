@@ -2426,6 +2426,19 @@ Strada asked for a way to set the limit from the program, as it already sets its
 
 `mapcache`, `pmptest`, `bigmaptest`, `heapfulltest`, RunK0 and RunL3 give the same results as rc40.
 
+### P61. `sysconf` is no longer declared `__attribute__ ((__const__))` (`include/unistd.h`) - commit `201a6d7`
+
+**Problem.**
+- **The answers change while a program runs:** `_SC_NPROCESSORS_ONLN` is 1 until `pthread_mwc_default_np (1)`, and then the workers + 1 (rc9). `_SC_OPEN_MAX` follows `setrlimit`.
+- **Declared const,** GCC may reuse an earlier answer, or call `sysconf` before the call that changes it.
+- **Found by the Octave port (7 Dec):** its OpenBLAS benchmark opted in and then asked, but the compiled code asked first, so it saw 1 processor on a Pi 4 with MWC. The documented MWC pattern (Reel, CuraEngine) is open to the same thing.
+
+**Change.** Declared with `__THROW` only, as glibc does. A header change only, so programs pick it up when they're rebuilt.
+
+**Verification.**
+- **`sysconftest` (new):** `sysconf`, opt in, `sysconf` again, at `-O2`. With the old header GCC emits one call to `sysconf`; with the new one, two.
+- **On the Pi 4 (MWC 0.40):** 1 processor before the opt-in, 4 after.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
