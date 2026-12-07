@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc40 (2026-12-07, pre-release, tag v5.0.3.13-rc40)
+
+5.0.3.13-rc39 plus P59. libtool `-version-info` 15:0:10 (unchanged). On the owner's Pi 4 with MWC 0.40 loaded, the full set gives the same results as rc39.
+
+- **Fixed: stopping a busy UnixLib program with Alt+Break's Stop crashed it or hung the desktop** (P59, from riscos-unixlib-web). It now ends as SIGKILL would. Its threads are stopped, and no atexit functions run and there is no stdio flush. The program's areas, files and sockets are still released, and shared file mappings are written back.
+
 ## 5.0.3.13-rc39 (2026-12-07, pre-release, tag v5.0.3.13-rc39)
 
 5.0.3.13-rc38 plus P55 to P58, all from riscos-unixlib-web. libtool `-version-info` 15:0:10 (new interfaces). On the owner's Pi 4 with MWC 0.40 loaded, the full set gives the same results as rc38.

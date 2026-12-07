@@ -2380,6 +2380,32 @@ The 1 ms waits are unchanged (1,003–1,004 µs on core 0, 1,213–1,218 µs on 
 
 **Verification.** Pi 4, `mwcruntest profile` (two threads spinning for 1 s on core 0, then `_exit`) and `profcheck`: 104 cs in all, the heaviest line 46 cs in the spin loop.
 
+### P59. Alt+Break's Stop ends the program as SIGKILL would (`signal/_signal.s`, `sys/_syslib.s`, `unix/unix.c`, `unix/dev.c`) - commit `874187b`
+
+**Problem.**
+- **How Stop reaches UnixLib:** the Wimp's Watchdog (Alt+Break, Stop) stops the current task with `OS_Exit` from a callback. So UnixLib's exit handler was entered with whichever thread was running stopped anywhere: inside malloc, or holding a lock.
+- **What it did then:** it called `exit (EXIT_FAILURE)` on the 4 KB signal handler stack. That ran the atexit functions, C++ destructors and the stdio flush, with the other threads still being switched to.
+- **The result:** on the Pi with rc39, a busy threaded program stopped that way died of "EMT trap … ARMEABISupport could not handle an abort", and left a fault box to dismiss. Strada's tasks hung the desktop.
+
+**Change (from riscos-unixlib-web W47 and W47b, by Andrew Youll).**
+- **`__h_exit` moves to the top of the main thread's stack,** recorded at start-up (`__ul_main_stack_top`), then calls `__unixlib_exit_handler`.
+- **`__unixlib_exit_handler`** makes the main VFP context active, stops thread switching, and calls `__exit_status` with SIGKILL's status.
+- **What `__exit_status` still does:**
+  - stops threads on other cores (P17);
+  - closes the descriptors, so sockets end;
+  - writes back shared file mappings (P57);
+  - releases the dynamic areas and the handlers.
+- **Left out, because they'd use the heap** (`__unixlib_stopped`): no atexit functions or stdio flush, the `UnixLib$MallocStats` and `UnixLib$Profile` files, and an unlinked file's removal.
+
+**Verification.** Pi 4, MWC 0.40, `stoptest` (from the web tree), stopped by Alt+Break and Stop through TestAgent, then `stoptest check`.
+- **The program:** a Wimp task that holds the machine for 30 s while 3 threads malloc, one writes a stdio stream, one maps and unmaps memory and writes a shared file mapping, and one holds a mutex for ever.
+- **With P59** (twice):
+  - the desktop came straight back, StopTest was gone, and there was no fault box;
+  - the atexit function didn't run, and no StopTest area was left;
+  - the shared file mapping was written back on the way out.
+- **The same program linked with rc39:** the fault box above.
+- **The full set gives the same results as rc39.**
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
