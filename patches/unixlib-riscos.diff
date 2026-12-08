@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..98b714a 100644
+index e887b17..2f674f8 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,6 +622,7 @@ netlib_src = \
@@ -34,9 +34,11 @@ index e887b17..98b714a 100644
  	pthread/newnode.c \
  	pthread/np.c \
  	pthread/once.c \
-@@ -676,10 +681,13 @@ pthread_src = \
+@@ -675,11 +680,15 @@ pthread_src = \
+ 	pthread/schedparam.c \
  	pthread/self.c \
  	pthread/sem.c \
++	pthread/spin.c \
  	pthread/testcancel.c \
 +	pthread/ticker.c \
 +	pthread/upcall6.c \
@@ -49,7 +51,15 @@ index e887b17..98b714a 100644
  endif
  
  if UNIXLIB_BUILDING_SCL
-@@ -771,6 +779,7 @@ if UNIXLIB_BUILDING_SCL
+@@ -689,6 +698,7 @@ pwd_src = \
+ 	pwd/fgetpwent.c \
+ 	pwd/fgetpwentr.c \
+ 	pwd/getlogin.c \
++	pwd/getlogin_r.c \
+ 	pwd/getpw.c \
+ 	pwd/getpwent.c \
+ 	pwd/getpwnam.c \
+@@ -771,6 +781,7 @@ if UNIXLIB_BUILDING_SCL
  sched_src =
  else
  sched_src = \
@@ -57,7 +67,7 @@ index e887b17..98b714a 100644
  	sched/syield.c
  endif
  
-@@ -863,6 +872,7 @@ sound_src =
+@@ -863,6 +874,7 @@ sound_src =
  else
  sound_src = \
  	sound/dsp.c \
@@ -65,7 +75,34 @@ index e887b17..98b714a 100644
  	sound/DRender.s
  endif
  
-@@ -949,6 +959,7 @@ stdlib_src = \
+@@ -894,6 +906,18 @@ stdio_src = \
+ 	stdio/flsbuf.c \
+ 	stdio/ul_fopen.c \
+ 	stdio/fpurge.c \
++	stdio/fbufsize.c \
++	stdio/freading.c \
++	stdio/fwriting.c \
++	stdio/freadable.c \
++	stdio/fwritable.c \
++	stdio/flbf.c \
++	stdio/fpending.c \
++	stdio/flushlbf.c \
++	stdio/fsetlocking.c \
++	stdio/freadahead.c \
++	stdio/freadptr.c \
++	stdio/fseterr.c \
+ 	stdio/fputs.c \
+ 	stdio/fread.c \
+ 	stdio/freopen.c \
+@@ -939,6 +963,7 @@ stdlib_src = \
+ 	stdlib/abort.c \
+ 	stdlib/abs.c \
+ 	stdlib/alloc.c \
++	stdlib/canonicalize.c \
+ 	stdlib/atexit.c \
+ 	stdlib/atof.c \
+ 	stdlib/atoi.c \
+@@ -949,6 +974,7 @@ stdlib_src = \
  	stdlib/drand48.c \
  	stdlib/erand48.c \
  	stdlib/errno.c \
@@ -73,15 +110,24 @@ index e887b17..98b714a 100644
  	stdlib/jrand48.c \
  	stdlib/labs.c \
  	stdlib/lcong48.c \
-@@ -956,6 +967,7 @@ stdlib_src = \
+@@ -956,12 +982,16 @@ stdlib_src = \
  	stdlib/ldiv.c \
  	stdlib/lldiv.c \
  	stdlib/lrand48.c \
 +	stdlib/mkdtemp.c \
++	stdlib/mkostemp.c \
  	stdlib/mkstemp.c \
  	stdlib/mrand48.c \
  	stdlib/msort.c \
-@@ -1006,7 +1018,9 @@ if ARM_EABI
+ 	stdlib/nrand48.c \
+ 	stdlib/rand.c \
+ 	stdlib/random.c \
++	stdlib/reallocarray.c \
++	stdlib/secure_getenv.c \
+ 	stdlib/seed48.c \
+ 	stdlib/srand48.c \
+ 	stdlib/strtol.c \
+@@ -1006,7 +1036,9 @@ if ARM_EABI
  string_src += \
  	string/_memcpymove-v7l.s \
  	string/_memset-v7l.s \
@@ -92,7 +138,7 @@ index e887b17..98b714a 100644
  else
  string_src += \
  	string/_memcpy.s \
-@@ -1065,11 +1079,14 @@ sys_src = \
+@@ -1065,11 +1097,14 @@ sys_src = \
  	sys/_vfork.s
  if ARM_EABI
  sys_src += \
@@ -108,15 +154,29 @@ index e887b17..98b714a 100644
  endif
  sys_src += \
  	sys/errlist.c
-@@ -1202,6 +1219,7 @@ unix_src = \
+@@ -1114,7 +1149,8 @@ time_src = \
+ 	time/mktime.c \
+ 	time/setitmr.c \
+ 	time/strftime.c \
+-	time/time.c
++	time/time.c \
++	time/timespec_get.c
+ endif
+ time_src += \
+ 	time/asctime_r.c \
+@@ -1202,6 +1238,11 @@ unix_src = \
  	unix/ul_isatty.c \
  	unix/ispipe.c \
  	unix/ul_lseek.c \
 +	unix/pread.c \
++	unix/eaccess.c \
++	unix/euidaccess.c \
++	unix/getentropy.c \
++	unix/getrandom.c \
  	unix/lstat.c \
  	unix/mkdir.c \
  	unix/nice.c \
-@@ -1220,6 +1238,7 @@ unix_src = \
+@@ -1220,6 +1261,7 @@ unix_src = \
  	unix/ul_select.c \
  	unix/ul_setenv.c \
  	unix/stat.c \
@@ -124,7 +184,23 @@ index e887b17..98b714a 100644
  	unix/statfs.c \
  	unix/sync.c \
  	unix/sysconf.c \
-@@ -1469,6 +1488,7 @@ nobase_noinst_HEADERS = \
+@@ -1327,6 +1369,7 @@ libc_headers = \
+ 	bits/nan.h \
+ 	bits/netdb.h \
+ 	bits/posix_opt.h \
++	bits/pthreadtypes.h \
+ 	bits/resource.h \
+ 	bits/sched.h \
+ 	bits/signum.h \
+@@ -1414,6 +1457,7 @@ libc_headers = \
+ 	sys/param.h \
+ 	sys/poll.h \
+ 	sys/queue.h \
++	sys/random.h \
+ 	sys/resource.h \
+ 	sys/select.h \
+ 	sys/signal.h \
+@@ -1469,6 +1513,7 @@ nobase_noinst_HEADERS = \
  	incl-local/internal/sigstate.h \
  	incl-local/internal/swiparams.h \
  	incl-local/internal/symlinks.h \
@@ -132,7 +208,7 @@ index e887b17..98b714a 100644
  	incl-local/internal/tty.h \
  	incl-local/internal/unix.h \
  	incl-local/locale.h \
-@@ -1499,7 +1519,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
+@@ -1499,7 +1544,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
  	$(stdio_src) $(stdlib_src) $(string_src) $(sys_src) \
  	$(termios_src) $(time_src) $(unistd_src) $(unix_src) $(wchar_src)
  
@@ -150,11 +226,11 @@ index e887b17..98b714a 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 15:0:10 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 16:0:11 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
-@@ -1553,7 +1586,7 @@ gcrt0.o: crt/gcrt0.s
+@@ -1553,7 +1611,7 @@ gcrt0.o: crt/gcrt0.s
  # SUL module ----------------
  
  # Build the SharedUnixLibrary module
@@ -163,7 +239,7 @@ index e887b17..98b714a 100644
  
  sul.o: module/sul.s
  	$(CCASCOMPILE) -o sul.o -c `test -f 'module/sul.s' || echo '$(srcdir)/'`module/sul.s
-@@ -1564,6 +1597,14 @@ sul.o: module/sul.s
+@@ -1564,6 +1622,14 @@ sul.o: module/sul.s
  sul$(EXEEXT): sul.o
  	$(STRIP) -O binary -o sul$(EXEEXT) sul.o
  
@@ -397,6 +473,56 @@ index 44f6236..842b108 100644
  
  scl_pos_block:
  	@ Start address of SharedCLibrary module.
+diff --git a/gcc4/recipe/files/gcc/libunixlib/gen-auto.pl b/gcc4/recipe/files/gcc/libunixlib/gen-auto.pl
+index 052e8c2..4a4ecd9 100755
+--- a/gcc4/recipe/files/gcc/libunixlib/gen-auto.pl
++++ b/gcc4/recipe/files/gcc/libunixlib/gen-auto.pl
+@@ -117,9 +117,20 @@ print STUBS "/* This file is automatically generated by 'gen-auto.pl'.\n"
+            ."in the C library which is a stub, meaning it will fail\n"
+            ."every time called, usually setting errno to ENOSYS.  */\n\n";
+ 
++# 2026 (P67): sources built only without __ARM_EABI__ (Makefile.am's
++# "if ARM_EABI ... else" lists).  Their stubs are stubs only there: on
++# EABI sys/mman-armeabi.c has the real mprotect and madvise, but
++# __stub_mprotect and __stub_madvise from sys/mman.c told autoconf they
++# always fail (the GNU Octave port, 8 Dec 2026).
++my %not_eabi = map { $_ => 1 } ("sys/mman.c");
++my @eabi_stubs;
++my @not_eabi_stubs;
++
+ foreach $src (@srcs) {
+   # Only check c files
+   next if !($src =~ m/\.c$/);
++  my $rel = $src;
++  $rel =~ s/^\Q$sourceunixlibtree\E\/?//;
+   open (SRC, "<".$src) or die $^E;
+   my $funcname = "none";
+   my $return = 1;
+@@ -138,11 +149,23 @@ foreach $src (@srcs) {
+     }
+     # Find function end
+     if (/^\}\W*$/) {
+-      print STUBS "#define __stub_$funcname\n" if ($return == -1);
++      if ($return == -1) {
++        if ($not_eabi{$rel}) {
++          push @not_eabi_stubs, $funcname;
++        } else {
++          push @eabi_stubs, $funcname;
++        }
++      }
+     }
+   }
+   close SRC;
+ }
++print STUBS "#define __stub_$_\n" foreach (@eabi_stubs);
++if (@not_eabi_stubs) {
++  print STUBS "#ifndef __ARM_EABI__\n";
++  print STUBS "#define __stub_$_\n" foreach (@not_eabi_stubs);
++  print STUBS "#endif\n";
++}
+ close STUBS;
+ 
+ exit 0;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/gmon/_profile.s b/gcc4/recipe/files/gcc/libunixlib/gmon/_profile.s
 index 36e599e..4705234 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/gmon/_profile.s
@@ -2375,6 +2501,151 @@ index 81bf3f8..8843756 100644
  
  __END_DECLS
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/bits/pthreadtypes.h b/gcc4/recipe/files/gcc/libunixlib/include/bits/pthreadtypes.h
+new file mode 100644
+index 0000000..9684fc9
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/include/bits/pthreadtypes.h
+@@ -0,0 +1,139 @@
++/*
++ * bits/pthreadtypes.h - the pthread types, on their own
++ * Copyright (c) 2002-2015 UnixLib Developers
++ * Copyright (c) 2026 UnixLib Developers
++ *
++ * 2026 (P64): the types that were inside <pthread.h>, moved here
++ * unchanged, as glibc has them.  <stdio.h>, <signal.h>, <errno.h> and
++ * <semaphore.h> include this file for pthread_t instead of including
++ * <pthread.h> part-way (with __need_pthread_t).  Two problems went with
++ * the part-way include (the GNU Octave port, 8 Dec 2026): a <pthread.h>
++ * wrapper (gnulib's) took it for the real one, so pthread_mutex_lock,
++ * PTHREAD_MUTEX_INITIALIZER and the rest were never declared; and
++ * <pthread.h> -> <sched.h> -> ... -> <signal.h> -> <pthread.h> (still
++ * being read) left pthread_t unknown.  This file includes nothing that
++ * leads back to <pthread.h> or <signal.h>.
++ *
++ * Not for programs to include directly; include <pthread.h>.
++ */
++
++#ifndef __BITS_PTHREADTYPES_H
++#define __BITS_PTHREADTYPES_H
++
++#ifndef __UNIXLIB_FEATURES_H
++#include <features.h>
++#endif
++
++#define __need_size_t
++#include <stddef.h>
++
++#define __need_clock_t
++#define __need_clockid_t
++#include <time.h>
++
++#include <bits/sched.h> /* for struct sched_param */
++
++__BEGIN_DECLS
++
++/* (Still guarded by __pthread_t_defined, as before, so a copy of the old
++   block elsewhere doesn't define everything twice.)  */
++#ifndef __pthread_t_defined
++#define __pthread_t_defined
++
++/* Mutex/rwlock/cond var attributes structure */
++struct __pthread_lock_attr
++{
++  int pshared; /* can the mutex be shared between processes */
++  int type; /* mutex type */
++  clockid_t clock_id; /* CLOCK_REALTIME or CLOCK_MONOTONIC */
++};
++
++/* Mutex/rwlock type */
++enum __pthread_locktype
++{
++  LOCK_INVALID = 0,
++  LOCK_READ  = 'R',
++  LOCK_WRITE = 'W',
++  LOCK_MUTEX = 'M'
++};
++
++/* Mutex/rwlock object */
++struct __pthread_lock
++{
++  /* Number of times the current thread has got this lock recursively */
++  unsigned int count;
++  /* Type of lock.  */
++  enum __pthread_locktype type;
++  /* Thread that currently owns the lock.  */
++  struct __pthread_thread *owner;
++  /* Linked list of threads that are blocked on this lock.  */
++  struct __pthread_thread *waiting;
++  /* Attributes of the lock.  */
++  struct __pthread_lock_attr attr;
++};
++
++/* Condition var object */
++struct __pthread_cond
++{
++  /* Linked list of threads that are blocked on this condition var.  */
++  struct __pthread_thread *waiting;
++  /* Absolute (CLOCK_REALTIME) or relative (CLOCK_MONOTONIC) clock?  */
++  clockid_t clock_id;
++};
++
++typedef struct __pthread_lock pthread_mutex_t;
++typedef struct __pthread_lock pthread_rwlock_t;
++typedef struct __pthread_cond pthread_cond_t;
++
++typedef struct __pthread_lock_attr pthread_mutexattr_t;
++typedef struct __pthread_lock_attr pthread_rwlockattr_t;
++typedef struct __pthread_lock_attr pthread_condattr_t;
++
++typedef struct __pthread_thread *pthread_t; /* Thread ID type */
++
++/* Thread attributes object */
++struct __pthread_attr
++{
++  int detachstate;  /* Whether newly created threads should be joinable or detached */
++  size_t guardsize; /* Amount of extra memory to allocate at the end of the stack, in case of overflow */
++                    /* Not used under RISC OS as the stack is extensible */
++  void *stackaddr;  /* Address of the stack to use for the thread */
++                    /* Ignored under RISC OS, as a malloced area may be unsuitable for the stack */
++  size_t stacksize; /* Size to use for the thread's stack (ignored) */
++  struct sched_param param; /* Scheduling parameters. Currently ignored */
++};
++
++typedef struct __pthread_attr pthread_attr_t;
++
++typedef int pthread_key_t; /* Key type for thread specific data */
++
++typedef int pthread_once_t; /* Type for pthread_once */
++
++/* Current schedulability state of the thread */
++enum __pthread_state
++{
++  STATE_IDLE,
++  STATE_MUTEX_WAIT, /* Waiting for a mutex to become available */
++  STATE_COND_WAIT, /* Waiting for a condition variable to be signalled */
++  STATE_COND_TIMED_WAIT, /* Waiting for a condition variable with a timeout */
++  STATE_JOIN,
++  STATE_UNALLOCED,
++  STATE_BLOCKED, /* Waiting on a semaphore */
++
++  /* All states below this point are for threads that may be switched in by the scheduler */
++  STATE_RUNNING, /* A normally running thread */
++  STATE_CLEANUP  /* A (possibly cancelled) thread that is running its cleanup handlers */
++};
++
++
++#endif /* !__pthread_t_defined */
++
++/* 2026 (P68): spin locks (POSIX).  A new type, as glibc's.  */
++#ifndef __pthread_spinlock_t_defined
++#define __pthread_spinlock_t_defined
++typedef volatile int pthread_spinlock_t;
++#endif
++
++__END_DECLS
++
++#endif /* __BITS_PTHREADTYPES_H */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/bits/wchar.h b/gcc4/recipe/files/gcc/libunixlib/include/bits/wchar.h
 index c52cd65..7aa483e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/bits/wchar.h
@@ -2415,11 +2686,20 @@ index 448b0ca..fea13d7 100644
  #  define _Mlong_double_	long double
  # endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/errno.h b/gcc4/recipe/files/gcc/libunixlib/include/errno.h
-index c4ad90d..53a7a6e 100644
+index c4ad90d..db8bed4 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/errno.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/errno.h
-@@ -201,11 +201,22 @@ __BEGIN_DECLS
- #    include <pthread.h>
+@@ -197,15 +197,29 @@ __BEGIN_DECLS
+ #if __UNIXLIB_ERRNO_THREADED
+ /* errno is thread local.  */
+ #  ifndef __pthread_t_defined
+-#    define __need_pthread_t
+-#    include <pthread.h>
++/*   2026 (P64): pthread_t from <bits/pthreadtypes.h>, not a part-way
++   <pthread.h> (which a <pthread.h> wrapper such as gnulib's took for the
++   real one).  <sched.h> as well, which the part-way include brought.  */
++#    include <bits/pthreadtypes.h>
++#    include <sched.h>
  #  endif
  
 +extern int *__errno_location (void) __THROW __attribute__ ((__const__));
@@ -2473,6 +2753,23 @@ index 898d16e..ca57fdb 100644
  #define LLONG_MAX 0x7fffffffffffffffLL
  
  /* Maximum value that an unsigned long long int can hold.  */
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/locale.h b/gcc4/recipe/files/gcc/libunixlib/include/locale.h
+index 8806f81..53bb7f2 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/locale.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/locale.h
+@@ -133,6 +133,12 @@ extern locale_t newlocale(int category_mask, const char *locale,
+ 
+ extern locale_t duplocale(locale_t locobj);
+ 
++/* 2026 (P66, POSIX 2024): the name of CATEGORY in LOCOBJ
++   (LC_GLOBAL_LOCALE for the global locale), or NULL.  The string stays
++   valid for the life of the program.  */
++extern const char *getlocalename_l (int __category, locale_t __locobj)
++     __THROW;
++
+ #    define LC_GLOBAL_LOCALE        ((locale_t) -1L)
+ #  endif
+ #endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/malloc.h b/gcc4/recipe/files/gcc/libunixlib/include/malloc.h
 index c3ea78d..cf65868 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/malloc.h
@@ -2546,10 +2843,116 @@ index 52312b1..aa5b711 100644
     instead of `double' and appending l to each function name.  */
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/pthread.h b/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
-index 6879876..8005a82 100644
+index 6879876..6eb8b03 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
-@@ -263,6 +263,27 @@ extern int pthread_attr_getstack(const pthread_attr_t *attr,
+@@ -24,99 +24,14 @@
+ #include <features.h>
+ #endif
+ 
+-__BEGIN_DECLS
+-
+-#if !defined __pthread_t_defined && (defined __PTHREAD_H || defined __need_pthread_t)
+-#define __pthread_t_defined
+-
+-/* Mutex/rwlock/cond var attributes structure */
+-struct __pthread_lock_attr
+-{
+-  int pshared; /* can the mutex be shared between processes */
+-  int type; /* mutex type */
+-  clockid_t clock_id; /* CLOCK_REALTIME or CLOCK_MONOTONIC */
+-};
+-
+-/* Mutex/rwlock type */
+-enum __pthread_locktype
+-{
+-  LOCK_INVALID = 0,
+-  LOCK_READ  = 'R',
+-  LOCK_WRITE = 'W',
+-  LOCK_MUTEX = 'M'
+-};
+-
+-/* Mutex/rwlock object */
+-struct __pthread_lock
+-{
+-  /* Number of times the current thread has got this lock recursively */
+-  unsigned int count;
+-  /* Type of lock.  */
+-  enum __pthread_locktype type;
+-  /* Thread that currently owns the lock.  */
+-  struct __pthread_thread *owner;
+-  /* Linked list of threads that are blocked on this lock.  */
+-  struct __pthread_thread *waiting;
+-  /* Attributes of the lock.  */
+-  struct __pthread_lock_attr attr;
+-};
+-
+-/* Condition var object */
+-struct __pthread_cond
+-{
+-  /* Linked list of threads that are blocked on this condition var.  */
+-  struct __pthread_thread *waiting;
+-  /* Absolute (CLOCK_REALTIME) or relative (CLOCK_MONOTONIC) clock?  */
+-  clockid_t clock_id;
+-};
+-
+-typedef struct __pthread_lock pthread_mutex_t;
+-typedef struct __pthread_lock pthread_rwlock_t;
+-typedef struct __pthread_cond pthread_cond_t;
+-
+-typedef struct __pthread_lock_attr pthread_mutexattr_t;
+-typedef struct __pthread_lock_attr pthread_rwlockattr_t;
+-typedef struct __pthread_lock_attr pthread_condattr_t;
+-
+-typedef struct __pthread_thread *pthread_t; /* Thread ID type */
+-
+-/* Thread attributes object */
+-struct __pthread_attr
+-{
+-  int detachstate;  /* Whether newly created threads should be joinable or detached */
+-  size_t guardsize; /* Amount of extra memory to allocate at the end of the stack, in case of overflow */
+-                    /* Not used under RISC OS as the stack is extensible */
+-  void *stackaddr;  /* Address of the stack to use for the thread */
+-                    /* Ignored under RISC OS, as a malloced area may be unsuitable for the stack */
+-  size_t stacksize; /* Size to use for the thread's stack (ignored) */
+-  struct sched_param param; /* Scheduling parameters. Currently ignored */
+-};
+-
+-typedef struct __pthread_attr pthread_attr_t;
+-
+-typedef int pthread_key_t; /* Key type for thread specific data */
+-
+-typedef int pthread_once_t; /* Type for pthread_once */
+-
+-/* Current schedulability state of the thread */
+-enum __pthread_state
+-{
+-  STATE_IDLE,
+-  STATE_MUTEX_WAIT, /* Waiting for a mutex to become available */
+-  STATE_COND_WAIT, /* Waiting for a condition variable to be signalled */
+-  STATE_COND_TIMED_WAIT, /* Waiting for a condition variable with a timeout */
+-  STATE_JOIN,
+-  STATE_UNALLOCED,
+-  STATE_BLOCKED, /* Waiting on a semaphore */
+-
+-  /* All states below this point are for threads that may be switched in by the scheduler */
+-  STATE_RUNNING, /* A normally running thread */
+-  STATE_CLEANUP  /* A (possibly cancelled) thread that is running its cleanup handlers */
+-};
+-
+-#endif /* !defined __pthread_t_defined && (defined __PTHREAD_H || defined __need_pthread_t) */
++/* 2026 (P64): the types are in <bits/pthreadtypes.h>.  UnixLib's own
++   headers no longer include this file part-way (__need_pthread_t); a
++   program that does still gets the types (and only them), as before.  */
++#include <bits/pthreadtypes.h>
+ #undef __need_pthread_t
+ 
++__BEGIN_DECLS
++
+ #ifdef __PTHREAD_H
+ 
+ /* Including pthread.h should make all symbols defined in time.h visible */
+@@ -263,6 +178,27 @@ extern int pthread_attr_getstack(const pthread_attr_t *attr,
  				 void **stackaddr,
  				 size_t *stacksize);
  
@@ -2577,7 +2980,21 @@ index 6879876..8005a82 100644
  /* Mutexes */
  
  /* Static default initialiser for a pthread_mutex_t */
-@@ -490,6 +511,20 @@ extern int pthread_getname_np (pthread_t thread_id,
+@@ -359,6 +295,13 @@ extern int pthread_rwlockattr_getpshared (const pthread_rwlockattr_t *
+ 					  __restrict attr,
+ 					  int *__restrict pshared);
+ 
++/* Spin locks.  2026 (P68): new.  PSHARED is accepted and ignored.  */
++extern int pthread_spin_init (pthread_spinlock_t *__lock, int __pshared);
++extern int pthread_spin_destroy (pthread_spinlock_t *__lock);
++extern int pthread_spin_lock (pthread_spinlock_t *__lock);
++extern int pthread_spin_trylock (pthread_spinlock_t *__lock);
++extern int pthread_spin_unlock (pthread_spinlock_t *__lock);
++
+ /* Condition variables */
+ 
+ /* Static default initialiser for a pthread_cond_t */
+@@ -490,6 +433,20 @@ extern int pthread_getname_np (pthread_t thread_id,
  extern int pthread_getattr_np (pthread_t thread_id,
  			       pthread_attr_t *attr);
  
@@ -2598,7 +3015,7 @@ index 6879876..8005a82 100644
  #endif /* __USE_GNU */
  
  /*
-@@ -509,6 +544,11 @@ int
+@@ -509,6 +466,11 @@ int
  pthread_resume_thread(pthread_t thread);
  
  /* Return the registers for the given thread.  */
@@ -2627,10 +3044,24 @@ index 2e424fb..b2d483d 100644
  
  #endif /* __SCHED_H */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/semaphore.h b/gcc4/recipe/files/gcc/libunixlib/include/semaphore.h
-index 74baee8..842e6fe 100644
+index 74baee8..0fe3db6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/semaphore.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/semaphore.h
-@@ -65,6 +65,11 @@ typedef	struct
+@@ -39,8 +39,11 @@
+ #ifndef __SEMAPHORE_H
+ #define __SEMAPHORE_H
+ 
+-#define __need_pthread_t
+-#include <pthread.h>
++/* 2026 (P64): pthread_t from <bits/pthreadtypes.h>, not a part-way
++   <pthread.h> (which a <pthread.h> wrapper such as gnulib's took for the
++   real one).  <sched.h> as well, which the part-way include brought.  */
++#include <bits/pthreadtypes.h>
++#include <sched.h>
+ 
+ /* POSIX 1003.1b semaphores */
+ 
+@@ -65,6 +68,11 @@ typedef	struct
  #define	SEM_VALUE_MAX	(~0U)
  
  #include <sys/cdefs.h>
@@ -2642,7 +3073,7 @@ index 74baee8..842e6fe 100644
  
  __BEGIN_DECLS
  extern int sem_close (sem_t *) __THROW;
-@@ -78,6 +83,13 @@ extern int sem_unlink (const char *) __THROW;
+@@ -78,6 +86,13 @@ extern int sem_unlink (const char *) __THROW;
  /* This function is a cancellation point.  */
  extern int sem_wait (sem_t *__sem);
  
@@ -2656,6 +3087,24 @@ index 74baee8..842e6fe 100644
  extern sem_t *sem_open (const char *, int, ...) __THROW;
  __END_DECLS
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/signal.h b/gcc4/recipe/files/gcc/libunixlib/include/signal.h
+index b936eae..29c3161 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/signal.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/signal.h
+@@ -19,8 +19,11 @@
+ #endif
+ 
+ #ifndef __TARGET_SCL__
+-#  define __need_pthread_t
+-#  include <pthread.h>
++/* 2026 (P64): pthread_t from <bits/pthreadtypes.h>, not a part-way
++   <pthread.h> (which a <pthread.h> wrapper such as gnulib's took for the
++   real one).  <sched.h> as well, which the part-way include brought.  */
++#  include <bits/pthreadtypes.h>
++#  include <sched.h>
+ #endif
+ 
+ __BEGIN_DECLS
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/stdint.h b/gcc4/recipe/files/gcc/libunixlib/include/stdint.h
 index c2174c5..aa9fb46 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/stdint.h
@@ -2680,10 +3129,24 @@ index c2174c5..aa9fb46 100644
  
  /* Limits of `wint_t'.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/stdio.h b/gcc4/recipe/files/gcc/libunixlib/include/stdio.h
-index 0386fb1..e3a8769 100644
+index 0386fb1..ffeae4d 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/stdio.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/stdio.h
-@@ -795,7 +795,10 @@ extern const char *sys_errlist[];
+@@ -50,8 +50,11 @@ typedef struct __iobuf __FILE;
+ #include <stdarg.h>
+ 
+ #ifndef __TARGET_SCL__
+-#  define __need_pthread_t
+-#  include <pthread.h>
++/* 2026 (P64): pthread_t from <bits/pthreadtypes.h>, not a part-way
++   <pthread.h> (which a <pthread.h> wrapper such as gnulib's took for the
++   real one).  <sched.h> as well, which the part-way include brought.  */
++#  include <bits/pthreadtypes.h>
++#  include <sched.h>
+ #endif
+ 
+ #ifdef __USE_XOPEN2K8
+@@ -795,7 +798,10 @@ extern const char *sys_errlist[];
  #ifdef __USE_POSIX
  /* Return the system file descriptor for stream.  */
  extern int fileno (FILE *__stream) __THROW;
@@ -2695,11 +3158,92 @@ index 0386fb1..e3a8769 100644
  #    define fileno(f)	((f)->fd)
  #  endif
  #endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/stdio_ext.h b/gcc4/recipe/files/gcc/libunixlib/include/stdio_ext.h
+index ee63f00..00832b2 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/stdio_ext.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/stdio_ext.h
+@@ -1,5 +1,7 @@
+ /* UnixLib modifications made:
+    - Disabled all function calls and defines which we don't support yet.
++   - 2026 (P65): all of them supported again (not for SCL), and musl's
++     __freadahead, __freadptr, __freadptrinc and __fseterr added.
+  */
+ 
+ /* Functions to access FILE structure internals.
+@@ -29,7 +31,6 @@
+ 
+ #include <stdio.h>
+ 
+-#if 0
+ enum
+ {
+   /* Query current state of the locking status.  */
+@@ -43,12 +44,23 @@ enum
+   FSETLOCKING_BYCALLER
+ #define FSETLOCKING_BYCALLER	FSETLOCKING_BYCALLER
+ };
+-#endif
+ 
+ 
+ __BEGIN_DECLS
+ 
+-#if 0
++/* 2026 (P65): all of glibc's functions here, and musl's four, so that a
++   program (gnulib's freading, fseterr, freadahead, freadptr, fpending,
++   fpurge, close_stdout ...) need not know UnixLib's FILE.  Requested by
++   the GNU Octave port.
++
++   UnixLib keeps a stream's input and output buffers apart and doesn't
++   record which kind of operation came last.  So "the last operation was
++   a read" (__freading) means: opened read-only, or there is input
++   buffered (or pushed back by ungetc); "the last operation was a write"
++   (__fwriting): opened write-only (or append-only), or there is output
++   buffered and not yet written.  */
++
++#ifndef __TARGET_SCL__
+ /* Return the size of the buffer of FP in bytes currently in use by
+    the given stream.  */
+ extern size_t __fbufsize (FILE *__fp) __THROW;
+@@ -80,7 +92,7 @@ extern int __flbf (FILE *__fp) __THROW;
+ /* Discard all pending buffered I/O on the stream FP.  */
+ extern void __fpurge (FILE *__fp) __THROW;
+ 
+-#if 0
++#ifndef __TARGET_SCL__
+ /* Return amount of output in bytes pending on a stream FP.  */
+ extern size_t __fpending (FILE *__fp) __THROW;
+ 
+@@ -88,8 +100,24 @@ extern size_t __fpending (FILE *__fp) __THROW;
+ extern void _flushlbf (void);
+ 
+ 
+-/* Set locking status of stream FP to TYPE.  */
++/* Set locking status of stream FP to TYPE.  UnixLib's streams always
++   lock themselves: this returns FSETLOCKING_INTERNAL and changes
++   nothing (glibc allows that).  */
+ extern int __fsetlocking (FILE *__fp, int __type) __THROW;
++
++/* As musl: the number of bytes buffered for reading on FP (a character
++   pushed back by ungetc included).  */
++extern size_t __freadahead (FILE *__fp) __THROW;
++
++/* As musl: the bytes buffered for reading on FP, and their number in
++   *SIZEP; NULL (and *SIZEP not set) if there are none.  */
++extern const char *__freadptr (FILE *__fp, size_t *__sizep) __THROW;
++
++/* As musl: consume INC of the bytes __freadptr gave.  */
++extern void __freadptrinc (FILE *__fp, size_t __inc) __THROW;
++
++/* As musl: set FP's error indicator.  */
++extern void __fseterr (FILE *__fp) __THROW;
+ #endif
+ 
+ __END_DECLS
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h b/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h
-index 4d0b744..11bb7ba 100644
+index 4d0b744..2ab773b 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h
-@@ -153,6 +153,16 @@ extern int __REDIRECT (mkstemp, (char *__template), mkstemp64)
+@@ -153,6 +153,38 @@ extern int __REDIRECT (mkstemp, (char *__template), mkstemp64)
  extern int mkstemp64 (char *__template) __nonnull ((1)) __wur;
  # endif
  #endif
@@ -2712,6 +3256,28 @@ index 4d0b744..11bb7ba 100644
 +   TEMPLATE, or a null pointer on error (errno set).  (2026, H3, from
 +   riscos-unixlib-web W5; POSIX.1-2008.)  */
 +extern char *mkdtemp (char *__template) __THROW __nonnull ((1)) __wur;
++#endif
++
++/* 2026 (P68): GNU and POSIX 2024.  */
++#ifdef __USE_GNU
++/* mkstemp, with FLAGS (O_APPEND, O_CLOEXEC, O_SYNC ...) added to open's.  */
++extern int mkostemp (char *__template, int __flags) __nonnull ((1)) __wur;
++# ifdef __USE_LARGEFILE64
++extern int mkostemp64 (char *__template, int __flags) __nonnull ((1)) __wur;
++# endif
++
++/* realpath (NAME, NULL): the caller frees the answer.  */
++extern char *canonicalize_file_name (const char *__name)
++     __THROW __nonnull ((1)) __wur;
++
++/* getenv (RISC OS has no set-user-ID programs).  */
++extern char *secure_getenv (const char *__name) __THROW __nonnull ((1)) __wur;
++#endif
++
++#ifdef __USE_MISC
++/* realloc of NMEMB * SIZE bytes; ENOMEM if that overflows.  */
++extern void *reallocarray (void *__ptr, size_t __nmemb, size_t __size)
++     __THROW __wur;
 +#endif
  #endif /* __TARGET_SCL__ */
  
@@ -2797,6 +3363,57 @@ index b658ff5..b4ea83e 100644
  
  /* Deallocate any mapping for the region starting at ADDR and extending LEN
     bytes.  Returns 0 if successful, -1 for errors (and sets errno).  */
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/sys/random.h b/gcc4/recipe/files/gcc/libunixlib/include/sys/random.h
+new file mode 100644
+index 0000000..d368b03
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/include/sys/random.h
+@@ -0,0 +1,45 @@
++/*
++ * sys/random.h - getrandom and getentropy, as glibc's
++ * Copyright (c) 2026 UnixLib Developers
++ *
++ * 2026 (P68): random bytes from the CryptRandom module (loaded if need
++ * be), as /dev/urandom gives.
++ */
++
++#ifndef __SYS_RANDOM_H
++#define __SYS_RANDOM_H 1
++
++#ifndef __UNIXLIB_FEATURES_H
++#include <features.h>
++#endif
++
++#define __need_size_t
++#include <stddef.h>
++
++#include <unixlib/types.h>
++
++#ifndef __ssize_t_defined
++typedef __ssize_t ssize_t;
++# define __ssize_t_defined
++#endif
++
++/* Flags for getrandom.  CryptRandom doesn't block, so they change
++   nothing; GRND_RANDOM and GRND_INSECURE together are EINVAL.  */
++#define GRND_NONBLOCK 0x01
++#define GRND_RANDOM 0x02
++#define GRND_INSECURE 0x04
++
++__BEGIN_DECLS
++
++/* LENGTH random bytes into BUFFER.  Returns LENGTH (at most SSIZE_MAX),
++   or -1 with errno set (ENOSYS: no CryptRandom module).  */
++extern ssize_t getrandom (void *__buffer, size_t __length,
++			  unsigned int __flags) __wur;
++
++/* LENGTH (at most 256; more gives EIO) random bytes into BUFFER.
++   Returns 0, or -1 with errno set.  */
++extern int getentropy (void *__buffer, size_t __length) __wur;
++
++__END_DECLS
++
++#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/sys/stat.h b/gcc4/recipe/files/gcc/libunixlib/include/sys/stat.h
 index 95184b4..2ed1933 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/sys/stat.h
@@ -2924,8 +3541,26 @@ index 95184b4..2ed1933 100644
  #endif
  
  /* Set file access permissions for file to mode.  */
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/time.h b/gcc4/recipe/files/gcc/libunixlib/include/time.h
+index a239b5f..18916b1 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/time.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/time.h
+@@ -211,11 +211,10 @@ extern int nanosleep (const struct timespec *__req,
+ /* C11 Additions.  */
+ 
+ #ifdef __USE_ISOC11
+-#  ifdef __TARGET_SCL__
+-/* Set TS to calendar time based in time base BASE.  */
++/* Set TS to calendar time based in time base BASE.  (2026, P68: for
++   UnixLib too, not only the SharedCLibrary build.)  */
+ extern int timespec_get (struct timespec *__ts, int __base)
+      __THROW __nonnull ((1));
+-#  endif
+ #endif
+ 
+ /* System V compatibility.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/unistd.h b/gcc4/recipe/files/gcc/libunixlib/include/unistd.h
-index be382ba..96fc162 100644
+index be382ba..2698b92 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/unistd.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/unistd.h
 @@ -175,6 +175,35 @@ extern __off64_t lseek64 (int __fd, __off64_t __offset, int __whence)
@@ -3000,7 +3635,31 @@ index be382ba..96fc162 100644
  
  
  /* Get the process id of the calling process.  */
-@@ -608,11 +655,39 @@ extern void sync (void) __THROW;
+@@ -448,6 +495,23 @@ extern int rmdir (const char *__path) __THROW __nonnull ((1));
+ /* Return the login name of the user.  This is a cancellation point.  */
+ extern char *getlogin (void);
+ 
++/* 2026 (P68): the same into NAME (SIZE bytes); 0 or an error number.  */
++extern int getlogin_r (char *__name, size_t __name_len) __nonnull ((1));
++
++# ifdef __USE_GNU
++/* 2026 (P68): access () with the effective IDs: on RISC OS, access ().  */
++extern int euidaccess (const char *__name, int __type)
++     __THROW __nonnull ((1));
++extern int eaccess (const char *__name, int __type)
++     __THROW __nonnull ((1));
++# endif
++
++# ifdef __USE_MISC
++/* 2026 (P68): LENGTH (at most 256) random bytes into BUFFER; 0 or -1.
++   Also in <sys/random.h>.  */
++extern int getentropy (void *__buffer, size_t __length) __wur;
++# endif
++
+ /* Set the foreground process group ID of FD set PGRP_ID.  */
+ extern int tcsetpgrp (int __fd, __pid_t __pgrp_id) __THROW;
+ 
+@@ -608,11 +672,39 @@ extern void sync (void) __THROW;
     This function is a cancellation point.  */
  extern int fsync (int __fd);
  
@@ -3117,6 +3776,98 @@ index a01ab8f..feb5512 100644
    return err;
  }
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/locale/setlocale.c b/gcc4/recipe/files/gcc/libunixlib/locale/setlocale.c
+index 3acff45..97bb9cb 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/locale/setlocale.c
++++ b/gcc4/recipe/files/gcc/libunixlib/locale/setlocale.c
+@@ -8,6 +8,7 @@
+ #include <locale.h>
+ #include <string.h>
+ #include <stddef.h>
++#include <stdlib.h>
+ #include <swis.h>
+ 
+ #include <pthread.h>
+@@ -395,3 +396,79 @@ setlocale (int category, const char *locale)
+ 
+   return __setlocale_l(&__locale_global, category, locale);
+ }
++
++/* 2026 (P66): POSIX 2024's getlocalename_l: the name of CATEGORY in
++   LOCOBJ (LC_GLOBAL_LOCALE for the global locale), as setlocale (CATEGORY,
++   NULL) gives it for the global locale; LC_ALL gives the string
++   setlocale (LC_ALL, NULL) would.  NULL (errno EINVAL) for a bad
++   category or a null locale.  Requested by the GNU Octave port (gnulib's
++   getlocalename_l and localename modules otherwise keep names of their
++   own beside every locale_t).
++
++   The names come from territory numbers, so the same few strings recur:
++   each is kept once, for good, in a list that only grows (an atomic
++   compare-and-swap adds to it, so threads on any core may call this).
++   The pointer stays valid for the life of the program, which more than
++   meets POSIX (valid until the locale is freed or changed).  */
++struct locname
++{
++  struct locname *next;
++  char name[];
++};
++
++static struct locname *locnames;
++
++static const char *
++intern_name (const char *name)
++{
++  size_t len = strlen (name);
++
++  for (struct locname *n = __atomic_load_n (&locnames, __ATOMIC_ACQUIRE);
++       n != NULL; n = n->next)
++    if (strcmp (n->name, name) == 0)
++      return n->name;
++
++  struct locname *n = malloc (sizeof (*n) + len + 1);
++  if (n == NULL)
++    {
++      (void) __set_errno (ENOMEM);
++      return NULL;
++    }
++  memcpy (n->name, name, len + 1);
++  struct locname *head = __atomic_load_n (&locnames, __ATOMIC_ACQUIRE);
++  for (;;)
++    {
++      /* Another thread may have added the same name meanwhile.  */
++      for (struct locname *m = head; m != NULL; m = m->next)
++	if (strcmp (m->name, name) == 0)
++	  {
++	    free (n);
++	    return m->name;
++	  }
++      n->next = head;
++      if (__atomic_compare_exchange_n (&locnames, &head, n, 0,
++				       __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
++	return n->name;
++    }
++}
++
++const char *
++getlocalename_l (int category, locale_t locobj)
++{
++  char buffer[256];
++
++  if (category < 0 || category > LC_ALL || locobj == (locale_t) 0)
++    {
++      (void) __set_errno (EINVAL);
++      return NULL;
++    }
++  if (locobj == LC_GLOBAL_LOCALE)
++    locobj = &__locale_global;
++
++  if (category == LC_ALL)
++    do_lc_all (locobj, buffer, sizeof (buffer));
++  else
++    territory_name (locobj->locale_territory[category], buffer,
++		    sizeof (buffer));
++  return intern_name (buffer);
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/module/pthticker.s b/gcc4/recipe/files/gcc/libunixlib/module/pthticker.s
 new file mode 100644
 index 0000000..5bc4e72
@@ -9366,6 +10117,72 @@ index 68da1bb..6583870 100644
 +
 +  return 0;
  }
+diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/spin.c b/gcc4/recipe/files/gcc/libunixlib/pthread/spin.c
+new file mode 100644
+index 0000000..cb8836e
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/pthread/spin.c
+@@ -0,0 +1,60 @@
++/* Spin locks (POSIX).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): pthread_spin_init, _destroy, _lock, _trylock, _unlock.
++   Requested by the GNU Octave port (gnulib substituted them).
++
++   A lock is an int: 0 free, 1 held, taken with an atomic exchange, so it
++   works between threads on other cores (MWC) as well as on this one.  A
++   thread that finds it held tries a little longer and then yields: on
++   this core the holder can't run again until the spinner gives way (the
++   switcher runs one thread at a time here), and on another core
++   pthread_yield gives way through MWC.  */
++
++#include <errno.h>
++#include <pthread.h>
++
++#include <internal/unix.h>
++
++int
++pthread_spin_init (pthread_spinlock_t *lock, int pshared)
++{
++  (void) pshared;		/* one process: shared or private, the same */
++  __atomic_store_n (lock, 0, __ATOMIC_RELEASE);
++  return 0;
++}
++
++int
++pthread_spin_destroy (pthread_spinlock_t *lock)
++{
++  (void) lock;
++  return 0;
++}
++
++int
++pthread_spin_trylock (pthread_spinlock_t *lock)
++{
++  return __atomic_exchange_n (lock, 1, __ATOMIC_ACQUIRE) == 0 ? 0 : EBUSY;
++}
++
++int
++pthread_spin_lock (pthread_spinlock_t *lock)
++{
++  for (;;)
++    {
++      if (__atomic_exchange_n (lock, 1, __ATOMIC_ACQUIRE) == 0)
++	return 0;
++      for (int i = 0; i < 64; i++)
++	if (__atomic_load_n (lock, __ATOMIC_RELAXED) == 0)
++	  break;
++      if (__atomic_load_n (lock, __ATOMIC_RELAXED) != 0)
++	pthread_yield ();
++    }
++}
++
++int
++pthread_spin_unlock (pthread_spinlock_t *lock)
++{
++  __atomic_store_n (lock, 0, __ATOMIC_RELEASE);
++  return 0;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/testcancel.c b/gcc4/recipe/files/gcc/libunixlib/pthread/testcancel.c
 index fba1983..daa8ab7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/testcancel.c
@@ -9982,6 +10799,47 @@ index 63cfdd7..48ba739 100644
      return NULL;
  
    strncpy (name, pwptr->pw_name, L_cuserid);
+diff --git a/gcc4/recipe/files/gcc/libunixlib/pwd/getlogin_r.c b/gcc4/recipe/files/gcc/libunixlib/pwd/getlogin_r.c
+new file mode 100644
+index 0000000..01d6565
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/pwd/getlogin_r.c
+@@ -0,0 +1,35 @@
++/* getlogin_r ()
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): POSIX: getlogin () into the caller's buffer.  Returns 0, or
++   an error number (ERANGE if NAME is too small; ENXIO if there is no
++   such user).  */
++
++#include <errno.h>
++#include <pwd.h>
++#include <string.h>
++#include <unistd.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++int
++getlogin_r (char *name, size_t size)
++{
++  char buf[256 /* NSS_BUFLEN_PASSWD */];
++  struct passwd pwent;
++  struct passwd *pwptr;
++
++  PTHREAD_UNSAFE_CANCELLATION
++
++  int err = getpwuid_r (geteuid (), &pwent, buf, sizeof (buf), &pwptr);
++  if (err != 0)
++    return err;
++  if (pwptr == NULL)
++    return ENXIO;
++  size_t len = strlen (pwptr->pw_name);
++  if (len >= size)
++    return ERANGE;
++  memcpy (name, pwptr->pw_name, len + 1);
++  return 0;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pwd/getpwnam_r.c b/gcc4/recipe/files/gcc/libunixlib/pwd/getpwnam_r.c
 index b9a3ebe..d4e9801 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pwd/getpwnam_r.c
@@ -12440,6 +13298,32 @@ index d7f2f0e..0de0663 100644
    return cli;
  #else
    return _kernel_command_string ();
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fbufsize.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fbufsize.c
+new file mode 100644
+index 0000000..90210a4
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/fbufsize.c
+@@ -0,0 +1,20 @@
++/* UnixLib __fbufsize () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++size_t
++__fbufsize (FILE *fp)
++{
++  if (!__validfp (fp))
++    return 0;
++  return fp->__bufsize;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fgetpos.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fgetpos.c
 index 9590f59..d56a0d5 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdio/fgetpos.c
@@ -12469,6 +13353,82 @@ index 9590f59..d56a0d5 100644
  }
 -#endif
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/flbf.c b/gcc4/recipe/files/gcc/libunixlib/stdio/flbf.c
+new file mode 100644
+index 0000000..98d3021
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/flbf.c
+@@ -0,0 +1,18 @@
++/* UnixLib __flbf () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++int
++__flbf (FILE *fp)
++{
++  return __validfp (fp) && fp->__linebuf;
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/flushlbf.c b/gcc4/recipe/files/gcc/libunixlib/stdio/flushlbf.c
+new file mode 100644
+index 0000000..b055fa6
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/flushlbf.c
+@@ -0,0 +1,20 @@
++/* UnixLib _flushlbf () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++void
++_flushlbf (void)
++{
++  PTHREAD_UNSAFE
++
++  (void) __flslbbuf ();
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fpending.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fpending.c
+new file mode 100644
+index 0000000..4af7a96
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/fpending.c
+@@ -0,0 +1,20 @@
++/* UnixLib __fpending () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++size_t
++__fpending (FILE *fp)
++{
++  if (!__validfp (fp) || !fp->__mode.__bits.__write || fp->o_base == NULL)
++    return 0;
++  return fp->o_ptr - fp->o_base;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fread.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fread.c
 index f1021d3..cf53780 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdio/fread.c
@@ -12523,6 +13483,142 @@ index f1021d3..cf53780 100644
  	      /* Fix the file offset pointer.  */
  	      stream->__offset += bytes;
  	    }
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/freadable.c b/gcc4/recipe/files/gcc/libunixlib/stdio/freadable.c
+new file mode 100644
+index 0000000..7b323ed
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/freadable.c
+@@ -0,0 +1,18 @@
++/* UnixLib __freadable () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++int
++__freadable (FILE *fp)
++{
++  return __validfp (fp) && fp->__mode.__bits.__read;
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/freadahead.c b/gcc4/recipe/files/gcc/libunixlib/stdio/freadahead.c
+new file mode 100644
+index 0000000..6a487ea
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/freadahead.c
+@@ -0,0 +1,23 @@
++/* UnixLib __freadahead () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++size_t
++__freadahead (FILE *fp)
++{
++  if (!__validfp (fp) || !fp->__mode.__bits.__read)
++    return 0;
++  /* ungetc keeps i_cnt aside in __pushedi_cnt (stdio/ungetc.c).  */
++  if (fp->__pushedback)
++    return 1 + (fp->__pushedi_cnt > 0 ? fp->__pushedi_cnt : 0);
++  return fp->i_cnt > 0 ? fp->i_cnt : 0;
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/freading.c b/gcc4/recipe/files/gcc/libunixlib/stdio/freading.c
+new file mode 100644
+index 0000000..33960b3
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/freading.c
+@@ -0,0 +1,22 @@
++/* UnixLib __freading () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++int
++__freading (FILE *fp)
++{
++  if (!__validfp (fp))
++    return 0;
++  if (!fp->__mode.__bits.__read)
++    return 0;
++  return !fp->__mode.__bits.__write || fp->__pushedback || fp->i_cnt > 0;
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/freadptr.c b/gcc4/recipe/files/gcc/libunixlib/stdio/freadptr.c
+new file mode 100644
+index 0000000..b17cad1
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/freadptr.c
+@@ -0,0 +1,49 @@
++/* UnixLib __freadptr () and __freadptrinc () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++const char *
++__freadptr (FILE *fp, size_t *sizep)
++{
++  if (!__validfp (fp) || !fp->__mode.__bits.__read)
++    return NULL;
++  /* A character pushed back by ungetc comes first, on its own.  */
++  if (fp->__pushedback)
++    {
++      *sizep = 1;
++      return (const char *) &fp->__pushedchar;
++    }
++  if (fp->i_cnt <= 0 || fp->i_ptr == NULL)
++    return NULL;
++  *sizep = fp->i_cnt;
++  return (const char *) fp->i_ptr;
++}
++
++void
++__freadptrinc (FILE *fp, size_t inc)
++{
++  if (inc == 0 || !__validfp (fp))
++    return;
++  if (fp->__pushedback)
++    {
++      /* As __filbuf does when it returns the pushed-back character.  */
++      fp->__pushedback = 0;
++      fp->i_cnt = fp->__pushedi_cnt;
++      inc--;
++      if (inc == 0)
++	return;
++    }
++  if (inc > (size_t) (fp->i_cnt > 0 ? fp->i_cnt : 0))
++    inc = fp->i_cnt > 0 ? fp->i_cnt : 0;
++  fp->i_ptr += inc;
++  fp->i_cnt -= inc;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fseeko.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fseeko.c
 index 676be70..94d677a 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdio/fseeko.c
@@ -12587,6 +13683,57 @@ index 676be70..94d677a 100644
  }
 -#endif
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fseterr.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fseterr.c
+new file mode 100644
+index 0000000..e77c5e6
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/fseterr.c
+@@ -0,0 +1,19 @@
++/* UnixLib __fseterr () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++void
++__fseterr (FILE *fp)
++{
++  if (__validfp (fp))
++    fp->__error = 1;
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fsetlocking.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fsetlocking.c
+new file mode 100644
+index 0000000..94a320e
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/fsetlocking.c
+@@ -0,0 +1,20 @@
++/* UnixLib __fsetlocking () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++int
++__fsetlocking (FILE *fp, int type)
++{
++  (void) fp;
++  (void) type;
++  return FSETLOCKING_INTERNAL;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fsetpos.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fsetpos.c
 index d9aea66..432f2fa 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdio/fsetpos.c
@@ -12638,6 +13785,30 @@ index 1759e21..777f924 100644
  }
 -#endif
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fwritable.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fwritable.c
+new file mode 100644
+index 0000000..5b14cbf
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/fwritable.c
+@@ -0,0 +1,18 @@
++/* UnixLib __fwritable () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++int
++__fwritable (FILE *fp)
++{
++  return __validfp (fp) && fp->__mode.__bits.__write;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fwrite.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fwrite.c
 index 6bbaba5..b6db6c6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdio/fwrite.c
@@ -12679,6 +13850,35 @@ index 6bbaba5..b6db6c6 100644
  	  stream->__offset += bytes;
  	  total_bytes += bytes;
  	}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/fwriting.c b/gcc4/recipe/files/gcc/libunixlib/stdio/fwriting.c
+new file mode 100644
+index 0000000..3b9abd8
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/fwriting.c
+@@ -0,0 +1,23 @@
++/* UnixLib __fwriting () implementation (<stdio_ext.h>).
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
++   One function in each file, so that a program with its own copy of
++   another of them (gnulib's __fpending, for one) still links.  */
++
++#include <stdio.h>
++#include <stdio_ext.h>
++
++#include <pthread.h>
++#include <internal/unix.h>
++
++int
++__fwriting (FILE *fp)
++{
++  if (!__validfp (fp))
++    return 0;
++  if (!fp->__mode.__bits.__write)
++    return 0;
++  return !fp->__mode.__bits.__read
++	 || (fp->o_base != NULL && fp->o_ptr > fp->o_base);
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/newstream.c b/gcc4/recipe/files/gcc/libunixlib/stdio/newstream.c
 index 7646bdd..bda599e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdio/newstream.c
@@ -13051,7 +14251,7 @@ index 7bb9f46..d41061e 100644
  			}
  			nread += p - buf;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..31540bc 100644
+index 46a40ba..239ce93 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -741,20 +741,7 @@ extern "C" {
@@ -13583,7 +14783,7 @@ index 46a40ba..31540bc 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +4109,314 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +4109,332 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -13711,16 +14911,34 @@ index 46a40ba..31540bc 100644
 +   is switched away and back is still the running thread, so reading
 +   __pthread_running_thread and then using its cache is safe without the
 +   lock.  *Set UnixLib$MallocCache 0 turns the caches off, as before.  */
++/* The switcher's own variable: __pthread_running_thread is a macro here
++   that reads the MWC register again (incl-local/pthread.h).  */
++extern pthread_t tc_core0_running __asm__ ("__pthread_running_thread");
++
++/* 2026 (P63): the register is read once and an aux thread's answer comes
++   first, in a straight line.  As P62 had it, an aux thread took two extra
++   branches and a core-0 thread read the register twice (the second time
++   through __pthread_running_thread's macro); Strada measured a worker's
++   pairs 10-18% slower than before P62.  */
 +static __inline pthread_t
 +tc_thread (void)
 +{
-+  if (__ul_mwc_tpreg >= 0)
++  int reg = __ul_mwc_tpreg;
++  if (__builtin_expect (reg > 0, 1))
 +    {
-+      pthread_t t = __ul_mwc_thread ();
-+      if (t != NULL)
++      pthread_t t;
++      __asm__ volatile ("mrc p15, 0, %0, c13, c0, 2" : "=r" (t)); /* TPIDRURW */
++      if (__builtin_expect (t != NULL, 1))
 +	return t;		/* an aux thread */
 +    }
-+  return __pthread_running_thread;	/* (P62) on core 0; NULL early on */
++  else if (reg == 0)
++    {
++      pthread_t t;
++      __asm__ volatile ("mrc p15, 0, %0, c13, c0, 3" : "=r" (t)); /* TPIDRURO */
++      if (t != NULL)
++	return t;
++    }
++  return tc_core0_running;	/* (P62) on core 0; NULL early on */
 +}
 +
 +/* The size a malloc of BYTES takes from, or -1; *REQ is the request to
@@ -13898,7 +15116,7 @@ index 46a40ba..31540bc 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4429,44 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4447,44 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -13943,7 +15161,7 @@ index 46a40ba..31540bc 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4480,45 @@ void __free (void *ptr)
+@@ -3930,6 +4498,45 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -13989,7 +15207,7 @@ index 46a40ba..31540bc 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
-@@ -4050,6 +4639,444 @@ int __malloc_trim (size_t bytes)
+@@ -4050,6 +4657,444 @@ int __malloc_trim (size_t bytes)
  }
  weak_alias (__malloc_trim, malloc_trim)
  
@@ -14434,7 +15652,7 @@ index 46a40ba..31540bc 100644
  
  /*
     There is exactly one instance of this struct in this malloc.
-@@ -4066,4 +5093,5 @@ void __ul_malloc_init (void)
+@@ -4066,4 +5111,5 @@ void __ul_malloc_init (void)
  {
    __ul_global.malloc_state = (void *) &gbl_state;
    malloc_init_state (__ul_global.malloc_state);
@@ -14577,6 +15795,25 @@ index 79e92bd..af7d269 100644
 +  atexit (__run_fini_array);
 +}
 +#endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/canonicalize.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/canonicalize.c
+new file mode 100644
+index 0000000..06c055a
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/canonicalize.c
+@@ -0,0 +1,13 @@
++/* canonicalize_file_name ()
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): GNU: realpath () into a buffer of its own, which the caller
++   frees.  */
++
++#include <stdlib.h>
++
++char *
++canonicalize_file_name (const char *name)
++{
++  return realpath (name, NULL);
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/errno.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/errno.c
 index c11defb..81681f9 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/errno.c
@@ -14700,6 +15937,79 @@ index 0000000..291723d
 +
 +  errno = EEXIST;
 +  return NULL;
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/mkostemp.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/mkostemp.c
+new file mode 100644
+index 0000000..5c71418
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/mkostemp.c
+@@ -0,0 +1,21 @@
++/* mkostemp ()
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): GNU and POSIX 2024: mkstemp with FLAGS (O_APPEND,
++   O_CLOEXEC, O_SYNC ...) added to open's.  A file of its own, so a
++   program with its own mkostemp (gnulib's) still links with mkstemp.  */
++
++#include <fcntl.h>
++#include <stdlib.h>
++#include <sys/stat.h>
++#include <sys/types.h>
++
++int
++mkostemp (char *file_template, int flags)
++{
++  return open (mktemp (file_template),
++	       (flags & ~O_ACCMODE) | O_RDWR | O_CREAT | O_EXCL, 0600);
++}
++#if !__UNIXLIB_LFS64_SUPPORT
++strong_alias (mkostemp, mkostemp64)
++#endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/reallocarray.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/reallocarray.c
+new file mode 100644
+index 0000000..5e1ea41
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/reallocarray.c
+@@ -0,0 +1,21 @@
++/* reallocarray ()
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): as glibc 2.26 and the BSDs (and POSIX 2024): realloc of
++   NMEMB * SIZE bytes, failing with ENOMEM if that overflows.  */
++
++#include <errno.h>
++#include <stdlib.h>
++
++void *
++reallocarray (void *ptr, size_t nmemb, size_t size)
++{
++  size_t bytes;
++
++  if (__builtin_mul_overflow (nmemb, size, &bytes))
++    {
++      errno = ENOMEM;
++      return NULL;
++    }
++  return realloc (ptr, bytes);
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/secure_getenv.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/secure_getenv.c
+new file mode 100644
+index 0000000..22ab7cf
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/secure_getenv.c
+@@ -0,0 +1,13 @@
++/* secure_getenv ()
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): GNU: getenv (), except in a set-user-ID or set-group-ID
++   program, which RISC OS doesn't have; so always getenv ().  */
++
++#include <stdlib.h>
++
++char *
++secure_getenv (const char *name)
++{
++  return getenv (name);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/strtol.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/strtol.c
 index 9dd6060..53051da 100644
@@ -20321,6 +21631,30 @@ index c50586c..ec4882e 100644
    unsigned int buf[2];
    buf[0] = 3;
    if (_kernel_osword (14, (int *)buf) < 0)
+diff --git a/gcc4/recipe/files/gcc/libunixlib/time/timespec_get.c b/gcc4/recipe/files/gcc/libunixlib/time/timespec_get.c
+new file mode 100644
+index 0000000..2f754aa
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/time/timespec_get.c
+@@ -0,0 +1,18 @@
++/* timespec_get ()
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): C11.  <time.h> defined TIME_UTC but declared timespec_get
++   only for the SharedCLibrary build, which has it from the SCL; UnixLib
++   itself had none (found by the GNU Octave port's configure).  */
++
++#include <time.h>
++
++int
++timespec_get (struct timespec *ts, int base)
++{
++  if (base != TIME_UTC)
++    return 0;
++  if (clock_gettime (CLOCK_REALTIME, ts) != 0)
++    return 0;
++  return base;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c b/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
 index de312db..41851bb 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
@@ -20755,6 +22089,44 @@ index e7c9575..6001d80 100644
    if ((unsigned int) fd2 >= __ul_global.sulproc->maxfd)
      return __set_errno (EINVAL);
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/eaccess.c b/gcc4/recipe/files/gcc/libunixlib/unix/eaccess.c
+new file mode 100644
+index 0000000..0941643
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/eaccess.c
+@@ -0,0 +1,13 @@
++/* eaccess ()
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): GNU: access () with the effective user and group IDs.
++   RISC OS has one user, so the same as access ().  */
++
++#include <unistd.h>
++
++int
++eaccess (const char *name, int type)
++{
++  return access (name, type);
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/euidaccess.c b/gcc4/recipe/files/gcc/libunixlib/unix/euidaccess.c
+new file mode 100644
+index 0000000..52e8a51
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/euidaccess.c
+@@ -0,0 +1,13 @@
++/* euidaccess ()
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): GNU: access () with the effective user and group IDs.
++   RISC OS has one user, so the same as access ().  */
++
++#include <unistd.h>
++
++int
++euidaccess (const char *name, int type)
++{
++  return access (name, type);
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/eventfd.c b/gcc4/recipe/files/gcc/libunixlib/unix/eventfd.c
 index 6eb6ecb..5b559b1 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/eventfd.c
@@ -21004,6 +22376,108 @@ index ec4e833..701e4b6 100644
 +  __stat_to_stat64 (&st, buf);
 +  return 0;
  }
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/getentropy.c b/gcc4/recipe/files/gcc/libunixlib/unix/getentropy.c
+new file mode 100644
+index 0000000..9044c76
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/getentropy.c
+@@ -0,0 +1,22 @@
++/* getentropy ()
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): as glibc, OpenBSD and POSIX 2024: up to 256 random bytes
++   from the CryptRandom module (unix/getrandom.c).  More than 256: EIO,
++   as glibc.  */
++
++#include <errno.h>
++#include <unistd.h>
++#include <sys/random.h>
++
++#include <internal/unix.h>
++
++extern int __ul_cryptrandom (void *buf, size_t length);
++
++int
++getentropy (void *buf, size_t length)
++{
++  if (length > 256)
++    return __set_errno (EIO);
++  return __ul_cryptrandom (buf, length);
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/getrandom.c b/gcc4/recipe/files/gcc/libunixlib/unix/getrandom.c
+new file mode 100644
+index 0000000..b82d7f7
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/getrandom.c
+@@ -0,0 +1,68 @@
++/* getrandom ()
++   Copyright (c) 2026 UnixLib Developers.
++
++   2026 (P68): as glibc and Linux: LENGTH random bytes from the
++   CryptRandom module, as /dev/urandom gives (unix/dev.c), loading it if
++   need be.  GRND_RANDOM and GRND_NONBLOCK make no difference
++   (CryptRandom doesn't block); GRND_INSECURE likewise.  ENOSYS if the
++   module can't be had.  A file of its own (and getentropy has another),
++   so a program with its own copy of one still links.  */
++
++#include <errno.h>
++#include <limits.h>
++#include <swis.h>
++#include <sys/random.h>
++
++#include <internal/os.h>
++#include <internal/unix.h>
++
++extern int __ul_cryptrandom (void *buf, size_t length);
++
++/* Shared with getentropy: 0, or -1 with errno set.  */
++int
++__ul_cryptrandom (void *buf, size_t length)
++{
++  static volatile int ready;
++  int regs[10];
++  const _kernel_oserror *err;
++
++  if (!ready)
++    {
++      if (__os_swi (CryptRandom_Stir, regs))
++	{
++	  if ((err = SWI_OS_CLI ("RMEnsure CryptRandom 0.12 RMLoad System:Modules.CryptRand")) != NULL)
++	    return __ul_seterr (err, ENOSYS);
++	  if ((err = __os_swi (CryptRandom_Stir, regs)) != NULL)
++	    return __ul_seterr (err, ENOSYS);
++	}
++      ready = 1;
++    }
++
++  /* In pieces, so a length too big for an int is no trouble.  */
++  unsigned char *p = buf;
++  while (length > 0)
++    {
++      size_t n = length > 65536 ? 65536 : length;
++      regs[0] = (int) p;
++      regs[1] = (int) n;
++      if ((err = __os_swi (CryptRandom_Block, regs)) != NULL)
++	return __ul_seterr (err, EIO);
++      p += n;
++      length -= n;
++    }
++  return 0;
++}
++
++ssize_t
++getrandom (void *buf, size_t length, unsigned int flags)
++{
++  if (flags & ~(GRND_NONBLOCK | GRND_RANDOM | GRND_INSECURE))
++    return __set_errno (EINVAL);
++  if ((flags & (GRND_RANDOM | GRND_INSECURE)) == (GRND_RANDOM | GRND_INSECURE))
++    return __set_errno (EINVAL);
++  if (length > SSIZE_MAX)
++    length = SSIZE_MAX;
++  if (__ul_cryptrandom (buf, length) != 0)
++    return -1;
++  return (ssize_t) length;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/glob.c b/gcc4/recipe/files/gcc/libunixlib/unix/glob.c
 index c335471..5dd2ead 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/glob.c
@@ -22158,10 +23632,10 @@ index 7f47f19..34e2b69 100644
    debug_printf ("-- __exit(): Calling sul_exit with return code=%d\n", status);
  #endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..3b915d4 100644
+index 606421f..225c676 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,35 @@ VERSION {
+@@ -5,6 +5,36 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
@@ -22178,6 +23652,7 @@ index 606421f..3b915d4 100644
 +     __ul_mwc_*;
 +     __ul_bkl_*;
 +     __ul_heap_info;
++     __ul_cryptrandom;
 +     __ul_mmap_files_exit;
 +     __ul_malloc_stats_exit;
 +     __ul_upcall6_*;
@@ -22197,7 +23672,7 @@ index 606421f..3b915d4 100644
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +45,19 @@ VERSION {
+@@ -16,12 +46,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -22217,7 +23692,7 @@ index 606421f..3b915d4 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +162,11 @@ VERSION {
+@@ -126,6 +163,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -22229,7 +23704,7 @@ index 606421f..3b915d4 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +178,9 @@ VERSION {
+@@ -137,6 +179,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
