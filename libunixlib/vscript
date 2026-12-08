@@ -18,7 +18,12 @@ VERSION {
      __ul_mwc_*;
      __ul_bkl_*;
      __ul_heap_info;
+     __ul_clock_os;
+     __ul_clock_base;
      __ul_cryptrandom;
+     __ul_at_path;
+     __ul_utimens;
+     __ul_mem_pages;
      __ul_mmap_files_exit;
      __ul_malloc_stats_exit;
      __ul_upcall6_*;

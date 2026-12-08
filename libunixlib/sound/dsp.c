@@ -379,15 +379,15 @@ dr_write (struct __unixlib_fd *fd, const void *data, int nbyte)
 	 give up after 2 s with nothing played, as the SharedSoundBuffer
 	 path does (it waited for ever).  */
       int waiting, last_waiting = -1;
-      clock_t since = clock ();
+      clock_t since = __ul_clock_os ();
       while ((waiting = DRender_StreamStatistics ()) >= dr_buffers)
         {
 	  if (waiting != last_waiting)
 	    {
 	      last_waiting = waiting;
-	      since = clock ();
+	      since = __ul_clock_os ();
 	    }
-	  else if (clock () - since > 200)
+	  else if (__ul_clock_os () - since > 200)
 	    {
 	      int done = nbyte - left;
 	      return done ? done : __set_errno (EIO);
@@ -772,9 +772,9 @@ ssb_wait (int *last_queued, clock_t *since)
   if (q != *last_queued)
     {
       *last_queued = q;
-      *since = clock ();
+      *since = __ul_clock_os ();
     }
-  else if (clock () - *since > 200)
+  else if (__ul_clock_os () - *since > 200)
     return 0;
   /* 2026: through stdio the hold is nested and yielding was fatal; with
      a nested hold this spins until the queue drains (or the 2 s limit).  */
@@ -839,7 +839,7 @@ ssb_write (struct __unixlib_fd *fd, const void *data, int nbyte)
   int left = nbyte, done = 0;
   int nonblock = (fd->fflag & O_NONBLOCK) != 0;
   int last_q = -1;
-  clock_t since = clock ();
+  clock_t since = __ul_clock_os ();
 
   if (ssb.conv == NULL && (ssb.conv = malloc (SSB_CONV_SIZE)) == NULL)
     return __set_errno (ENOMEM);
@@ -927,7 +927,7 @@ static void
 ssb_drain (void)
 {
   int last_q = -1;
-  clock_t since = clock ();
+  clock_t since = __ul_clock_os ();
   if (!ssb.handle)
     return;
   if (!ssb.started)

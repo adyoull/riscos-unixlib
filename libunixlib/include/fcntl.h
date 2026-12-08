@@ -210,6 +210,35 @@ extern int __REDIRECT (open, (__const char *__file, int __oflag, ...), open64)
 extern int open64 (__const char *__file, int __oflag, ...) __nonnull ((1));
 #endif
 
+#if !defined __TARGET_SCL__ \
+    && (defined __USE_ATFILE || defined __USE_XOPEN2K8)
+/* 2026 (P70): the *at functions (POSIX.1-2008).  DIRFD is AT_FDCWD (the
+   current directory) or a directory opened with open (); a PATH that is
+   absolute ignores it.  The values are glibc's.  */
+# define AT_FDCWD		-100	/* The current directory.  */
+# define AT_SYMLINK_NOFOLLOW	0x100	/* Don't follow a final symlink.  */
+# define AT_REMOVEDIR		0x200	/* unlinkat: rmdir instead.  */
+# define AT_EACCESS		0x200	/* faccessat: effective IDs.  */
+# define AT_SYMLINK_FOLLOW	0x400	/* linkat: follow symlinks.  */
+
+/* open, at DIRFD.  A cancellation point.  */
+# ifndef __USE_FILE_OFFSET64
+extern int openat (int __dirfd, __const char *__file, int __oflag, ...)
+     __nonnull ((2));
+# else
+#  ifdef __REDIRECT
+extern int __REDIRECT (openat, (int __dirfd, __const char *__file,
+				int __oflag, ...), openat64) __nonnull ((2));
+#  else
+#   define openat openat64
+#  endif
+# endif
+# ifdef __USE_LARGEFILE64
+extern int openat64 (int __dirfd, __const char *__file, int __oflag, ...)
+     __nonnull ((2));
+# endif
+#endif
+
 /* Create and open FILE, with mode MODE.  This takes an `int' MODE
    argument because that is what `mode_t' will be widened to.
 

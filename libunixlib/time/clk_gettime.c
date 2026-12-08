@@ -191,7 +191,7 @@ monotonic_now (unsigned int *sec_out, unsigned int *nsec_out)
       HR_UNLOCK ();
       break;
     case -1:
-      cs1 = (unsigned int) clock ();
+      cs1 = (unsigned int) __ul_clock_os ();
       sec = cs1 / 100;
       nsec = (cs1 % 100) * 10000000u;
       break;

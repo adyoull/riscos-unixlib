@@ -29,6 +29,14 @@ __BEGIN_DECLS
    in time/stdtime.c and ctime() returned a bad pointer.  */
 
 /* Setup console I/O.  */
+/* 2026 (P69, time/clock.c): RISC OS's monotonic centiseconds from the
+   machine's start, as clock () gave before it counted from the program's
+   start; the library's own timing uses this.  __ul_clock_base is its
+   value when the program started.  */
+#include <time.h>
+extern clock_t __ul_clock_os (void);
+extern clock_t __ul_clock_base;
+
 extern int __os_console (void) __THROW;
 
 /* Setup RS423 I/O.  */

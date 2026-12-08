@@ -119,7 +119,7 @@ __ul_upcall6_waiting (pthread_t thread)
   if (w == NULL)
     return 0;
   if (*w == 0
-      && (int) ((unsigned long) clock ()
+      && (int) ((unsigned long) __ul_clock_os ()
 		- (unsigned long) thread->upcall_until) < 0)
     return 1;
   thread->upcall_word = NULL;

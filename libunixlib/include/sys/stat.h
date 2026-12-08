@@ -274,6 +274,58 @@ extern int __unixlib_lstat64 (const char *__filename,
 extern int chmod (const char *__file, __mode_t __mode)
      __THROW __nonnull ((1));
 
+#if !defined __TARGET_SCL__ \
+    && (defined __USE_ATFILE || defined __USE_XOPEN2K8)
+/* 2026 (P70): the *at functions (see <fcntl.h> for AT_FDCWD and the
+   flags).  fstatat: stat, or lstat with AT_SYMLINK_NOFOLLOW.  */
+# ifndef __USE_FILE_OFFSET64
+extern int fstatat (int __dirfd, const char *__restrict __file,
+		    struct stat *__restrict __buf, int __flags)
+     __THROW __nonnull ((2, 3));
+# else
+#  ifdef __REDIRECT_NTH
+extern int __REDIRECT_NTH (fstatat, (int __dirfd, const char *__restrict __file,
+				     struct stat *__restrict __buf,
+				     int __flags), __unixlib_fstatat64)
+     __nonnull ((2, 3));
+#  else
+#   define fstatat __unixlib_fstatat64
+#  endif
+# endif
+# ifdef __USE_LARGEFILE64
+#  ifdef __REDIRECT_NTH
+extern int __REDIRECT_NTH (fstatat64, (int __dirfd,
+				       const char *__restrict __file,
+				       struct stat64 *__restrict __buf,
+				       int __flags), __unixlib_fstatat64)
+     __nonnull ((2, 3));
+#  else
+#   define fstatat64 __unixlib_fstatat64
+#  endif
+# endif
+extern int __unixlib_fstatat64 (int __dirfd, const char *__restrict __file,
+				struct stat64 *__restrict __buf, int __flags)
+     __THROW __nonnull ((2, 3));
+
+extern int fchmodat (int __dirfd, const char *__file, __mode_t __mode,
+		     int __flags) __THROW __nonnull ((2));
+extern int mkdirat (int __dirfd, const char *__path, __mode_t __mode)
+     __THROW __nonnull ((2));
+
+/* Set a file's times to the nanosecond: TIMES[0] the access time,
+   TIMES[1] the modification time (RISC OS keeps only that one, to the
+   centisecond).  TIMES NULL, or a tv_nsec of UTIME_NOW: now; UTIME_OMIT:
+   leave it.  */
+# define __need_timespec
+# include <time.h>
+# define UTIME_NOW	((1l << 30) - 1l)
+# define UTIME_OMIT	((1l << 30) - 2l)
+extern int utimensat (int __dirfd, const char *__path,
+		      const struct timespec __times[2], int __flags)
+     __THROW __nonnull ((2));
+extern int futimens (int __fd, const struct timespec __times[2]) __THROW;
+#endif
+
 #if defined __USE_BSD || defined __USE_XOPEN_EXTENDED
 /* Set file access permissions of the file fd is open on to mode.  */
 extern int fchmod (int __fd, __mode_t __mode) __THROW;

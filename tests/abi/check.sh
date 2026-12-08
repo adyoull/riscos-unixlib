@@ -137,4 +137,21 @@ else
   cat out/p64.log; fail=1
 fi
 
+# 12. P70, P71 (8 Dec 2026): the *at functions, utimensat, futimens and
+#     <sys/sysinfo.h> declared and linked (glibc's AT_ values and struct
+#     sysinfo size); with _FILE_OFFSET_BITS=64, openat and fstatat go to
+#     the 64-bit functions.
+p70=0
+$P-gcc -std=gnu11 -Wall -Werror=implicit-function-declaration -static -isystem $I \
+  -L"$LIB" p70new.c -o out/p70new.elf 2>out/p70.log || p70=1
+$P-gcc -std=gnu11 -D_FILE_OFFSET_BITS=64 -isystem $I -c p70lfs.c -o out/p70lfs.o \
+  2>>out/p70.log || p70=1
+[ "$($P-nm -u out/p70lfs.o | awk '{print $2}' | sort | tr '\n' ' ')" = "__unixlib_fstatat64 openat64 " ] \
+  || { echo "p70lfs: $($P-nm -u out/p70lfs.o | tr '\n' ' ')" >>out/p70.log; p70=1; }
+if [ $p70 = 0 ]; then
+  echo "P70-P71: *at functions, utimensat, futimens, sysinfo: OK"
+else
+  cat out/p70.log; fail=1
+fi
+
 exit $fail

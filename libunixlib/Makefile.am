@@ -1239,6 +1239,22 @@ unix_src = \
 	unix/ispipe.c \
 	unix/ul_lseek.c \
 	unix/pread.c \
+	unix/atpath.c \
+	unix/openat.c \
+	unix/fstatat.c \
+	unix/faccessat.c \
+	unix/fchmodat.c \
+	unix/fchownat.c \
+	unix/mkdirat.c \
+	unix/unlinkat.c \
+	unix/renameat.c \
+	unix/readlinkat.c \
+	unix/symlinkat.c \
+	unix/utimensat.c \
+	unix/futimens.c \
+	unix/sysinfo.c \
+	unix/getnprocs.c \
+	unix/getphyspages.c \
 	unix/eaccess.c \
 	unix/euidaccess.c \
 	unix/getentropy.c \
@@ -1465,6 +1481,7 @@ libc_headers = \
 	sys/soundcard.h \
 	sys/statfs.h \
 	sys/stat.h \
+	sys/sysinfo.h \
 	sys/syslog.h \
 	sys/sysmacros.h \
 	sys/termios.h \
@@ -1504,6 +1521,7 @@ nobase_noinst_HEADERS = \
 	incl-local/internal/defines.h \
 	incl-local/internal/dev.h \
 	incl-local/internal/elf-macros.s \
+	incl-local/internal/at.h \
 	incl-local/internal/fd.h \
 	incl-local/internal/local.h \
 	incl-local/internal/machine-gmon.h \
@@ -1557,7 +1575,7 @@ unixlib_asm_deps = $(top_srcdir)/incl-local/internal/asm_dec.s \
 unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 $(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 
-libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 16:0:11 -Wl,--version-script -Wl,$(top_srcdir)/vscript
+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 17:0:12 -Wl,--version-script -Wl,$(top_srcdir)/vscript
 
 libm_la_SOURCES = libm-support/libm.c
 

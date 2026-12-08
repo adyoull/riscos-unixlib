@@ -280,6 +280,9 @@ __unixinit (void)
   debug_printf ("-- __unixinit: new process\n");
 #endif
 
+  /* 2026 (P69): clock () counts from here.  */
+  __ul_clock_base = __ul_clock_os ();
+
   /* Calls to 'brk', 'sbrk' or 'malloc' can occur once the call
      to '__resource_initialise' has completed.  */
   __resource_initialise (__u);

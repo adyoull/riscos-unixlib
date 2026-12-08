@@ -46,8 +46,8 @@ pthread_cond_wait (pthread_cond_t *cond, pthread_mutex_t *mutex)
 }
 
 /* 2026: turn ABSTIME, an absolute time on the condition variable's clock
-   CLOCK_ID, into a deadline on clock (), which the scheduler compares
-   (pthread/context.c).  The old code took ABSTIME minus time (), which has
+   CLOCK_ID, into a deadline on __ul_clock_os () (clock () before P69),
+   which the scheduler compares (pthread/context.c).  The old code took ABSTIME minus time (), which has
    a resolution of one second, so every wait overran by up to a second; for
    a CLOCK_MONOTONIC condition variable it added clock () to a time that was
    already absolute.  Both clocks have centisecond resolution or better, so
@@ -88,7 +88,7 @@ cond_deadline (clockid_t clock_id, const struct timespec *abstime,
   else
     cs = (long) secs * 100 + (nsecs + 9999999) / 10000000;
 
-  *deadline = (clock_t) ((unsigned long) clock () + (unsigned long) cs);
+  *deadline = (clock_t) ((unsigned long) __ul_clock_os () + (unsigned long) cs);
   return 0;
 }
 

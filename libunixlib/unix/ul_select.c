@@ -188,7 +188,7 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
             return __set_errno (EINVAL);
 
           /* OK, so we can't cope with anything more than roughly 248.55 days!  */
-          now = clock ();
+          now = __ul_clock_os ();
 	  end = now + timeout->tv_sec * 100 + (timeout->tv_usec + 9999) / 10000;
         }
     }
@@ -374,7 +374,7 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
       if (timeout)
 	{
 	  /* Difference will always be < 2^31  */
-	  unsigned int t_now = clock ();
+	  unsigned int t_now = __ul_clock_os ();
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 	  last_clock = t_now;
 #endif
@@ -470,7 +470,7 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
 
   if (timeout && !zerotime)
     {
-      now = clock () - now;
+      now = __ul_clock_os () - now;
 
       struct timeval poll;
       poll.tv_sec = now / 100;

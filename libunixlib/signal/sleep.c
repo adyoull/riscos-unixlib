@@ -28,6 +28,7 @@
 #include <unistd.h>
 #include <errno.h>
 
+#include <internal/os.h>
 #include <internal/unix.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -92,8 +93,8 @@ sleep_int (clock_t clockticks)
      WIMP program.  */
   if (__get_taskhandle () != 0)
     {
-      before = clock () + clockticks;
-      while (clock () < before)
+      before = __ul_clock_os () + clockticks;
+      while (__ul_clock_os () < before)
 	safe_yield ();
       return 0;
     }
@@ -110,7 +111,7 @@ sleep_int (clock_t clockticks)
   if (sigaction (SIGALRM, &act, &oact))
     return clockticks;
 
-  before = clock ();
+  before = __ul_clock_os ();
   remaining = (ualarm ((useconds_t) clockticks * USECS_PER_CLOCK, 0)
 	       / USECS_PER_CLOCK);
 
@@ -134,7 +135,7 @@ sleep_int (clock_t clockticks)
 #ifdef DEBUG
       debug_printf ("-- sleep: Alarm has gone off. Continuing with execution\n");
 #endif
-      after = clock ();
+      after = __ul_clock_os ();
     }
   else
     {
@@ -148,7 +149,7 @@ sleep_int (clock_t clockticks)
 #ifdef DEBUG
       debug_printf ("-- sleep: Alarm has gone off. Continuing with execution\n");
 #endif
-      after = clock ();
+      after = __ul_clock_os ();
 
       /* Restore the old signal action state.  */
       sigaction (SIGALRM, &oact, (struct sigaction *) NULL);

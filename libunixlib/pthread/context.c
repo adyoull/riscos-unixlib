@@ -368,7 +368,7 @@ __pthread_context_switch (void)
              condtimeout, wrong across the wrap and for deadlines past
              2^31 cs).  */
           if (locked
-	      && ((int) ((unsigned long) clock ()
+	      && ((int) ((unsigned long) __ul_clock_os ()
 			 - (unsigned long) __pthread_running_thread->condtimeout) > 0
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 		  /* P20: a deadline to the microsecond, with MWC.  */

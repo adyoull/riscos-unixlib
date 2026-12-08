@@ -665,7 +665,7 @@ __ttyiraw (const struct __unixlib_fd *file_desc, void *buf, int nbyte,
   const tcflag_t lflag = tty->t->c_lflag;
   const cc_t * const cc = tty->t->c_cc;
   unsigned int vm, vt;
-  clock_t start = clock();
+  clock_t start = __ul_clock_os ();
   int first = 1;
 
 #define F_NSCAN		000001
@@ -691,7 +691,7 @@ __ttyiraw (const struct __unixlib_fd *file_desc, void *buf, int nbyte,
       if (first)
         first = 0;
       else
-        if (vt && clock() > start + vt) return i;
+        if (vt && __ul_clock_os () > start + vt) return i;
 
       if (tty->lookahead >= 0)
 	{
@@ -746,7 +746,7 @@ __ttyiraw (const struct __unixlib_fd *file_desc, void *buf, int nbyte,
 	}
       __ttyecho (tty, c, oflag, lflag);
       ttybuf[i++] = c;
-      start = clock();
+      start = __ul_clock_os ();
     }
 
   return i;

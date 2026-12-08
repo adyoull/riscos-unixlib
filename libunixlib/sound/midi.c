@@ -186,7 +186,7 @@ __midiwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
     case MIDI_SYNTH:
       {
 	int done = 0, n;
-	clock_t since = clock ();
+	clock_t since = __ul_clock_os ();
 	while (done < nbyte)
 	  {
 	    err = _swix (swi_write, _INR(0,2) | _OUT(0), synth_handle,
@@ -196,7 +196,7 @@ __midiwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
 	    if (n > 0)
 	      {
 		done += n;
-		since = clock ();
+		since = __ul_clock_os ();
 		continue;
 	      }
 	    /* The module is full.  Some bytes written: a short write.
@@ -207,7 +207,7 @@ __midiwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
 	      break;
 	    if (fd->fflag & O_NONBLOCK)
 	      return __set_errno (EAGAIN);
-	    if (clock () - since > 200)
+	    if (__ul_clock_os () - since > 200)
 	      return __set_errno (EIO);
 	    midi_yield ();
 	  }

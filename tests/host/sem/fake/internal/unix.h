@@ -9,3 +9,6 @@ struct ul_global
 };
 extern struct ul_global __ul_global;
 static inline int __set_errno (int val) { errno = val; return -1; }
+/* (P69) The library's own centisecond clock (clock () as it was).  */
+extern clock_t __ul_clock_os (void);
+

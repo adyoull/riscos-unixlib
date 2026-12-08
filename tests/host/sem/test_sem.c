@@ -24,6 +24,7 @@ static int ints_off, yields, cancel_checks;
 static int in_switcher, fatal_yields;
 
 clock_t clock (void) { return now_cs; }
+clock_t __ul_clock_os (void) { return now_cs; }
 
 int
 clock_gettime (clockid_t id, struct timespec *tp)

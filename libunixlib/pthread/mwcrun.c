@@ -1201,9 +1201,9 @@ __pthread_cond_timeout (pthread_t thread)
 
 /* Wait, with nothing held, until the calling thread's state (set to a
    waiting state with the hold taken) is changed by whoever wakes it, or
-   for STATE_COND_TIMED_WAIT until condtimeout (a clock () value).  On
-   core 0, a yield: the switcher runs this thread again only once it's
-   runnable.  */
+   for STATE_COND_TIMED_WAIT until condtimeout (an __ul_clock_os ()
+   value, P69).  On core 0, a yield: the switcher runs this thread again
+   only once it's runnable.  */
 void
 __pthread_block (void)
 {

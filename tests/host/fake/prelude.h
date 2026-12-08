@@ -17,5 +17,8 @@ void __pthread_enable_ints (void);
 void __pthread_disable_ints (void);
 int __pthread_held_wait (int);
 #define clock fake_clock
+/* (P69) The library's own timing reads __ul_clock_os (), clock () as it
+   was: the same fake clock here.  */
+#define __ul_clock_os fake_clock
 #define getenv fake_getenv
 #define getpid fake_getpid

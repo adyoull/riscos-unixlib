@@ -721,6 +721,13 @@ extern int remove (const char *__filename) __THROW;
    it returns -1.  */
 extern int rename (const char *__oldname, const char *__newname) __THROW;
 
+#if !defined __TARGET_SCL__ \
+    && (defined __USE_ATFILE || defined __USE_XOPEN2K8)
+/* 2026 (P70): rename, at OLDDIRFD and NEWDIRFD (see <fcntl.h>).  */
+extern int renameat (int __olddirfd, const char *__oldname,
+		     int __newdirfd, const char *__newname) __THROW;
+#endif
+
 /* Create a temporary binary file for updade mode, as if calling
    fopen with mode "wb+".  The file is deleted automatically when
    it is closed or when the program terminates.
