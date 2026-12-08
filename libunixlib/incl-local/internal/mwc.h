@@ -130,6 +130,14 @@ extern void __ul_bkl_untry_core0 (void);
 #include <stdint.h>
 #include <time.h>
 extern int __ul_mwc_monotonic_ns (uint64_t *ns);
+/* 2026 (P72): the counter read on core 0 (MWC 0.41, level 12, allows
+   it); 0 if core 0 may not read it.  */
+extern int __ul_mwc_core0_counter (uint64_t *ticks);
+extern uint64_t __ul_mwc_ticks_ns (uint64_t ticks);
+/* time/clk_gettime.c: core 0's CLOCK_MONOTONIC anchor (a counter value
+   and its time in ns), made on the first read; 0 if core 0 doesn't read
+   the counter.  */
+extern int __ul_monotonic_anchor (uint64_t *ticks, uint64_t *ns);
 extern int __ul_mwc_clock (clock_t *cs);
 extern int __ul_mwc_sleep_ns (uint64_t ns);
 /* 2026 (P47): the time of day in ns since 1970 on an aux thread, from an

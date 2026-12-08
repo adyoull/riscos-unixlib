@@ -24,6 +24,7 @@ VERSION {
      __ul_at_path;
      __ul_utimens;
      __ul_mem_pages;
+     __ul_monotonic_anchor;
      __ul_mmap_files_exit;
      __ul_malloc_stats_exit;
      __ul_upcall6_*;

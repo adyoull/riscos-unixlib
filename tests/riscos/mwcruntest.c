@@ -54,6 +54,9 @@
      bigleak   (P37) a 20 MB block not freed before exit; then run
                bigcount: none of this program's Block areas are left.
      tcache0   (P62) the same with threads on this core.
+     clock0    (P72) CLOCK_MONOTONIC on core 0: the cost of a read; 500 ms
+               of it against clock (); main and a worker read in turn
+               20,000 times each, never going backwards.
      spinlock  (P68) pthread_spin_lock from 3 aux threads and 2 threads
                on this core, 200,000 increments each: the total is exact.
      mallocs0  (P62) 1,000,000 free/malloc pairs (64 live; 16-512 bytes,
@@ -1677,6 +1680,82 @@ time_pairs (int where, int big, long *bad)
   return (now_ns () - t0) / 1000000;
 }
 
+/* ---- (P72) core 0 reads the counter for CLOCK_MONOTONIC ------------- */
+
+static volatile int pp_turn;		/* 0: main's turn, 1: the worker's */
+static volatile long long pp_last;
+static volatile int pp_back, pp_rounds;
+
+static long long
+mono_ns (void)
+{
+  struct timespec t;
+  clock_gettime (CLOCK_MONOTONIC, &t);
+  return (long long) t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
+static void *
+pp_worker (void *arg)
+{
+  (void) arg;
+  for (int i = 0; i < pp_rounds; i++)
+    {
+      while (__atomic_load_n (&pp_turn, __ATOMIC_ACQUIRE) != 1)
+	;
+      long long t = mono_ns ();
+      if (t < pp_last)
+	pp_back++;
+      pp_last = t;
+      __atomic_store_n (&pp_turn, 0, __ATOMIC_RELEASE);
+    }
+  return NULL;
+}
+
+static int
+clock0_mode (void)
+{
+  long long t0 = mono_ns ();	/* (looks for MWC, and anchors) */
+  printf ("clock0: MWC interface level %u\n", __ul_mwc.level);
+  long long a = mono_ns ();
+  for (int i = 0; i < 100000; i++)
+    (void) mono_ns ();
+  long long b = mono_ns ();
+  printf ("clock0: CLOCK_MONOTONIC on core 0: %lld ns a read\n", (b - a) / 100000);
+
+  /* Against clock () over 500 ms (a core-0 busy wait).  */
+  clock_t c1 = clock ();
+  a = mono_ns ();
+  while (mono_ns () - a < 500000000LL)
+    ;
+  clock_t c2 = clock ();
+  printf ("clock0: 500 ms of CLOCK_MONOTONIC, clock () moved %ld cs\n",
+	  (long) (c2 - c1));
+  int bad = c2 - c1 < 49 || c2 - c1 > 51;
+
+  /* Never backwards between the cores: main and a worker read in turn.  */
+  pthread_t t;
+  pp_rounds = 20000;
+  pp_last = mono_ns ();
+  make (&t, pp_worker, NULL);
+  for (int i = 0; i < pp_rounds; i++)
+    {
+      long long x = mono_ns ();
+      if (x < pp_last)
+	pp_back++;
+      pp_last = x;
+      __atomic_store_n (&pp_turn, 1, __ATOMIC_RELEASE);
+      while (__atomic_load_n (&pp_turn, __ATOMIC_ACQUIRE) != 0)
+	;
+    }
+  pthread_join (t, NULL);
+  long long x = mono_ns ();
+  printf ("clock0: %d reads in turn on core 0 and another core: %d went"
+	  " backwards\n", 2 * pp_rounds, pp_back);
+  bad += pp_back != 0 || x < pp_last || x < t0;
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
 /* ---- (P68) spin locks across cores ----------------------------------- */
 
 static pthread_spinlock_t sp_lock;
@@ -2024,6 +2103,8 @@ main (int argc, char **argv)
     return mallocs0_mode ();
   if (strcmp (mode, "spinlock") == 0)
     return spinlock_mode ();
+  if (strcmp (mode, "clock0") == 0)
+    return clock0_mode ();
   if (strcmp (mode, "bigblock") == 0)
     return bigblock_mode ();
   if (strcmp (mode, "bigoff") == 0)

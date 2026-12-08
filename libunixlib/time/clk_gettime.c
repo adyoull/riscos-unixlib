@@ -157,11 +157,44 @@ __ul_monotonic_res_ns (void)
     }
 }
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P72): core 0's anchor when it reads MWC's counter (MWC 0.41,
+   interface level 12): the counter value at the first read, and the
+   time the HAL way gave then.  Later reads are that time plus the
+   counter's movement: no SWI.  Multicore (8 Dec): sysbench's memory test
+   on a core-0 thread spent most of its time in clock_gettime, two SWIs a
+   read.  Aux threads take this same anchor (pthread/mwcrun.c), so both
+   cores give the same time for the same counter value.  Set once, on
+   core 0, with the switcher held off.  */
+static int c0_anchored;
+static uint64_t c0_anchor_cnt, c0_anchor_ns;
+uint64_t __ul_monotonic_ns (void);
+
+int
+__ul_monotonic_anchor (uint64_t *ticks, uint64_t *ns)
+{
+  uint64_t c;
+  if (!__ul_mwc_core0_counter (&c))
+    return 0;
+  if (!c0_anchored)
+    (void) __ul_monotonic_ns ();	/* makes the anchor */
+  if (!c0_anchored)
+    return 0;
+  *ticks = c0_anchor_cnt;
+  *ns = c0_anchor_ns;
+  return 1;
+}
+#endif
+
 /* The monotonic time as seconds and nanoseconds, never going backwards.  */
 static void
 monotonic_now (unsigned int *sec_out, unsigned int *nsec_out)
 {
   unsigned int cs1, cs2, cnt = 0, sec, nsec;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  uint64_t c0_cnt;
+  int c0_anchor_now = 0;
+#endif
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   /* 2026 (P17): on another core, the counter mapped to this clock when
@@ -173,6 +206,20 @@ monotonic_now (unsigned int *sec_out, unsigned int *nsec_out)
       *sec_out = (unsigned int) (ns / 1000000000u);
       *nsec_out = (unsigned int) (ns % 1000000000u);
       return;
+    }
+  /* (P72) Core 0, with MWC 0.41: from the anchor.  The first read makes
+     the anchor from the time the usual way, below.  */
+  if (__ul_mwc_core0_counter (&c0_cnt))
+    {
+      if (c0_anchored)
+	{
+	  ns = c0_anchor_ns + __ul_mwc_ticks_ns (c0_cnt > c0_anchor_cnt
+						 ? c0_cnt - c0_anchor_cnt : 0);
+	  *sec_out = (unsigned int) (ns / 1000000000u);
+	  *nsec_out = (unsigned int) (ns % 1000000000u);
+	  return;
+	}
+      c0_anchor_now = 1;
     }
 #endif
 
@@ -258,6 +305,17 @@ monotonic_now (unsigned int *sec_out, unsigned int *nsec_out)
     }
   hr_last_sec = sec;
   hr_last_nsec = nsec;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* (P72) The counter was read before the time: the anchor's time is a
+     moment late, never early, so the clock still never goes back.  */
+  if (c0_anchor_now && !c0_anchored)
+    {
+      c0_anchor_cnt = c0_cnt;
+      c0_anchor_ns = (uint64_t) sec * 1000000000u + nsec;
+      __asm__ volatile ("" ::: "memory");
+      c0_anchored = 1;
+    }
+#endif
   HR_UNLOCK ();
   *sec_out = sec;
   *nsec_out = nsec;

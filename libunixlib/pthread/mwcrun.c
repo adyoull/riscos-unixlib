@@ -304,13 +304,50 @@ read_counter (void)
 
 static pthread_t aux_self (void);
 
+/* 2026 (P72): whether core 0 may read the counter in user mode too:
+   MWC 0.41 (interface level 12) allows it from when it loads (Multicore,
+   8 Dec); earlier MWCs don't, and the read traps.  0 not yet known, 1
+   yes, -1 no.  MWC is looked for here if it hasn't been yet (one SWI,
+   once), so a program that never makes a thread on another core still
+   gets the cheap clock.  */
+static int c0_counter;
+static uint64_t ticks_to_ns (uint64_t d);
+
+int
+__ul_mwc_core0_counter (uint64_t *ticks)
+{
+  int s = c0_counter;
+  if (s == 0)
+    {
+      if (!__ul_mwc.asked)
+	__ul_mwc_detect ("MWC_Info");
+      s = (__ul_mwc.present && __ul_mwc.level >= 12
+	   && __ul_mwc.freq >= 4000000u) ? 1 : -1;
+      c0_counter = s;
+    }
+  if (s < 0)
+    return 0;
+  *ticks = read_counter ();
+  return 1;
+}
+
+/* Counter ticks as nanoseconds (for time/clk_gettime.c).  */
+uint64_t
+__ul_mwc_ticks_ns (uint64_t ticks)
+{
+  return ticks_to_ns (ticks);
+}
+
 /* The counter on either core (P20): read directly on a worker, with
-   MWC_ReadCounter on core 0.  */
+   MWC_ReadCounter on core 0 (P72: directly there too, from MWC 0.41).  */
 static uint64_t
 now_ticks (void)
 {
+  uint64_t c;
   if (aux_self ())
     return read_counter ();
+  if (__ul_mwc_core0_counter (&c))
+    return c;
   uint32_t lo, hi;
   if (_swix (MWC_SWI (MWC_ReadCounter), _OUTR(0,1), &lo, &hi) != NULL)
     return 0;
@@ -1812,6 +1849,16 @@ __ul_mwc_activate (void)
   rt.mono0 = __ul_monotonic_ns ();
   rt.cnt0_lo = lo;
   rt.cnt0_hi = hi;
+  /* 2026 (P72): when core 0 reads the counter for CLOCK_MONOTONIC too,
+     the aux threads take core 0's own anchor, so both cores compute the
+     same time from the same counter value.  */
+  uint64_t a_cnt, a_ns;
+  if (__ul_monotonic_anchor (&a_cnt, &a_ns))
+    {
+      rt.mono0 = a_ns;
+      rt.cnt0_lo = (uint32_t) a_cnt;
+      rt.cnt0_hi = (uint32_t) (a_cnt >> 32);
+    }
 
   /* The idle thread: an ordinary core-0 thread, not counted as running
      (so the program still ends when its own threads have).  */
