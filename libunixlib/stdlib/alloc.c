@@ -4233,16 +4233,34 @@ __ul_tcache_stats (unsigned int *out)
    is switched away and back is still the running thread, so reading
    __pthread_running_thread and then using its cache is safe without the
    lock.  *Set UnixLib$MallocCache 0 turns the caches off, as before.  */
+/* The switcher's own variable: __pthread_running_thread is a macro here
+   that reads the MWC register again (incl-local/pthread.h).  */
+extern pthread_t tc_core0_running __asm__ ("__pthread_running_thread");
+
+/* 2026 (P63): the register is read once and an aux thread's answer comes
+   first, in a straight line.  As P62 had it, an aux thread took two extra
+   branches and a core-0 thread read the register twice (the second time
+   through __pthread_running_thread's macro); Strada measured a worker's
+   pairs 10-18% slower than before P62.  */
 static __inline pthread_t
 tc_thread (void)
 {
-  if (__ul_mwc_tpreg >= 0)
+  int reg = __ul_mwc_tpreg;
+  if (__builtin_expect (reg > 0, 1))
     {
-      pthread_t t = __ul_mwc_thread ();
-      if (t != NULL)
+      pthread_t t;
+      __asm__ volatile ("mrc p15, 0, %0, c13, c0, 2" : "=r" (t)); /* TPIDRURW */
+      if (__builtin_expect (t != NULL, 1))
 	return t;		/* an aux thread */
     }
-  return __pthread_running_thread;	/* (P62) on core 0; NULL early on */
+  else if (reg == 0)
+    {
+      pthread_t t;
+      __asm__ volatile ("mrc p15, 0, %0, c13, c0, 3" : "=r" (t)); /* TPIDRURO */
+      if (t != NULL)
+	return t;
+    }
+  return tc_core0_running;	/* (P62) on core 0; NULL early on */
 }
 
 /* The size a malloc of BYTES takes from, or -1; *REQ is the request to
