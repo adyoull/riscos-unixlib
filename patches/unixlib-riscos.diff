@@ -1052,10 +1052,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..4c26a50
+index 0000000..ff2a433
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,195 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -1188,6 +1188,14 @@ index 0000000..4c26a50
 +#include <stdint.h>
 +#include <time.h>
 +extern int __ul_mwc_monotonic_ns (uint64_t *ns);
++/* 2026 (P72): the counter read on core 0 (MWC 0.41, level 12, allows
++   it); 0 if core 0 may not read it.  */
++extern int __ul_mwc_core0_counter (uint64_t *ticks);
++extern uint64_t __ul_mwc_ticks_ns (uint64_t ticks);
++/* time/clk_gettime.c: core 0's CLOCK_MONOTONIC anchor (a counter value
++   and its time in ns), made on the first read; 0 if core 0 doesn't read
++   the counter.  */
++extern int __ul_monotonic_anchor (uint64_t *ticks, uint64_t *ns);
 +extern int __ul_mwc_clock (clock_t *cs);
 +extern int __ul_mwc_sleep_ns (uint64_t ns);
 +/* 2026 (P47): the time of day in ns since 1970 on an aux thread, from an
@@ -2836,6 +2844,21 @@ index 95403c9..f1c161e 100644
 +
  /* Create and open FILE, with mode MODE.  This takes an `int' MODE
     argument because that is what `mode_t' will be widened to.
+ 
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/features.h b/gcc4/recipe/files/gcc/libunixlib/include/features.h
+index 1455b68..b528c7e 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/features.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/features.h
+@@ -453,6 +453,10 @@ extern int __dynamic_da_max_size __attribute__ ((__weak__));
+ 
+ /* When defined, gives the size of the initial stack chunk in bytes.
+    If undefined, UnixLib defaults to 4096 (4KB).
++   2026 (P73): for ARM EABI (no stack chunks), the size of the main
++   thread's stack, rounded up to whole pages: at least 1MB (also the
++   default), at most 256MB; only address space until it is used.
++   e.g. int __stack_size = 16 << 20;
+    Note: this is a weak symbol.  */
+ extern int __stack_size __attribute__ ((__weak__));
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/limits.h b/gcc4/recipe/files/gcc/libunixlib/include/limits.h
 index 898d16e..ca57fdb 100644
@@ -7229,10 +7252,10 @@ index 0000000..f5b1692
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..4762cba
+index 0000000..f789dce
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2114 @@
+@@ -0,0 +1,2161 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -7539,13 +7562,50 @@ index 0000000..4762cba
 +
 +static pthread_t aux_self (void);
 +
++/* 2026 (P72): whether core 0 may read the counter in user mode too:
++   MWC 0.41 (interface level 12) allows it from when it loads (Multicore,
++   8 Dec); earlier MWCs don't, and the read traps.  0 not yet known, 1
++   yes, -1 no.  MWC is looked for here if it hasn't been yet (one SWI,
++   once), so a program that never makes a thread on another core still
++   gets the cheap clock.  */
++static int c0_counter;
++static uint64_t ticks_to_ns (uint64_t d);
++
++int
++__ul_mwc_core0_counter (uint64_t *ticks)
++{
++  int s = c0_counter;
++  if (s == 0)
++    {
++      if (!__ul_mwc.asked)
++	__ul_mwc_detect ("MWC_Info");
++      s = (__ul_mwc.present && __ul_mwc.level >= 12
++	   && __ul_mwc.freq >= 4000000u) ? 1 : -1;
++      c0_counter = s;
++    }
++  if (s < 0)
++    return 0;
++  *ticks = read_counter ();
++  return 1;
++}
++
++/* Counter ticks as nanoseconds (for time/clk_gettime.c).  */
++uint64_t
++__ul_mwc_ticks_ns (uint64_t ticks)
++{
++  return ticks_to_ns (ticks);
++}
++
 +/* The counter on either core (P20): read directly on a worker, with
-+   MWC_ReadCounter on core 0.  */
++   MWC_ReadCounter on core 0 (P72: directly there too, from MWC 0.41).  */
 +static uint64_t
 +now_ticks (void)
 +{
++  uint64_t c;
 +  if (aux_self ())
 +    return read_counter ();
++  if (__ul_mwc_core0_counter (&c))
++    return c;
 +  uint32_t lo, hi;
 +  if (_swix (MWC_SWI (MWC_ReadCounter), _OUTR(0,1), &lo, &hi) != NULL)
 +    return 0;
@@ -9047,6 +9107,16 @@ index 0000000..4762cba
 +  rt.mono0 = __ul_monotonic_ns ();
 +  rt.cnt0_lo = lo;
 +  rt.cnt0_hi = hi;
++  /* 2026 (P72): when core 0 reads the counter for CLOCK_MONOTONIC too,
++     the aux threads take core 0's own anchor, so both cores compute the
++     same time from the same counter value.  */
++  uint64_t a_cnt, a_ns;
++  if (__ul_monotonic_anchor (&a_cnt, &a_ns))
++    {
++      rt.mono0 = a_ns;
++      rt.cnt0_lo = (uint32_t) a_cnt;
++      rt.cnt0_hi = (uint32_t) (a_cnt >> 32);
++    }
 +
 +  /* The idle thread: an ordinary core-0 thread, not counted as running
 +     (so the program still ends when its own threads have).  */
@@ -17724,7 +17794,7 @@ index 57eab3f..eb6392f 100644
  #ifndef __SOFTFP__
  	@ Restore floating point registers
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/_syslib.s b/gcc4/recipe/files/gcc/libunixlib/sys/_syslib.s
-index 3f7c274..ac52a79 100644
+index 3f7c274..d01e8e6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/_syslib.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/_syslib.s
 @@ -45,6 +45,9 @@
@@ -17818,7 +17888,21 @@ index 3f7c274..ac52a79 100644
  	@ Obtain the application space limit.  Note that this is different
  	@ to the permitted RAM limit returned by OS_GetEnv, i.e. MEM_APPSPACE_HIMEM
  	MOV	a1, #14
-@@ -219,6 +282,7 @@ __main:
+@@ -211,31 +274,61 @@ __main:
+ 	STR	a2, [a1, #CHUNK_MAGIC]
+ 	STR	v1, [a1, #CHUNK_SIZE]
+ #else
++	@ 2026 (P73): 64KB (16 pages) and a guard page.  With 4KB the default
++	@ action's register dump and backtrace (stdio) could run off the end
++	@ after a stack overflow, which then showed as "recursion of signal
++	@ SIGSEGV" and thousands of lines (the GNU Octave port, 8 Dec).
+ 	MOV	a1, #ARMEABISUPPORT_STACKOP_ALLOC
+-	MOV	a2, #1			@ 4KB (1 page) signal handler stack
+-	MOV	a3, #0			@ No stack guard for the signal handler stack
++	MOV	a2, #16			@ 64KB (16 pages) signal handler stack
++	MOV	a3, #1			@ 1 Stack guard page
+ 	LDR	a4, ___program_name
+  PICEQ "LDR	a4, [v4, a4]"
  	TEQ	a4, #0
  	LDRNE	a4, [a4, #0]
  	SWI	XARMEABISupport_StackOp
@@ -17826,16 +17910,52 @@ index 3f7c274..ac52a79 100644
  	TEQ	a3, #0
  	MOVEQ	a1, #ERR_NO_STACK
  	BEQ	__exit_with_error_num	@ Failed to allocate stack, exit.
-@@ -233,6 +297,8 @@ __main:
+ 
+ 	STR	a3, [ip, #GBL_SIGNALHANDLER_SP]
+ 
++	@ 2026 (P73): the main stack is __stack_size bytes when the program
++	@ defines it (rounded up to pages; at least 1MB, at most 256MB), else
++	@ 1MB as before.  It only takes address space: ARMEABISupport maps
++	@ its pages as they are first touched.  Asked for by the GNU Octave
++	@ port (8 Dec): its evaluator recurses deeply and 1MB ran out (Linux
++	@ gives 8MB).  If a bigger stack can't be had, 1MB is tried.
++	LDR	v1, ___stack_size
++ PICEQ "LDR	v1, [v4, v1]"
++	TEQ	v1, #0
++	LDRNE	v1, [v1]
++	CMP	v1, #0x10000000		@ (unsigned: a negative size is too big)
++	MOVHI	v1, #0x10000000
++	ADD	v1, v1, #4096
++	SUB	v1, v1, #1
++	MOV	v1, v1, LSR #12		@ pages
++	CMP	v1, #256
++	MOVLO	v1, #256		@ at least 1MB (256 pages)
++main_stack_alloc:
+ 	MOV	a1, #ARMEABISUPPORT_STACKOP_ALLOC
+-	MOV	a2, #256		@ Allow for 1MB (256 pages) of stack
++	MOV	a2, v1
+ 	MOV	a3, #1			@ 1 Stack guard page
+ 	LDR	a4, ___program_name
+  PICEQ "LDR	a4, [v4, a4]"
  	TEQ	a4, #0
  	LDRNE	a4, [a4, #0]
  	SWI	XARMEABISupport_StackOp
 +	MOVVS	a3, #0			@ 2026 (R3): an error is a failure too,
 +					@ not a stack at the error block's address
  	MOVS	sp, a3
- 	MOVEQ	a1, #ERR_NO_STACK
- 	BEQ	__exit_with_error_num	@ Failed to allocate stack, exit.
-@@ -505,6 +571,13 @@ no_dynamic_area:
+-	MOVEQ	a1, #ERR_NO_STACK
+-	BEQ	__exit_with_error_num	@ Failed to allocate stack, exit.
++	BNE	main_stack_ok
++	CMP	v1, #256		@ (P73) a bigger one failed: try 1MB
++	MOVNE	v1, #256
++	BNE	main_stack_alloc
++	MOV	a1, #ERR_NO_STACK
++	B	__exit_with_error_num	@ Failed to allocate stack, exit.
++main_stack_ok:
+ 	LDR	a3, [fp, #MEM_APPSPACE_HIMEM]
+ 	SUB	a3, a3, #4
+ 	STR	a3, [fp, #MEM_STACK]	@ __ul_memory.stack = bottom of stack
+@@ -505,6 +598,13 @@ no_dynamic_area:
  #endif
  #endif
  
@@ -17849,7 +17969,7 @@ index 3f7c274..ac52a79 100644
  	@ We need to create this now so that we have its address to give to
  	@ the callback handler, but we can initialise it later.
  	MOV	a1, #6
-@@ -556,6 +629,12 @@ no_dynamic_area:
+@@ -556,6 +656,12 @@ no_dynamic_area:
  #endif
  #ifdef PIC
  	ORR	a4, a4, #SULPROC_STATUS_FLAG_IS_DYNAMIC
@@ -17862,7 +17982,7 @@ index 3f7c274..ac52a79 100644
  #endif
  	STR	a4, [v1, #SULPROC_STATUS]
  #endif
-@@ -621,6 +700,33 @@ no_dynamic_area:
+@@ -621,6 +727,33 @@ no_dynamic_area:
   PICEQ "LDR	a1, [v2, #CRT1_LIB_FINI]"
   PICEQ "TEQ	a1, #0"
   PICEQ "BLNE	atexit"
@@ -17896,7 +18016,7 @@ index 3f7c274..ac52a79 100644
  
  	@ --- Executable Initialisation ---
  	@ Call the program's _init function.
-@@ -630,7 +736,7 @@ no_dynamic_area:
+@@ -630,7 +763,7 @@ no_dynamic_area:
  
  #ifdef __ARM_EABI__
  	@ Call the program's .init_array functions.
@@ -17905,7 +18025,7 @@ index 3f7c274..ac52a79 100644
  	LDR	v1, [v2, #CRT1_INIT_ARRAY_START]
  	LDR	v3, [v2, #CRT1_INIT_ARRAY_END]
  	TEQ	v1, v3
-@@ -681,6 +787,11 @@ no_init_array:
+@@ -681,6 +814,11 @@ no_init_array:
  	WORD	__u			@ offset 24
  	WORD	environ			@ offset 28
  	WORD	crt1_data		@ offset 32
@@ -17917,7 +18037,7 @@ index 3f7c274..ac52a79 100644
  
  no_main_routine:
  	.asciz	"There is no main function"
-@@ -702,6 +813,9 @@ ___dynamic_no_da:
+@@ -702,6 +840,9 @@ ___dynamic_no_da:
  ___stack_size:
  	WORD	__stack_size
  	DECLARE_OBJECT ___stack_size
@@ -17927,7 +18047,7 @@ index 3f7c274..ac52a79 100644
  
  	@ Can only be used to report fatal errors under certain conditions.
  	@ Be sure that at this point the UnixLib environment handlers
-@@ -724,15 +838,28 @@ __exit_with_error_num:
+@@ -724,15 +865,28 @@ __exit_with_error_num:
  	@ exist, so we need to read the error table first. The errors themselves
  	@ are in the text section, so we're OK there.
   PICEQ "SWI	XSOM_DeregisterClient"
@@ -17956,7 +18076,7 @@ index 3f7c274..ac52a79 100644
  
  	@ Make sure there are no absolute addresses in shared library by
  	@ placing error_table in read/write segment and addressing via GOT.
-@@ -750,6 +877,13 @@ error_table:
+@@ -750,6 +904,13 @@ error_table:
  error_table_end:
  	DECLARE_OBJECT error_table
  
@@ -17970,7 +18090,7 @@ index 3f7c274..ac52a79 100644
  	.text
  
  error_no_callaswi:
-@@ -835,6 +969,7 @@ __dynamic_area_exit:
+@@ -835,6 +996,7 @@ __dynamic_area_exit:
   PICEQ "LDMFDNE	sp!, {v4, pc}"
  
  	BL	__munmap_all
@@ -17978,7 +18098,7 @@ index 3f7c274..ac52a79 100644
  
  	LDR	a2, .L1+4		@=__ul_global
   PICEQ "LDR	a2, [v4, a2]"
-@@ -954,6 +1089,7 @@ t06:
+@@ -954,6 +1116,7 @@ t06:
  
  #if PIC
  	.data
@@ -17986,7 +18106,7 @@ index 3f7c274..ac52a79 100644
  #endif
  
  	@ In the shared library, we can't have absolute addresses in the read only
-@@ -1134,7 +1270,7 @@ raise_sigstak:
+@@ -1134,7 +1297,7 @@ raise_sigstak:
  	MOV	a1, #0
  	MOV	a2, #SIGSTAK
  	BL	__unixlib_raise_signal
@@ -17995,7 +18115,7 @@ index 3f7c274..ac52a79 100644
  
  #if __UNIXLIB_EXTREMELY_PARANOID || __UNIXLIB_STACK_CHECK_MAGIC
  stack_corrupt_msg:
-@@ -1455,7 +1591,7 @@ __unixlib_fatal_got_msg:
+@@ -1455,7 +1618,7 @@ __unixlib_fatal_got_msg:
  	SWI	XOS_Write0
  	SWI	XOS_NewLine
  	MOV	a1, #1
@@ -18004,7 +18124,7 @@ index 3f7c274..ac52a79 100644
  	@ Should never return
  #ifdef __ARM_EABI__
  	LDMIA	sp!, {v1, fp, pc}
-@@ -1498,7 +1634,14 @@ crt1_data:
+@@ -1498,7 +1661,14 @@ crt1_data:
  	.space	4
  	DECLARE_OBJECT crt1_data
  
@@ -18019,7 +18139,7 @@ index 3f7c274..ac52a79 100644
  
  	.global	__dynamic_area_refcount
  __dynamic_area_refcount:
-@@ -1537,3 +1680,12 @@ __ul_memory:
+@@ -1537,3 +1707,12 @@ __ul_memory:
  	.word	0			@ appspace_limit	offset = 44
  	.word	0			@ old_himem		offset = 48
  	DECLARE_OBJECT __ul_memory
@@ -21478,10 +21598,10 @@ index 822f613..b322956 100644
  	  {
  	    res->tv_sec = 0;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c b/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
-index 9927105..73e4b9b 100644
+index 9927105..4d733f7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
-@@ -8,6 +8,269 @@
+@@ -8,6 +8,327 @@
  #include <internal/os.h>
  #include <internal/local.h>
  
@@ -21634,11 +21754,44 @@ index 9927105..73e4b9b 100644
 +    }
 +}
 +
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (P72): core 0's anchor when it reads MWC's counter (MWC 0.41,
++   interface level 12): the counter value at the first read, and the
++   time the HAL way gave then.  Later reads are that time plus the
++   counter's movement: no SWI.  Multicore (8 Dec): sysbench's memory test
++   on a core-0 thread spent most of its time in clock_gettime, two SWIs a
++   read.  Aux threads take this same anchor (pthread/mwcrun.c), so both
++   cores give the same time for the same counter value.  Set once, on
++   core 0, with the switcher held off.  */
++static int c0_anchored;
++static uint64_t c0_anchor_cnt, c0_anchor_ns;
++uint64_t __ul_monotonic_ns (void);
++
++int
++__ul_monotonic_anchor (uint64_t *ticks, uint64_t *ns)
++{
++  uint64_t c;
++  if (!__ul_mwc_core0_counter (&c))
++    return 0;
++  if (!c0_anchored)
++    (void) __ul_monotonic_ns ();	/* makes the anchor */
++  if (!c0_anchored)
++    return 0;
++  *ticks = c0_anchor_cnt;
++  *ns = c0_anchor_ns;
++  return 1;
++}
++#endif
++
 +/* The monotonic time as seconds and nanoseconds, never going backwards.  */
 +static void
 +monotonic_now (unsigned int *sec_out, unsigned int *nsec_out)
 +{
 +  unsigned int cs1, cs2, cnt = 0, sec, nsec;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  uint64_t c0_cnt;
++  int c0_anchor_now = 0;
++#endif
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  /* 2026 (P17): on another core, the counter mapped to this clock when
@@ -21650,6 +21803,20 @@ index 9927105..73e4b9b 100644
 +      *sec_out = (unsigned int) (ns / 1000000000u);
 +      *nsec_out = (unsigned int) (ns % 1000000000u);
 +      return;
++    }
++  /* (P72) Core 0, with MWC 0.41: from the anchor.  The first read makes
++     the anchor from the time the usual way, below.  */
++  if (__ul_mwc_core0_counter (&c0_cnt))
++    {
++      if (c0_anchored)
++	{
++	  ns = c0_anchor_ns + __ul_mwc_ticks_ns (c0_cnt > c0_anchor_cnt
++						 ? c0_cnt - c0_anchor_cnt : 0);
++	  *sec_out = (unsigned int) (ns / 1000000000u);
++	  *nsec_out = (unsigned int) (ns % 1000000000u);
++	  return;
++	}
++      c0_anchor_now = 1;
 +    }
 +#endif
 +
@@ -21735,6 +21902,17 @@ index 9927105..73e4b9b 100644
 +    }
 +  hr_last_sec = sec;
 +  hr_last_nsec = nsec;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* (P72) The counter was read before the time: the anchor's time is a
++     moment late, never early, so the clock still never goes back.  */
++  if (c0_anchor_now && !c0_anchored)
++    {
++      c0_anchor_cnt = c0_cnt;
++      c0_anchor_ns = (uint64_t) sec * 1000000000u + nsec;
++      __asm__ volatile ("" ::: "memory");
++      c0_anchored = 1;
++    }
++#endif
 +  HR_UNLOCK ();
 +  *sec_out = sec;
 +  *nsec_out = nsec;
@@ -21751,7 +21929,7 @@ index 9927105..73e4b9b 100644
  int
  clock_gettime (clockid_t clk_id, struct timespec *tp)
  {
-@@ -18,6 +281,20 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
+@@ -18,6 +339,20 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
      {
        case CLOCK_REALTIME:
          {
@@ -21772,7 +21950,7 @@ index 9927105..73e4b9b 100644
  	  unsigned int buf[2];
  	  buf[0] = 3;
  	  if (_kernel_osword (14, (int *)buf) < 0)
-@@ -39,11 +316,10 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
+@@ -39,11 +374,10 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
  
        case CLOCK_MONOTONIC:
  	{
@@ -24629,10 +24807,10 @@ index 0000000..06f0024
 +  return __ul_utimens (p, times);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..02641d3 100644
+index 606421f..9babf9c 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,41 @@ VERSION {
+@@ -5,6 +5,42 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
@@ -24655,6 +24833,7 @@ index 606421f..02641d3 100644
 +     __ul_at_path;
 +     __ul_utimens;
 +     __ul_mem_pages;
++     __ul_monotonic_anchor;
 +     __ul_mmap_files_exit;
 +     __ul_malloc_stats_exit;
 +     __ul_upcall6_*;
@@ -24674,7 +24853,7 @@ index 606421f..02641d3 100644
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +51,19 @@ VERSION {
+@@ -16,12 +52,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -24694,7 +24873,7 @@ index 606421f..02641d3 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +168,11 @@ VERSION {
+@@ -126,6 +169,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -24706,7 +24885,7 @@ index 606421f..02641d3 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +184,9 @@ VERSION {
+@@ -137,6 +185,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
