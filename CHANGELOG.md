@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc45 (2026-12-08, pre-release, tag v5.0.3.13-rc45)
+
+5.0.3.13-rc44 plus P69–P71, and GitHub's PR #4 (`.riscos-deps`: riscos-crossdev v1.14). libtool `-version-info` 17:0:12 (functions added). On the owner's Pi 4 with MWC 0.40 loaded, the full set gives the same results as rc44.
+
+- **`clock ()` counts from the program's start** (P69), and so do `getrusage`'s `ru_utime` and `times ()`. They counted from the machine's start. The library's own timing is unchanged.
+- **The `*at` functions** (P70): `openat`, `fstatat`, `faccessat`, `fchmodat`, `fchownat`, `mkdirat`, `unlinkat`, `renameat`, `readlinkat`, `symlinkat`, `utimensat`, `futimens`, with `AT_FDCWD` and the rest.
+- **`<sys/sysinfo.h>`** (P71): `sysinfo`, `get_nprocs`, `get_nprocs_conf`, `get_phys_pages`, `get_avphys_pages`.
+
 ## 5.0.3.13-rc44 (2026-12-08, pre-release, tag v5.0.3.13-rc44)
 
 5.0.3.13-rc43 plus P63–P68. libtool `-version-info` 16:0:11 (functions added). On the owner's Pi 4 with MWC 0.40 loaded, the full set gives the same results as rc43.

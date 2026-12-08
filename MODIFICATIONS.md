@@ -2560,6 +2560,45 @@ Our test didn't show Strada's 10–18% on rc43; P63 removes the extra work that 
 - **`tests/abi/check.sh` 11:** every new function declared and linked (`p68new.c`, with `-Werror=implicit-function-declaration`); a program with its own `mkostemp` still links (`p68own.c`).
 - **The full set** (K0, L9, L1, L0, L3, N0, P0) gives the same results as rc43.
 
+### P69. `clock ()` counts from the program's start (`time/clock.c`, `unix/unix.c`, and the library's own timing) - commit `1364f70`
+
+**Problem.** The GNU Octave port (8 Dec, its item 16). `clock ()` returned `OS_ReadMonotonicTime` as it is (or the same from the counter on another core), counting from the machine's start. `getrusage (RUSAGE_SELF)` puts `clock ()` into `ru_utime`, and `times ()` into `tms_utime`, so a program's "processor time" was the machine's uptime: Octave's `cputime` reported 72,113 s at start-up. C means `clock ()` as the processor time the program has used.
+
+**Change.**
+- **`clock ()` subtracts its value when the program started,** taken at the top of `__unixinit` (`__ul_clock_base`). RISC OS can't separate a program's processor time from the time it has been running, so it is that. Differences between two calls are as before.
+- **The library's own timing keeps the machine-based count,** now called `__ul_clock_os ()` (the old `clock ()`). Its users: the switcher's `condtimeout` (`pthread/context.c`, `upcall6.c`, `cond.c`, `sem.c`), MWC's centisecond anchor (`mwcrun.c`'s `clock_to_ticks` compares the two), `sleep`, `select`, the tty and sound drivers, and the centisecond `CLOCK_MONOTONIC` fallback. Their base doesn't change, so nothing that mixes their values with MWC's moves.
+- **`getrusage` and `times`** use `clock ()`, so they count from the start too.
+
+**Verification.** `attest` (new) on the Pi: `clock ()` is 0 at start (was about 7,695,200), `ru_utime` 0.000000 s; 30 cs over 300 ms of `CLOCK_MONOTONIC`. `mwcruntest timedms` (1 ms waits: 1005 us on core 0, 1216 us on another core; 50 ms: 50006 us) and `walltime` as before; the full set as rc44.
+
+### P70. The `*at` functions (`unix/atpath.c`, `unix/openat.c` and 12 more; `fcntl.h`, `sys/stat.h`, `unistd.h`, `stdio.h`) - commit `1364f70`
+
+**Problem.** Missing (Octave's item 14; Multicore's sysbench and 7-Zip builds, 8 Dec): `openat`, `fstatat`, `utimensat`, `futimens`, `AT_FDCWD` and the rest. gnulib replaced them; other programs failed to build.
+
+**Change.**
+- **New:** `openat` (and `openat64`), `fstatat` (and `__unixlib_fstatat64`, which `fstatat` and `fstatat64` go to with `_FILE_OFFSET_BITS=64` / `_LARGEFILE64_SOURCE`, as `stat` does), `faccessat`, `fchmodat`, `fchownat`, `mkdirat`, `unlinkat`, `renameat`, `readlinkat`, `symlinkat`, `utimensat`, `futimens`.
+- **Constants (glibc's values):** `AT_FDCWD`, `AT_SYMLINK_NOFOLLOW`, `AT_REMOVEDIR`, `AT_EACCESS`, `AT_SYMLINK_FOLLOW` in `<fcntl.h>`; `UTIME_NOW`, `UTIME_OMIT` in `<sys/stat.h>`. Declared for `__USE_ATFILE` or `__USE_XOPEN2K8`, not for SCL.
+- **`DIRFD`:** `AT_FDCWD`, or a directory opened with `open ()` (UnixLib keeps its canonical name, as `fchdir` uses). That name, made a Unix path with `__unixify_std`, is joined to a relative `PATH` and the plain function called. A `PATH` that is absolute (`/`, or a RISC OS path: a filing system or path variable, `$`, `<`, `%`, `&`, `@`, `\`, `^`) ignores `DIRFD`. `EBADF` for a bad `DIRFD`, `ENOTDIR` for a file's descriptor, `ENOENT` for `""`.
+- **Times:** RISC OS keeps one time, the modification time, to the centisecond. `utimensat` and `futimens` set it from `TIMES[1]`; `UTIME_OMIT` there leaves it (once the file is known to exist); `UTIME_NOW` or `TIMES` NULL sets it to now; a bad `tv_nsec` is `EINVAL`. `futimens` takes a RISC OS file's or directory's descriptor (its canonical name).
+- **Flags:** `fstatat`'s `AT_SYMLINK_NOFOLLOW` is `lstat`; `unlinkat`'s `AT_REMOVEDIR` is `rmdir`; `faccessat`'s `AT_EACCESS` makes no difference (one user); `fchmodat` with `AT_SYMLINK_NOFOLLOW` is `EOPNOTSUPP` (as glibc on Linux); other flags `EINVAL`.
+- **One function to a file,** so a program with gnulib's copy of one still links.
+
+**Not done:** `fdopendir` (UnixLib's directory descriptor and `DIR` would both own the same stream), `linkat` (`link` is a stub), `mknodat`, `mkfifoat`.
+
+**Verification.** `attest` on the Pi (45 checks in all, 0 wrong). On a directory opened with `open ()`: `openat` (`O_CREAT`), `fstatat` (and `AT_SYMLINK_NOFOLLOW`), `faccessat`, `fchmodat` (0444 then not writable), `mkdirat`, `renameat`, `openat` of a path below and of a subdirectory used as `DIRFD`, `readlinkat` (`EINVAL` on a plain file), `utimensat` (a set time read back by `stat`, `UTIME_OMIT`, `UTIME_NOW`, bad `tv_nsec`), `futimens` (a file and the directory), `ENOTDIR`, `EBADF`, an absolute path with a bad `DIRFD`, `AT_FDCWD`, `""`, `unlinkat` (and `AT_REMOVEDIR`). `tests/abi/check.sh` 12: declared and linked; glibc's values; the LFS redirects.
+
+### P71. `<sys/sysinfo.h>` (`unix/sysinfo.c`, `getnprocs.c`, `getphyspages.c`) - commit `1364f70`
+
+**Problem.** Multicore (8 Dec): no `<sys/sysinfo.h>` / `sysinfo ()` for sysbench and 7-Zip.
+
+**Change.** As glibc: `struct sysinfo` (glibc's 32-bit layout, 64 bytes), `sysinfo ()`, `get_nprocs ()`, `get_nprocs_conf ()`, `get_phys_pages ()`, `get_avphys_pages ()`.
+- **Memory** in pages (`mem_unit` the page size): RAM from `OS_ReadMemMapInfo`, free from the free pool (dynamic area 6).
+- **`uptime`:** seconds since the machine started.
+- **Loads, shared, buffer, swap and high memory:** 0. `procs` is 1.
+- **`get_nprocs`:** `sysconf (_SC_NPROCESSORS_ONLN)`, so 1 until the program opts in to MWC.
+
+**Verification.** `attest` on the Pi 4: uptime 76,952 s, 490,240 pages of 4096 bytes, 451,770 free; `get_phys_pages` agrees; `sizeof (struct sysinfo)` 64.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
