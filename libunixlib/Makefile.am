@@ -680,6 +680,7 @@ pthread_src = \
 	pthread/schedparam.c \
 	pthread/self.c \
 	pthread/sem.c \
+	pthread/spin.c \
 	pthread/testcancel.c \
 	pthread/ticker.c \
 	pthread/upcall6.c \
@@ -697,6 +698,7 @@ pwd_src = \
 	pwd/fgetpwent.c \
 	pwd/fgetpwentr.c \
 	pwd/getlogin.c \
+	pwd/getlogin_r.c \
 	pwd/getpw.c \
 	pwd/getpwent.c \
 	pwd/getpwnam.c \
@@ -904,6 +906,18 @@ stdio_src = \
 	stdio/flsbuf.c \
 	stdio/ul_fopen.c \
 	stdio/fpurge.c \
+	stdio/fbufsize.c \
+	stdio/freading.c \
+	stdio/fwriting.c \
+	stdio/freadable.c \
+	stdio/fwritable.c \
+	stdio/flbf.c \
+	stdio/fpending.c \
+	stdio/flushlbf.c \
+	stdio/fsetlocking.c \
+	stdio/freadahead.c \
+	stdio/freadptr.c \
+	stdio/fseterr.c \
 	stdio/fputs.c \
 	stdio/fread.c \
 	stdio/freopen.c \
@@ -949,6 +963,7 @@ stdlib_src = \
 	stdlib/abort.c \
 	stdlib/abs.c \
 	stdlib/alloc.c \
+	stdlib/canonicalize.c \
 	stdlib/atexit.c \
 	stdlib/atof.c \
 	stdlib/atoi.c \
@@ -968,12 +983,15 @@ stdlib_src = \
 	stdlib/lldiv.c \
 	stdlib/lrand48.c \
 	stdlib/mkdtemp.c \
+	stdlib/mkostemp.c \
 	stdlib/mkstemp.c \
 	stdlib/mrand48.c \
 	stdlib/msort.c \
 	stdlib/nrand48.c \
 	stdlib/rand.c \
 	stdlib/random.c \
+	stdlib/reallocarray.c \
+	stdlib/secure_getenv.c \
 	stdlib/seed48.c \
 	stdlib/srand48.c \
 	stdlib/strtol.c \
@@ -1131,7 +1149,8 @@ time_src = \
 	time/mktime.c \
 	time/setitmr.c \
 	time/strftime.c \
-	time/time.c
+	time/time.c \
+	time/timespec_get.c
 endif
 time_src += \
 	time/asctime_r.c \
@@ -1220,6 +1239,10 @@ unix_src = \
 	unix/ispipe.c \
 	unix/ul_lseek.c \
 	unix/pread.c \
+	unix/eaccess.c \
+	unix/euidaccess.c \
+	unix/getentropy.c \
+	unix/getrandom.c \
 	unix/lstat.c \
 	unix/mkdir.c \
 	unix/nice.c \
@@ -1346,6 +1369,7 @@ libc_headers = \
 	bits/nan.h \
 	bits/netdb.h \
 	bits/posix_opt.h \
+	bits/pthreadtypes.h \
 	bits/resource.h \
 	bits/sched.h \
 	bits/signum.h \
@@ -1433,6 +1457,7 @@ libc_headers = \
 	sys/param.h \
 	sys/poll.h \
 	sys/queue.h \
+	sys/random.h \
 	sys/resource.h \
 	sys/select.h \
 	sys/signal.h \
@@ -1532,7 +1557,7 @@ unixlib_asm_deps = $(top_srcdir)/incl-local/internal/asm_dec.s \
 unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 $(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 
-libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 15:0:10 -Wl,--version-script -Wl,$(top_srcdir)/vscript
+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 16:0:11 -Wl,--version-script -Wl,$(top_srcdir)/vscript
 
 libm_la_SOURCES = libm-support/libm.c
 

@@ -211,11 +211,10 @@ extern int nanosleep (const struct timespec *__req,
 /* C11 Additions.  */
 
 #ifdef __USE_ISOC11
-#  ifdef __TARGET_SCL__
-/* Set TS to calendar time based in time base BASE.  */
+/* Set TS to calendar time based in time base BASE.  (2026, P68: for
+   UnixLib too, not only the SharedCLibrary build.)  */
 extern int timespec_get (struct timespec *__ts, int __base)
      __THROW __nonnull ((1));
-#  endif
 #endif
 
 /* System V compatibility.  */

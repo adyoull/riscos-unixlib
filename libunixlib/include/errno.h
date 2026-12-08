@@ -197,8 +197,11 @@ __BEGIN_DECLS
 #if __UNIXLIB_ERRNO_THREADED
 /* errno is thread local.  */
 #  ifndef __pthread_t_defined
-#    define __need_pthread_t
-#    include <pthread.h>
+/*   2026 (P64): pthread_t from <bits/pthreadtypes.h>, not a part-way
+   <pthread.h> (which a <pthread.h> wrapper such as gnulib's took for the
+   real one).  <sched.h> as well, which the part-way include brought.  */
+#    include <bits/pthreadtypes.h>
+#    include <sched.h>
 #  endif
 
 extern int *__errno_location (void) __THROW __attribute__ ((__const__));

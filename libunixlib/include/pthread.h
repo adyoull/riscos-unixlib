@@ -24,98 +24,13 @@
 #include <features.h>
 #endif
 
-__BEGIN_DECLS
-
-#if !defined __pthread_t_defined && (defined __PTHREAD_H || defined __need_pthread_t)
-#define __pthread_t_defined
-
-/* Mutex/rwlock/cond var attributes structure */
-struct __pthread_lock_attr
-{
-  int pshared; /* can the mutex be shared between processes */
-  int type; /* mutex type */
-  clockid_t clock_id; /* CLOCK_REALTIME or CLOCK_MONOTONIC */
-};
-
-/* Mutex/rwlock type */
-enum __pthread_locktype
-{
-  LOCK_INVALID = 0,
-  LOCK_READ  = 'R',
-  LOCK_WRITE = 'W',
-  LOCK_MUTEX = 'M'
-};
-
-/* Mutex/rwlock object */
-struct __pthread_lock
-{
-  /* Number of times the current thread has got this lock recursively */
-  unsigned int count;
-  /* Type of lock.  */
-  enum __pthread_locktype type;
-  /* Thread that currently owns the lock.  */
-  struct __pthread_thread *owner;
-  /* Linked list of threads that are blocked on this lock.  */
-  struct __pthread_thread *waiting;
-  /* Attributes of the lock.  */
-  struct __pthread_lock_attr attr;
-};
-
-/* Condition var object */
-struct __pthread_cond
-{
-  /* Linked list of threads that are blocked on this condition var.  */
-  struct __pthread_thread *waiting;
-  /* Absolute (CLOCK_REALTIME) or relative (CLOCK_MONOTONIC) clock?  */
-  clockid_t clock_id;
-};
-
-typedef struct __pthread_lock pthread_mutex_t;
-typedef struct __pthread_lock pthread_rwlock_t;
-typedef struct __pthread_cond pthread_cond_t;
-
-typedef struct __pthread_lock_attr pthread_mutexattr_t;
-typedef struct __pthread_lock_attr pthread_rwlockattr_t;
-typedef struct __pthread_lock_attr pthread_condattr_t;
-
-typedef struct __pthread_thread *pthread_t; /* Thread ID type */
-
-/* Thread attributes object */
-struct __pthread_attr
-{
-  int detachstate;  /* Whether newly created threads should be joinable or detached */
-  size_t guardsize; /* Amount of extra memory to allocate at the end of the stack, in case of overflow */
-                    /* Not used under RISC OS as the stack is extensible */
-  void *stackaddr;  /* Address of the stack to use for the thread */
-                    /* Ignored under RISC OS, as a malloced area may be unsuitable for the stack */
-  size_t stacksize; /* Size to use for the thread's stack (ignored) */
-  struct sched_param param; /* Scheduling parameters. Currently ignored */
-};
-
-typedef struct __pthread_attr pthread_attr_t;
-
-typedef int pthread_key_t; /* Key type for thread specific data */
-
-typedef int pthread_once_t; /* Type for pthread_once */
-
-/* Current schedulability state of the thread */
-enum __pthread_state
-{
-  STATE_IDLE,
-  STATE_MUTEX_WAIT, /* Waiting for a mutex to become available */
-  STATE_COND_WAIT, /* Waiting for a condition variable to be signalled */
-  STATE_COND_TIMED_WAIT, /* Waiting for a condition variable with a timeout */
-  STATE_JOIN,
-  STATE_UNALLOCED,
-  STATE_BLOCKED, /* Waiting on a semaphore */
-
-  /* All states below this point are for threads that may be switched in by the scheduler */
-  STATE_RUNNING, /* A normally running thread */
-  STATE_CLEANUP  /* A (possibly cancelled) thread that is running its cleanup handlers */
-};
-
-#endif /* !defined __pthread_t_defined && (defined __PTHREAD_H || defined __need_pthread_t) */
+/* 2026 (P64): the types are in <bits/pthreadtypes.h>.  UnixLib's own
+   headers no longer include this file part-way (__need_pthread_t); a
+   program that does still gets the types (and only them), as before.  */
+#include <bits/pthreadtypes.h>
 #undef __need_pthread_t
+
+__BEGIN_DECLS
 
 #ifdef __PTHREAD_H
 
@@ -379,6 +294,13 @@ extern int pthread_rwlockattr_setpshared (pthread_rwlockattr_t *attr,
 extern int pthread_rwlockattr_getpshared (const pthread_rwlockattr_t *
 					  __restrict attr,
 					  int *__restrict pshared);
+
+/* Spin locks.  2026 (P68): new.  PSHARED is accepted and ignored.  */
+extern int pthread_spin_init (pthread_spinlock_t *__lock, int __pshared);
+extern int pthread_spin_destroy (pthread_spinlock_t *__lock);
+extern int pthread_spin_lock (pthread_spinlock_t *__lock);
+extern int pthread_spin_trylock (pthread_spinlock_t *__lock);
+extern int pthread_spin_unlock (pthread_spinlock_t *__lock);
 
 /* Condition variables */
 

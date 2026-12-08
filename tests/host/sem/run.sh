@@ -5,7 +5,12 @@
 cd "$(dirname "$0")"
 mkdir -p out/inc
 L=../../../libunixlib
-cp $L/include/semaphore.h out/inc/semaphore.h
+# (P64) The real header takes the pthread types from <bits/pthreadtypes.h>;
+# here they come from the shim's <pthread.h> (the host has a
+# bits/pthreadtypes.h of its own).
+sed 's|^#include <bits/pthreadtypes.h>|#include <pthread.h>|' \
+  $L/include/semaphore.h > out/inc/semaphore.h
+grep -q '^#include <pthread.h>' out/inc/semaphore.h
 C="gcc -O1 -g -Wall -Werror -std=gnu11 -Ifake -Iout/inc -include fake/prelude.h"
 $C -c $L/pthread/sem.c -o out/sem.o
 # No allocation any more: a sem_wait can't leak.

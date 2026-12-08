@@ -54,6 +54,8 @@
      bigleak   (P37) a 20 MB block not freed before exit; then run
                bigcount: none of this program's Block areas are left.
      tcache0   (P62) the same with threads on this core.
+     spinlock  (P68) pthread_spin_lock from 3 aux threads and 2 threads
+               on this core, 200,000 increments each: the total is exact.
      mallocs0  (P62) 1,000,000 free/malloc pairs (64 live; 16-512 bytes,
                then 1-8 KB) on the main thread, on another core, on the
                main thread again, and on another thread on this core: ms.
@@ -1675,6 +1677,47 @@ time_pairs (int where, int big, long *bad)
   return (now_ns () - t0) / 1000000;
 }
 
+/* ---- (P68) spin locks across cores ----------------------------------- */
+
+static pthread_spinlock_t sp_lock;
+static volatile long sp_counter;
+
+static void *
+sp_worker (void *arg)
+{
+  int n = (int) (intptr_t) arg;
+  for (int i = 0; i < n; i++)
+    {
+      pthread_spin_lock (&sp_lock);
+      long c = sp_counter;
+      for (volatile int k = 0; k < 3; k++)
+	;
+      sp_counter = c + 1;
+      pthread_spin_unlock (&sp_lock);
+    }
+  return NULL;
+}
+
+static int
+spinlock_mode (void)
+{
+  pthread_t t[4];
+  const int n = 200000;
+  pthread_spin_init (&sp_lock, PTHREAD_PROCESS_PRIVATE);
+  long long t0 = now_ns ();
+  for (int i = 0; i < 3; i++)
+    make (&t[i], sp_worker, (void *) (intptr_t) n);
+  pthread_create (&t[3], NULL, sp_worker, (void *) (intptr_t) n);
+  sp_worker ((void *) (intptr_t) n);
+  for (int i = 0; i < 4; i++)
+    pthread_join (t[i], NULL);
+  long want = 5L * n;
+  printf ("spinlock: 3 aux threads, 2 threads on this core x %d: %ld of %ld"
+	  " in %lld ms\n%s\n", n, sp_counter, want, (now_ns () - t0) / 1000000,
+	  sp_counter == want ? "PASS" : "FAIL");
+  return sp_counter != want;
+}
+
 static int
 mallocs0_mode (void)
 {
@@ -1979,6 +2022,8 @@ main (int argc, char **argv)
     return tcache_mode (1);
   if (strcmp (mode, "mallocs0") == 0)
     return mallocs0_mode ();
+  if (strcmp (mode, "spinlock") == 0)
+    return spinlock_mode ();
   if (strcmp (mode, "bigblock") == 0)
     return bigblock_mode ();
   if (strcmp (mode, "bigoff") == 0)

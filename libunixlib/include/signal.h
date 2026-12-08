@@ -19,8 +19,11 @@
 #endif
 
 #ifndef __TARGET_SCL__
-#  define __need_pthread_t
-#  include <pthread.h>
+/* 2026 (P64): pthread_t from <bits/pthreadtypes.h>, not a part-way
+   <pthread.h> (which a <pthread.h> wrapper such as gnulib's took for the
+   real one).  <sched.h> as well, which the part-way include brought.  */
+#  include <bits/pthreadtypes.h>
+#  include <sched.h>
 #endif
 
 __BEGIN_DECLS

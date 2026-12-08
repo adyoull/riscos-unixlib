@@ -1,5 +1,7 @@
 /* UnixLib modifications made:
    - Disabled all function calls and defines which we don't support yet.
+   - 2026 (P65): all of them supported again (not for SCL), and musl's
+     __freadahead, __freadptr, __freadptrinc and __fseterr added.
  */
 
 /* Functions to access FILE structure internals.
@@ -29,7 +31,6 @@
 
 #include <stdio.h>
 
-#if 0
 enum
 {
   /* Query current state of the locking status.  */
@@ -43,12 +44,23 @@ enum
   FSETLOCKING_BYCALLER
 #define FSETLOCKING_BYCALLER	FSETLOCKING_BYCALLER
 };
-#endif
 
 
 __BEGIN_DECLS
 
-#if 0
+/* 2026 (P65): all of glibc's functions here, and musl's four, so that a
+   program (gnulib's freading, fseterr, freadahead, freadptr, fpending,
+   fpurge, close_stdout ...) need not know UnixLib's FILE.  Requested by
+   the GNU Octave port.
+
+   UnixLib keeps a stream's input and output buffers apart and doesn't
+   record which kind of operation came last.  So "the last operation was
+   a read" (__freading) means: opened read-only, or there is input
+   buffered (or pushed back by ungetc); "the last operation was a write"
+   (__fwriting): opened write-only (or append-only), or there is output
+   buffered and not yet written.  */
+
+#ifndef __TARGET_SCL__
 /* Return the size of the buffer of FP in bytes currently in use by
    the given stream.  */
 extern size_t __fbufsize (FILE *__fp) __THROW;
@@ -80,7 +92,7 @@ extern int __flbf (FILE *__fp) __THROW;
 /* Discard all pending buffered I/O on the stream FP.  */
 extern void __fpurge (FILE *__fp) __THROW;
 
-#if 0
+#ifndef __TARGET_SCL__
 /* Return amount of output in bytes pending on a stream FP.  */
 extern size_t __fpending (FILE *__fp) __THROW;
 
@@ -88,8 +100,24 @@ extern size_t __fpending (FILE *__fp) __THROW;
 extern void _flushlbf (void);
 
 
-/* Set locking status of stream FP to TYPE.  */
+/* Set locking status of stream FP to TYPE.  UnixLib's streams always
+   lock themselves: this returns FSETLOCKING_INTERNAL and changes
+   nothing (glibc allows that).  */
 extern int __fsetlocking (FILE *__fp, int __type) __THROW;
+
+/* As musl: the number of bytes buffered for reading on FP (a character
+   pushed back by ungetc included).  */
+extern size_t __freadahead (FILE *__fp) __THROW;
+
+/* As musl: the bytes buffered for reading on FP, and their number in
+   *SIZEP; NULL (and *SIZEP not set) if there are none.  */
+extern const char *__freadptr (FILE *__fp, size_t *__sizep) __THROW;
+
+/* As musl: consume INC of the bytes __freadptr gave.  */
+extern void __freadptrinc (FILE *__fp, size_t __inc) __THROW;
+
+/* As musl: set FP's error indicator.  */
+extern void __fseterr (FILE *__fp) __THROW;
 #endif
 
 __END_DECLS

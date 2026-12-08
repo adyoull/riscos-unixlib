@@ -163,6 +163,28 @@ extern int mkstemp64 (char *__template) __nonnull ((1)) __wur;
    riscos-unixlib-web W5; POSIX.1-2008.)  */
 extern char *mkdtemp (char *__template) __THROW __nonnull ((1)) __wur;
 #endif
+
+/* 2026 (P68): GNU and POSIX 2024.  */
+#ifdef __USE_GNU
+/* mkstemp, with FLAGS (O_APPEND, O_CLOEXEC, O_SYNC ...) added to open's.  */
+extern int mkostemp (char *__template, int __flags) __nonnull ((1)) __wur;
+# ifdef __USE_LARGEFILE64
+extern int mkostemp64 (char *__template, int __flags) __nonnull ((1)) __wur;
+# endif
+
+/* realpath (NAME, NULL): the caller frees the answer.  */
+extern char *canonicalize_file_name (const char *__name)
+     __THROW __nonnull ((1)) __wur;
+
+/* getenv (RISC OS has no set-user-ID programs).  */
+extern char *secure_getenv (const char *__name) __THROW __nonnull ((1)) __wur;
+#endif
+
+#ifdef __USE_MISC
+/* realloc of NMEMB * SIZE bytes; ENOMEM if that overflows.  */
+extern void *reallocarray (void *__ptr, size_t __nmemb, size_t __size)
+     __THROW __wur;
+#endif
 #endif /* __TARGET_SCL__ */
 
 __BEGIN_NAMESPACE_STD

@@ -8,6 +8,7 @@
 #include <locale.h>
 #include <string.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <swis.h>
 
 #include <pthread.h>
@@ -394,4 +395,80 @@ setlocale (int category, const char *locale)
   PTHREAD_UNSAFE
 
   return __setlocale_l(&__locale_global, category, locale);
+}
+
+/* 2026 (P66): POSIX 2024's getlocalename_l: the name of CATEGORY in
+   LOCOBJ (LC_GLOBAL_LOCALE for the global locale), as setlocale (CATEGORY,
+   NULL) gives it for the global locale; LC_ALL gives the string
+   setlocale (LC_ALL, NULL) would.  NULL (errno EINVAL) for a bad
+   category or a null locale.  Requested by the GNU Octave port (gnulib's
+   getlocalename_l and localename modules otherwise keep names of their
+   own beside every locale_t).
+
+   The names come from territory numbers, so the same few strings recur:
+   each is kept once, for good, in a list that only grows (an atomic
+   compare-and-swap adds to it, so threads on any core may call this).
+   The pointer stays valid for the life of the program, which more than
+   meets POSIX (valid until the locale is freed or changed).  */
+struct locname
+{
+  struct locname *next;
+  char name[];
+};
+
+static struct locname *locnames;
+
+static const char *
+intern_name (const char *name)
+{
+  size_t len = strlen (name);
+
+  for (struct locname *n = __atomic_load_n (&locnames, __ATOMIC_ACQUIRE);
+       n != NULL; n = n->next)
+    if (strcmp (n->name, name) == 0)
+      return n->name;
+
+  struct locname *n = malloc (sizeof (*n) + len + 1);
+  if (n == NULL)
+    {
+      (void) __set_errno (ENOMEM);
+      return NULL;
+    }
+  memcpy (n->name, name, len + 1);
+  struct locname *head = __atomic_load_n (&locnames, __ATOMIC_ACQUIRE);
+  for (;;)
+    {
+      /* Another thread may have added the same name meanwhile.  */
+      for (struct locname *m = head; m != NULL; m = m->next)
+	if (strcmp (m->name, name) == 0)
+	  {
+	    free (n);
+	    return m->name;
+	  }
+      n->next = head;
+      if (__atomic_compare_exchange_n (&locnames, &head, n, 0,
+				       __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+	return n->name;
+    }
+}
+
+const char *
+getlocalename_l (int category, locale_t locobj)
+{
+  char buffer[256];
+
+  if (category < 0 || category > LC_ALL || locobj == (locale_t) 0)
+    {
+      (void) __set_errno (EINVAL);
+      return NULL;
+    }
+  if (locobj == LC_GLOBAL_LOCALE)
+    locobj = &__locale_global;
+
+  if (category == LC_ALL)
+    do_lc_all (locobj, buffer, sizeof (buffer));
+  else
+    territory_name (locobj->locale_territory[category], buffer,
+		    sizeof (buffer));
+  return intern_name (buffer);
 }

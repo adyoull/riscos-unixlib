@@ -495,6 +495,23 @@ extern int rmdir (const char *__path) __THROW __nonnull ((1));
 /* Return the login name of the user.  This is a cancellation point.  */
 extern char *getlogin (void);
 
+/* 2026 (P68): the same into NAME (SIZE bytes); 0 or an error number.  */
+extern int getlogin_r (char *__name, size_t __name_len) __nonnull ((1));
+
+# ifdef __USE_GNU
+/* 2026 (P68): access () with the effective IDs: on RISC OS, access ().  */
+extern int euidaccess (const char *__name, int __type)
+     __THROW __nonnull ((1));
+extern int eaccess (const char *__name, int __type)
+     __THROW __nonnull ((1));
+# endif
+
+# ifdef __USE_MISC
+/* 2026 (P68): LENGTH (at most 256) random bytes into BUFFER; 0 or -1.
+   Also in <sys/random.h>.  */
+extern int getentropy (void *__buffer, size_t __length) __wur;
+# endif
+
 /* Set the foreground process group ID of FD set PGRP_ID.  */
 extern int tcsetpgrp (int __fd, __pid_t __pgrp_id) __THROW;
 
