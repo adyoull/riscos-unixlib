@@ -2473,6 +2473,93 @@ Strada asked for a way to set the limit from the program, as it already sets its
 - **`tcache0` (new):** 4 core-0 threads pass blocks between them for 3 rounds, with every block checked: 0 wrong, three times.
 - **The full set,** including `tcache` and `mallocs`, gives the same results as rc42.
 
+### P63. The malloc cache's thread lookup reads the MWC register once (`stdlib/alloc.c`) - commit `986bba6`
+
+**Problem.** Strada (8 Dec) measured a worker's free/malloc pairs 10–18% slower with P62 than before it: 77 against 65 ms (16–512 bytes) and 142 against 132 ms (1–8 KB). P62's `tc_thread` read the register through `__ul_mwc_thread`, then on core 0 again through `__pthread_running_thread`'s macro (which reads it once more), and GCC laid out the worker's path with two extra taken branches.
+
+**Change.** `tc_thread` reads the register once, with the worker's answer first in a straight line (`__builtin_expect`), and on core 0 reads the switcher's `__pthread_running_thread` variable directly (an `__asm__` name for it, as the macro hides it). A worker's `malloc` and `free` compile to the same code as before P62.
+
+**Verification.** Pi 4, MWC 0.40, `mwcruntest mallocs0`, two runs each, ms:
+
+| | Main thread | Worker | Main thread again | Another core-0 thread |
+|---|---|---|---|---|
+| rc43, 16–512 bytes | 49–50 | 51 | 52 | 55 |
+| P63, 16–512 bytes | 50 | 51 | 51 | 53–54 |
+| rc43, 1–8 KB | 138 | 135–136 | 138–139 | 139 |
+| P63, 1–8 KB | 137 | 133–134 | 137 | 141 |
+
+Our test didn't show Strada's 10–18% on rc43; P63 removes the extra work that was there.
+
+### P64. The pthread types are in `<bits/pthreadtypes.h>` (`include/bits/pthreadtypes.h`, `pthread.h`, `stdio.h`, `signal.h`, `errno.h`, `semaphore.h`) - commit `7fb8b07`
+
+**Problem.** The GNU Octave port (8 Dec, its item 10). `<stdio.h>`, `<signal.h>`, `<errno.h>` and `<semaphore.h>` got `pthread_t` by including `<pthread.h>` part-way (`__need_pthread_t`). Two failures with gnulib:
+- **A `<pthread.h>` wrapper** (gnulib's) took that part-way include for the real one, so a later `#include <pthread.h>` declared nothing: no `pthread_mutex_lock`, `PTHREAD_MUTEX_INITIALIZER`, `PTHREAD_ONCE_INIT`, `pthread_mutexattr_gettype`.
+- **A cycle** `<pthread.h>` → `<sched.h>` → `<sys/types.h>` → `<sys/select.h>` → `<sys/time.h>` → `<signal.h>` → `<pthread.h>` (still being read) left `pthread_t` unknown in `pthread_kill`'s declaration.
+
+**Change.**
+- **The types block moved, unchanged,** from `<pthread.h>` into `<bits/pthreadtypes.h>`, as glibc has them. Still guarded by `__pthread_t_defined`. It includes only `<features.h>`, `<stddef.h>` (`size_t`), `<time.h>` (`clock_t`, `clockid_t`) and `<bits/sched.h>`: nothing that leads back to `<pthread.h>` or `<signal.h>`.
+- **The four headers include it**, and `<sched.h>`, which the part-way include brought, so nothing they made visible before goes missing.
+- **`<pthread.h>` includes it.** A program that defines `__need_pthread_t` itself still gets the types alone.
+- **No layout changes:** the same types, in the same order.
+
+**Verification.** `tests/abi/check.sh` 11: a gnulib-style wrapper (`tests/abi/gnulibwrap/pthread.h`, one `#include_next` inside its own guard) after the four headers, in C and C++ (`p64wrap.c`); with rc43's headers it fails to compile. `<signal.h>` alone (`p64sig.c`). What `<stdio.h>` brought before: `size_t`, `clock_t`, `clockid_t`, `pthread_t`, `sched_yield` (`p64old.c`).
+
+### P65. `<stdio_ext.h>` in full (`include/stdio_ext.h`, `stdio/fbufsize.c` and 11 more) - commit `7fb8b07`
+
+**Problem.** The Octave port's item 11. `<stdio_ext.h>` was `#if 0`'d apart from `__fpurge`. gnulib's `freading`, `fseterr`, `freadahead`, `fseeko` and others then `#error` unless taught UnixLib's `FILE`; the port taught them.
+
+**Change.**
+- **glibc's functions:** `__fbufsize`, `__freading`, `__fwriting`, `__freadable`, `__fwritable`, `__flbf`, `__fpending`, `_flushlbf`, `__fsetlocking`, and the `FSETLOCKING_*` constants.
+- **musl's:** `__freadahead`, `__freadptr`, `__freadptrinc`, `__fseterr`, which gnulib uses when it finds them.
+- **"Last operation."** UnixLib keeps input and output buffers apart and doesn't record which came last. So `__freading` means: opened read-only, or input is buffered (or pushed back by `ungetc`). `__fwriting` means: opened write-only, or output is buffered and not yet written.
+- **`ungetc`'s character** counts in `__freadahead`; `__freadptr` gives it on its own first; `__freadptrinc` over it restores the buffer, as `__filbuf` does.
+- **`__fsetlocking`** returns `FSETLOCKING_INTERNAL` and changes nothing (glibc allows this): the streams always lock themselves.
+- **One function to a file,** so a program with its own copy of one (gnulib's `__fpending`, built where it was missing) still links with the rest.
+- **Not for SCL:** declared under `#ifndef __TARGET_SCL__`, as before only `__fpurge` was.
+
+**Verification.** `gnuxtest` (new) on a `w+` file, a read-only and a write-only stream, and a line-buffered one: 23 checks, all right. `tests/abi/p68own.c` links a program that defines `__fpending` and uses `__freading`.
+
+### P66. `getlocalename_l` (`locale/setlocale.c`, `include/locale.h`) - commit `7fb8b07`
+
+**Problem.** The Octave port's item 12: no way to get a `locale_t`'s name. gnulib's `getlocalename_l` and `localename` modules wrap `newlocale`, `duplocale` and `freelocale` to remember names otherwise.
+
+**Change.** POSIX 2024's `getlocalename_l (category, locale)`: the name `setlocale (category, NULL)` would give for that locale (`LC_GLOBAL_LOCALE` for the global one). `LC_ALL` gives the composite string `setlocale (LC_ALL, NULL)` would. A bad category or a null locale: `NULL`, `EINVAL`. The names come from territory numbers, so each distinct string is kept once, for the life of the program, in a list an atomic compare-and-swap adds to. The pointer outlives the locale, which more than meets POSIX.
+
+**Verification.** `gnuxtest`: the global locale's names match `setlocale`'s, before and after `setlocale (LC_ALL, "")` ("en-GB" on the Pi); the same pointer twice; "C" from `newlocale (LC_ALL_MASK, "C", 0)`, still valid after `freelocale`; `EINVAL` for category 99.
+
+### P67. `mprotect` and `madvise` aren't stubs on EABI (`gen-auto.pl`) - commit `7fb8b07`
+
+**Problem.** The Octave port's item 13: `<unixlib/stubs.h>` defined `__stub_mprotect` and `__stub_madvise`, so autoconf's "choke me" check said they always fail. They came from `sys/mman.c`, which only the non-EABI build compiles; on EABI `sys/mman-armeabi.c` has real ones (P54 and ARMEABISupport). `gen-auto.pl` scanned every `.c` file.
+
+**Change.** `gen-auto.pl` puts the stubs of the files built only without EABI (`sys/mman.c`) under `#ifndef __ARM_EABI__`. The other stubs (`link`, `setsid`, `chown`, `mknod` ...) are as before: they are stubs.
+
+**Verification.** `tests/abi/p67stubs.c` against the built `stubs.h`: no `__stub_mprotect` or `__stub_madvise`, `__stub_link` still there.
+
+### P68. Functions gnulib had to supply (`time/timespec_get.c`, `stdlib/`, `unix/`, `pwd/getlogin_r.c`, `pthread/spin.c`, `include/sys/random.h`) - commit `7fb8b07`
+
+**Problem.** The Octave port's item 14 (and items 6–8 from libgfortran's configure): gnulib replaced all of these.
+
+**Change.**
+- **`timespec_get`:** `<time.h>` defined `TIME_UTC` but declared `timespec_get` only for the SCL build, and UnixLib had no `timespec_get`. Now `clock_gettime (CLOCK_REALTIME)` for `TIME_UTC`, 0 for anything else.
+- **`reallocarray`** (BSD, glibc, POSIX 2024): `ENOMEM` if `nmemb * size` overflows.
+- **`canonicalize_file_name`:** `realpath (name, NULL)`.
+- **`secure_getenv`:** `getenv` (no set-user-ID programs on RISC OS).
+- **`mkostemp`, `mkostemp64`:** `mkstemp` with `O_APPEND`, `O_CLOEXEC` and the like added.
+- **`getlogin_r`:** `getlogin` into the caller's buffer; `ERANGE` if too small.
+- **`eaccess`, `euidaccess`:** `access` (one user).
+- **`getrandom`, `getentropy`** (new `<sys/random.h>`; `getentropy` also in `<unistd.h>`): bytes from the CryptRandom module, as `/dev/urandom` gives, loading it if need be. The flags change nothing (it doesn't block). `getentropy` over 256 bytes: `EIO`, as glibc.
+- **`pthread_spin_init`, `_destroy`, `_lock`, `_trylock`, `_unlock`,** with `pthread_spinlock_t` (`volatile int`, as glibc) in `<bits/pthreadtypes.h>`. An atomic exchange, so it works between threads on any core; a waiter tries 64 more times and then yields (on core 0 the holder can't run until it does).
+- **Each in a file of its own,** for the same reason as P65.
+- **libtool `-version-info` 16:0:11** (functions added).
+
+**Not done:** `strptime`, the `*at` functions (`openat`, `fstatat` ...), `posix_spawn`, `sched_getaffinity`: larger, and gnulib's replacements work. `link` stays a stub (FileCore has no hard links); `setsid` too.
+
+**Verification.**
+- **`gnuxtest` (new),** Pi 4: 49 checks in all, 0 wrong. 1000 random bytes twice differ; four core-0 threads take a spin lock 100,000 times each, yielding while holding it: 400,000 exactly, in 25 ms.
+- **`mwcruntest spinlock` (new):** 3 aux threads and 2 core-0 threads, 200,000 each: 1,000,000 exactly, in 96–101 ms, twice.
+- **`tests/abi/check.sh` 11:** every new function declared and linked (`p68new.c`, with `-Werror=implicit-function-declaration`); a program with its own `mkostemp` still links (`p68own.c`).
+- **The full set** (K0, L9, L1, L0, L3, N0, P0) gives the same results as rc43.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

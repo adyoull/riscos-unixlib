@@ -5,6 +5,17 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc44 (2026-12-08, pre-release, tag v5.0.3.13-rc44)
+
+5.0.3.13-rc43 plus P63–P68. libtool `-version-info` 16:0:11 (functions added). On the owner's Pi 4 with MWC 0.40 loaded, the full set gives the same results as rc43.
+
+- **A worker's malloc and free do no more than before rc43** (P63). The thread lookup reads the MWC register once.
+- **gnulib's `<pthread.h>` wrapper works** (P64). `<stdio.h>`, `<signal.h>`, `<errno.h>` and `<semaphore.h>` take `pthread_t` from the new `<bits/pthreadtypes.h>`, not from a part-way `<pthread.h>`.
+- **`<stdio_ext.h>` in full** (P65): glibc's functions and musl's `__freadahead`, `__freadptr`, `__freadptrinc`, `__fseterr`.
+- **`getlocalename_l`** (P66).
+- **`mprotect` and `madvise` are no longer marked as stubs** in `<unixlib/stubs.h>` (P67).
+- **New functions** (P68): `timespec_get`, `reallocarray`, `canonicalize_file_name`, `secure_getenv`, `mkostemp`, `getlogin_r`, `eaccess`, `euidaccess`, `getrandom`, `getentropy` (`<sys/random.h>`), and spin locks (`pthread_spin_*`).
+
 ## 5.0.3.13-rc43 (2026-12-07, pre-release, tag v5.0.3.13-rc43)
 
 5.0.3.13-rc42 plus P62. libtool `-version-info` 15:0:10 (unchanged). On the owner's Pi 4 with MWC 0.40 loaded, the full set gives the same results as rc42.
