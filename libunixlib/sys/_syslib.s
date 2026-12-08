@@ -274,9 +274,13 @@ __main:
 	STR	a2, [a1, #CHUNK_MAGIC]
 	STR	v1, [a1, #CHUNK_SIZE]
 #else
+	@ 2026 (P73): 64KB (16 pages) and a guard page.  With 4KB the default
+	@ action's register dump and backtrace (stdio) could run off the end
+	@ after a stack overflow, which then showed as "recursion of signal
+	@ SIGSEGV" and thousands of lines (the GNU Octave port, 8 Dec).
 	MOV	a1, #ARMEABISUPPORT_STACKOP_ALLOC
-	MOV	a2, #1			@ 4KB (1 page) signal handler stack
-	MOV	a3, #0			@ No stack guard for the signal handler stack
+	MOV	a2, #16			@ 64KB (16 pages) signal handler stack
+	MOV	a3, #1			@ 1 Stack guard page
 	LDR	a4, ___program_name
  PICEQ "LDR	a4, [v4, a4]"
 	TEQ	a4, #0
@@ -289,8 +293,26 @@ __main:
 
 	STR	a3, [ip, #GBL_SIGNALHANDLER_SP]
 
+	@ 2026 (P73): the main stack is __stack_size bytes when the program
+	@ defines it (rounded up to pages; at least 1MB, at most 256MB), else
+	@ 1MB as before.  It only takes address space: ARMEABISupport maps
+	@ its pages as they are first touched.  Asked for by the GNU Octave
+	@ port (8 Dec): its evaluator recurses deeply and 1MB ran out (Linux
+	@ gives 8MB).  If a bigger stack can't be had, 1MB is tried.
+	LDR	v1, ___stack_size
+ PICEQ "LDR	v1, [v4, v1]"
+	TEQ	v1, #0
+	LDRNE	v1, [v1]
+	CMP	v1, #0x10000000		@ (unsigned: a negative size is too big)
+	MOVHI	v1, #0x10000000
+	ADD	v1, v1, #4096
+	SUB	v1, v1, #1
+	MOV	v1, v1, LSR #12		@ pages
+	CMP	v1, #256
+	MOVLO	v1, #256		@ at least 1MB (256 pages)
+main_stack_alloc:
 	MOV	a1, #ARMEABISUPPORT_STACKOP_ALLOC
-	MOV	a2, #256		@ Allow for 1MB (256 pages) of stack
+	MOV	a2, v1
 	MOV	a3, #1			@ 1 Stack guard page
 	LDR	a4, ___program_name
  PICEQ "LDR	a4, [v4, a4]"
@@ -300,8 +322,13 @@ __main:
 	MOVVS	a3, #0			@ 2026 (R3): an error is a failure too,
 					@ not a stack at the error block's address
 	MOVS	sp, a3
-	MOVEQ	a1, #ERR_NO_STACK
-	BEQ	__exit_with_error_num	@ Failed to allocate stack, exit.
+	BNE	main_stack_ok
+	CMP	v1, #256		@ (P73) a bigger one failed: try 1MB
+	MOVNE	v1, #256
+	BNE	main_stack_alloc
+	MOV	a1, #ERR_NO_STACK
+	B	__exit_with_error_num	@ Failed to allocate stack, exit.
+main_stack_ok:
 	LDR	a3, [fp, #MEM_APPSPACE_HIMEM]
 	SUB	a3, a3, #4
 	STR	a3, [fp, #MEM_STACK]	@ __ul_memory.stack = bottom of stack

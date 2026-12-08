@@ -453,6 +453,10 @@ extern int __dynamic_da_max_size __attribute__ ((__weak__));
 
 /* When defined, gives the size of the initial stack chunk in bytes.
    If undefined, UnixLib defaults to 4096 (4KB).
+   2026 (P73): for ARM EABI (no stack chunks), the size of the main
+   thread's stack, rounded up to whole pages: at least 1MB (also the
+   default), at most 256MB; only address space until it is used.
+   e.g. int __stack_size = 16 << 20;
    Note: this is a weak symbol.  */
 extern int __stack_size __attribute__ ((__weak__));
 
