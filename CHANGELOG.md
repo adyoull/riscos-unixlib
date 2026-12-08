@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc46 (2026-12-08, pre-release, tag v5.0.3.13-rc46)
+
+5.0.3.13-rc45 plus P72 and P73. libtool `-version-info` 17:0:12 (unchanged). On the owner's Pi 4 with MWC 0.41 loaded, the full set gives the same results as rc45.
+
+- **`clock_gettime (CLOCK_MONOTONIC)` on core 0 is about 3.4 times faster with MWC 0.41** (P72): 167 ns against 570. It reads the counter directly, as worker cores do.
+- **A program can set its main stack size under EABI with `__stack_size`** (P73): at least 1MB (the default), at most 256MB. The signal handler stack is 64KB with a guard page.
+
 ## 5.0.3.13-rc45 (2026-12-08, pre-release, tag v5.0.3.13-rc45)
 
 5.0.3.13-rc44 plus P69–P71, and GitHub's PR #4 (`.riscos-deps`: riscos-crossdev v1.14). libtool `-version-info` 17:0:12 (functions added). On the owner's Pi 4 with MWC 0.40 loaded, the full set gives the same results as rc44.

@@ -2599,6 +2599,41 @@ Our test didn't show Strada's 10–18% on rc43; P63 removes the extra work that 
 
 **Verification.** `attest` on the Pi 4: uptime 76,952 s, 490,240 pages of 4096 bytes, 451,770 free; `get_phys_pages` agrees; `sizeof (struct sysinfo)` 64.
 
+### P72. `CLOCK_MONOTONIC` on core 0 from the counter, with MWC 0.41 (`time/clk_gettime.c`, `pthread/mwcrun.c`) - commit `ea5e38d`
+
+**Problem.** Multicore (8 Dec): sysbench's memory test on a core-0 thread spent most of its time in `clock_gettime`. A core-0 read was two SWIs (`OS_ReadMonotonicTime` and the HAL counter, T8); on a worker it was a read of CNTVCT. User mode on core 0 couldn't read the counter (a probe trapped). MWC 0.41 (interface level 12) now allows it from when it loads.
+
+**Change.**
+- **With MWC at level 12 or later,** core 0's `CLOCK_MONOTONIC` is an anchor plus the counter's movement, with no SWI. The anchor is the counter at the first read, and the time the usual way then.
+- **MWC is looked for on that first read** if it hasn't been yet (one SWI, once). A program that never makes a thread on another core still gets the cheap clock.
+- **Aux threads take the same anchor** when the first is made, so both cores give the same time for the same counter value.
+- **P20's `now_ticks` on core 0** reads the counter directly too, instead of `MWC_ReadCounter`.
+- **Without MWC 0.41 nothing changes.**
+- **A caveat:** if MWC 0.41 is unloaded while a program runs, MWC puts core 0's timer access back, and the program's next core-0 read traps.
+
+**Verification.** Pi 4, MWC 0.41:
+- **A core-0 `clock_gettime (CLOCK_MONOTONIC)`:** 571 and 568 ns with rc45, 167 and 166 ns with P72.
+- **`mwcruntest clock0` (new), twice:**
+  - level 12, 193 and 195 ns a read;
+  - 500 ms of `CLOCK_MONOTONIC` moves `clock ()` 50 cs;
+  - 40,000 reads taken in turn on core 0 and a worker: none went backwards.
+- **`timedms`, `walltime` and the full set:** as rc45.
+
+### P73. The main stack's size from `__stack_size` under EABI; a 64KB signal stack (`sys/_syslib.s`, `include/features.h`) - commit `e45b679`
+
+**Problem.** The GNU Octave port (8 Dec, its gap 18).
+- **The EABI main stack was a fixed 1MB** (256 pages from `ARMEABISupport_StackOp`). `__stack_size` was only read for chunked stacks. Octave's evaluator recursion ran out of stack (Linux gives 8MB).
+- **The signal handler stack was one page, with no guard.** Octave reported "recursion of signal SIGSEGV" and thousands of lines after an overflow.
+
+**Change.**
+- **`__stack_size` sets the main stack under EABI.** A program that defines it (`int __stack_size = 16 << 20;`) gets that much, rounded up to pages, at least 1MB and at most 256MB. It's address space only until touched: ARMEABISupport maps pages as they are used. If that much can't be had, 1MB is tried, as before. Without `__stack_size`, it's 1MB.
+- **The signal handler stack is 16 pages (64KB) with a guard page.**
+
+**Verification.** Pi 4:
+- **`stacktest` (new):** with `__stack_size` 16MB, 3,000 frames of 4KB+ (about 12MB) deep: PASS. With 1MB it would fault.
+- **`stacktest over`:** runs out of a 16MB stack. One clean report, the same as rc45's with 1MB: "Unixlib detected stack overflow", then one backtrace line a frame (about 4,000 frames, so about 1,000 lines). No signal recursion in either.
+- **The full set:** as rc45.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
