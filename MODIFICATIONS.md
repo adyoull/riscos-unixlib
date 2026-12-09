@@ -2704,6 +2704,28 @@ Our test didn't show Strada's 10–18% on rc43; P63 removes the extra work that 
 - **`mwcruntest pmpmt`** (new, Pi, twice): 0 wrong.
 - **Pi regression set (Test.UL336, MWC 0.44):** K0, L9, L1, L0, L3, N0, P0, Y0 and `mapcache`, `mcachetest`, `tcache`, `bursts`, `mwcruntest` give the same results as rc47; only area numbers, addresses and timings differ.
 
+### P78. Pages in flight are BUSY; calls on them wait (`sys/mman-pmp.c`, `pthread/mwcrun.c`, `incl-local/internal/mwc.h`) - commit `8ccf9f4`
+
+**Problem.** Multicore's review of P77 (9 Dec). P77's rule was that no page is free while the lock is let go of. That held, but a page waiting for its SWIs looked like any other page of a mapping: RESERVED during a claim, MAPPED, STALE or HIDDEN during a map or unmap, and RESERVED before the give-back when `pmp_release` ends in RESERVED. A second thread calling `mprotect` or `MAP_FIXED` on the same pages at that moment acted on them too. That could mean two claims of one page, or a claim of a page that still had one. Linux serialises such calls. Two threads changing the same pages at once is unusual but legal.
+
+**Change.**
+- **Every page of a let-go batch is BUSY,** whatever it will be after.
+  - The thread that made the SWIs gives each page its new kind (a release store) before it takes the lock back. It doesn't need the lock for that, so a waiter holding the lock can't block it.
+  - The page's `prot` is written before its kind.
+- **A call settles its range first** (`pmp_settle`): with the lock held, it waits while any page is BUSY.
+  - The wait is `__ul_mwc_pause`: a SWI on core 0, so that MWC can run the other thread's forwarded SWIs, and `yield` elsewhere.
+  - This covers mmap `MAP_FIXED`, munmap, mprotect, mremap and `pmp_release`. After each batch that let the lock go, the rest of the range is settled again; `MAP_FIXED` settles the whole range between its two steps.
+  - So calls on the same pages take turns a batch at a time. Each page's change is whole, as if one call came before the other.
+  - A munmap no longer skips a page another thread is changing (P77 did), and `mprotect` no longer gives `ENOMEM` for one.
+- **A note in `mwcrun.c`** (Multicore's second point): a signal handler must not longjmp out of the let-go window. That window is only SWIs and a memset of pages mapped read/write.
+
+**Performance and behaviour.** The same number of SWIs. `pmpmt`: 1,072–1,111 ms, 2,065–2,075 SWIs, as rc48.
+
+**Verification.**
+- **`mwcruntest pmprace`** (new, Pi, three runs): 2 aux threads, 200 rounds on the same 512 KB. Both `mprotect` it read/write at once. Then one `MAP_FIXED`s it `PROT_NONE` while the other `mprotect`s it read/write. Every call succeeds, and it reads as zeros after.
+  - rc48 and rc47 passed it too: on native MWC the SWIs are quick and the window is narrow. The change rests on the reasoning above.
+- **Also run on the Pi:** `pmptest`, `pmpmt`, `eprintf`, `mapcache`, `mcachetest`, `bigmaptest`, `tcache`, `bursts` and `mwcruntest`, all as rc48.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

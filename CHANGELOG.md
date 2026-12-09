@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc49 (2026-12-10, pre-release, tag v5.0.3.13-rc49)
+
+5.0.3.13-rc48 plus P78. libtool `-version-info` 17:0:12 (unchanged). On the owner's Pi 4 with MWC 0.44, the mmap tests and `mwcruntest` give the same results as rc48.
+
+- **Two threads changing the same pages at once are now safe** (P78, from Multicore's review of P77). While one thread waits for core 0 to map pages with UnixLib's big lock let go, the pages are marked busy, and another thread's `mprotect`, `munmap` or `MAP_FIXED` on them waits its turn.
+
 ## 5.0.3.13-rc48 (2026-12-09, pre-release, tag v5.0.3.13-rc48)
 
 5.0.3.13-rc47 plus P76 and P77. libtool `-version-info` 17:0:12 (unchanged). On the owner's Pi 4 with MWC 0.44 loaded, the regression set gives the same results as rc47.
