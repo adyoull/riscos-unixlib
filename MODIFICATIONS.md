@@ -2659,7 +2659,7 @@ Our test didn't show Strada's 10–18% on rc43; P63 removes the extra work that 
   - three runs.
   - **Limit:** the race the extra check closes is narrow, and the test didn't catch its removal (a later unlock wakes the waiter anyway), so this rests on the reasoning above.
 - **The ARM code:** `pthread_mutex_lock`'s fast path is one `ldrex`/`strex` loop and a `dmb`.
-- **Not yet run on the Pi** (it isn't booting). `mwcruntest mutexes` (new) is ready for it: the uncontended cost on core 0 and on a worker, and 5 threads on both cores with condition broadcasts.
+- **On the Pi (rc47, 9 Dec, MWC 0.44):** `mwcruntest mutexes`: an uncontended lock and unlock 47 ns on core 0 and 45 ns on a worker (rc46: 60 and 123); 5 threads on both cores 210 ms (rc46: 220), exact. The rest of the set as rc46.
 
 ### P75. `mprotect` skips pages whose access doesn't change; `tzset` kept a second (`sys/mman-pmp.c`, `time/tzset.c`) - commit `9d1f32a`
 
@@ -2671,7 +2671,38 @@ Our test didn't show Strada's 10–18% on rc43; P63 removes the extra work that 
 - **`mprotect`:** only the pages whose access changes go to the SWI; if none do, no SWI.
 - **`tzset`:** its answer is kept for a second, for the same `LC_TIME` territory. The check is made before the lock is taken. A time zone or daylight-saving change is seen within a second.
 
-**Verification.** The build and `make check`. Not yet run on the Pi.
+**Verification.** The build and `make check`. On the Pi (rc47, 9 Dec): `pmptest`, `mapcache` and the rest of the set as rc46.
+
+### P76. `fprintf` to an unbuffered stream makes one write (`stdio/vfprintf.c`) - commit `7dcbf97`
+
+**Problem.** "Look at the slowest calls" (Strada's Pi run, 9 Dec): in stage 2, 2,500 `OS_GBPB` calls were forwarded to core 0, which spent 779 ms running them. Earlier runs traced most to Strada's own stderr log. `__vfprintf` writes each piece between conversions with its own `fwrite`; on an unbuffered stream (stderr, or after `setvbuf (_IONBF)`) each is a `write ()`, an `OS_GBPB` on a file, forwarded from another core. `fprintf (stderr, "x %d y %s\n", ...)` made five. The fix for this (`__sbprintf`, from FreeBSD) was in the file but disabled.
+
+**Change.** `vfprintf` on an unbuffered, writable stream with a descriptor formats into a 512-byte buffer on the stack (`__vsnprintf`), or a `malloc`ed one if the output is longer, and writes it with one `fwrite`. Same output and return value, `EOF` if the stream's error is set, as before. Without memory, or on an encoding error, it goes the old way. Buffered streams, string streams and read-only ones are unchanged. This is what glibc does.
+
+**Performance and behaviour.** One `write` per `fprintf` instead of one per piece. On the Pi, 4 aux threads writing 1,500 lines each to an unbuffered file: 1,120 ms against 2,700 (rc47). Each call's output now arrives in one piece; before, the big lock held for the whole `fprintf` gave the same lines.
+
+**Verification.** `mwcruntest eprintf` (new, Pi, twice each): return values (14, with `%n` 7; 1,503 for output longer than the buffer; 0 for none), and 4 aux threads x 1,500 lines: all whole, in order. rc47 (`mwcrun47`) passes the line check too, in 2,700 ms.
+
+### P77. mmap's page SWIs without the big lock; MAP_FIXED keeps pages (`sys/mman-pmp.c`, `pthread/mwcrun.c`, `incl-local/internal/mwc.h`) - commit `b13b3ef`
+
+**Problem.** Multicore's review, item 2 and 3 (9 Dec), and Strada's Pi run: `OS_DynamicArea` was the costliest forwarded SWI (3,136 calls, 719 ms waited).
+- **The lock:** the page-list SWIs (21 claim/release, 22 map/unmap) were made with the big lock held, so every other thread that wanted it waited for core 0 too: about 250 µs a call on the Pi, 5.7 ms on RISC OS on Linux.
+- **MAP_FIXED** over a mapping gave every page back (22 and 21) and claimed it again on commit (21 and 22): four SWIs a batch. A decommit made that way (a `PROT_NONE` `MAP_FIXED`), as JavaScriptCore can, cost four SWIs a batch in all, and a read/write `MAP_FIXED` over read/write pages four.
+
+**Change.**
+- **The lock is let go of** around each batch of page-list SWIs, and around the zeroing, when the calling thread is on another core and its own `__pthread_disable_ints` in mmap, munmap, mprotect or mremap is its only hold (`__ul_bkl_let_go_for_swi`: the lock's count is 1). Under malloc's lock, stdio's or any other hold, on core 0, or without MWC, nothing changes.
+- **Pages in flight are never free:** two new kinds. **BUSY:** being given back (free only once the SWIs are done and the lock is held again). **KEPT:** cached pages taken for a mapping being made (out of the cache's count at once). Free pages in a new mapping become RESERVED before any SWI. Everything else (other pages, the cache's count, the hint, the pool's size, new areas) changes only with the lock held. A page another thread is giving back is left to it; `mprotect` on one fails (`ENOMEM`), and a commit over one fails rather than loop.
+- **MAP_FIXED keeps memory** (`pmp_refix`): a read/write page under a new read/write or read-only mapping becomes KEPT (no SWI; the commit zeroes it). Any other page with memory is mapped out (one SWI a batch) and becomes **STALE** (third new kind): kept, not mapped, so any touch faults; the commit maps it in and zeroes it. A `PROT_NONE` one keeps pages only while they and the cache fit the cache's limit (`UnixLib$MMapCache`, 32 MB by default); past it, or with the cache off, they go back to RISC OS as before.
+
+**Performance and behaviour.**
+- **On the Pi**, 4 aux threads each mapping, filling, protecting, `MAP_FIXED`-ing over and unmapping 300 blocks of 64 KB to 1 MB (`mwcruntest pmpmt`): 1,065–1,134 ms with 2,064 SWIs, against 1,282–1,367 ms with 5,304 for rc47. Every block's contents right in both.
+- **`PROT_NONE` `MAP_FIXED` over 64 read/write pages, then `mprotect` back:** 1 SWI and 1, against 2 and 2. A read/write `MAP_FIXED` over read/write pages: none, against 4.
+- **Memory:** a `PROT_NONE` `MAP_FIXED` keeps up to the cache's limit claimed (it was given back). `munmap` gives it back as before.
+
+**Verification.**
+- **`pmptest`** (Pi): new checks of the SWI counts and that every `MAP_FIXED` gives zeros (read/write, read-only, and `PROT_NONE` then read/write/execute); rc47 (`pmptest47`) fails the two count checks, as it should. **`pmptest fixfault`** (new): touching a page a `PROT_NONE` `MAP_FIXED` replaced faults. As with `pmptest fault` on rc47 and rc48, the abort ends the program ("EMT trap") instead of reaching the `SIGSEGV` handler: that is older and separate.
+- **`mwcruntest pmpmt`** (new, Pi, twice): 0 wrong.
+- **Pi regression set (Test.UL336, MWC 0.44):** K0, L9, L1, L0, L3, N0, P0, Y0 and `mapcache`, `mcachetest`, `tcache`, `bursts`, `mwcruntest` give the same results as rc47; only area numbers, addresses and timings differ.
 
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
