@@ -70,6 +70,9 @@ static char sccsid[] = "@(#)vfprintf.c	8.1 (Berkeley) 6/4/93";
 #define va_arg(v,l)	__builtin_va_arg(v,l)
 #define va_copy(d,s)	__builtin_va_copy(d,s)
 
+/* (P76) stdio/printf.c.  */
+extern int __vsnprintf (char *, size_t, const char *, va_list);
+
 struct __siov {
         void    *iov_base;
         size_t  iov_len;
@@ -422,6 +425,42 @@ vfprintf(FILE * __restrict fp, const char * __restrict fmt0, va_list ap)
 
 {
 	int ret;
+
+	/* 2026 (P76): an unbuffered stream (stderr, or after setvbuf
+	   _IONBF) gets the whole of the output in one write, made in a
+	   buffer first, as glibc does (and as the disabled __sbprintf above
+	   once did).  __vfprintf writes each piece between conversions
+	   separately, and on an unbuffered stream each is a write (): an
+	   fprintf (stderr, "x %d y %s\n", ...) made five, each an OS_GBPB,
+	   and on another core each one forwarded to core 0 (Strada's log,
+	   2,500 OS_GBPB a run, 9 Dec).  The output and return value are the
+	   same; it just comes out at once.  Anything the buffer can't take
+	   (no memory, an encoding error) goes the old way.  */
+	if (__validfp (fp) && fp->o_base == NULL && fp->fd >= 0
+	    && fp->__mode.__bits.__write && !fp->__error) {
+		char small[512];
+		va_list ap2;
+		va_copy(ap2, ap);
+		int n = __vsnprintf(small, sizeof (small), fmt0, ap2);
+		va_end(ap2);
+		char *big = NULL;
+		if (n >= (int) sizeof (small) && (big = malloc(n + 1)) != NULL) {
+			va_copy(ap2, ap);
+			int n2 = __vsnprintf(big, n + 1, fmt0, ap2);
+			va_end(ap2);
+			if (n2 != n) {
+				free(big);
+				big = NULL;
+				n = -1;
+			}
+		}
+		if (n >= 0 && (n < (int) sizeof (small) || big != NULL)) {
+			if (n > 0)
+				fwrite(big ? big : small, 1, n, fp);
+			free(big);
+			return fp->__error ? EOF : n;
+		}
+	}
 
 	/* FLOCKFILE(fp); */
 	ret = __vfprintf(fp, fmt0, ap);
