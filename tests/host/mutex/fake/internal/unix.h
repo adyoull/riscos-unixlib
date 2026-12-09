@@ -1,0 +1,5 @@
+/* Host test shim (P74).  */
+struct __pthread_callevery_block { volatile int pthread_worksemaphore; };
+struct ul_global { int pthread_system_running;
+		   struct __pthread_callevery_block *pthread_callevery_rma; };
+extern struct ul_global __ul_global;

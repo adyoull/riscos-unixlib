@@ -459,8 +459,14 @@ static void
 bkl_release (void)
 {
   bkl.count = 0;
-  __atomic_store_n (&bkl.owner, 0, __ATOMIC_SEQ_CST);
-  if (__atomic_load_n (&bkl.waiters, __ATOMIC_SEQ_CST) != 0)
+  /* 2026 (P74, from Multicore's review, 9 Dec): a release store, then
+     one full barrier before the waiter count is read (the store must be
+     seen before the read: a thread going to sleep adds itself to the
+     count and then reads the owner).  Two barriers where SEQ_CST store
+     and load made three.  */
+  __atomic_store_n (&bkl.owner, 0, __ATOMIC_RELEASE);
+  __atomic_thread_fence (__ATOMIC_SEQ_CST);
+  if (__atomic_load_n (&bkl.waiters, __ATOMIC_RELAXED) != 0)
     (void) futex_wake (&bkl.owner, 1);
 }
 
@@ -564,7 +570,11 @@ bkl_lock_aux (pthread_t self)
 	  bkl.count = 1;
 	  return sleeps;
 	}
-      unsigned int limit = expected == BKL_CORE0 ? 100 : BKL_AUX_SPINS;
+      /* (P74) 1000 when core 0 holds it (was 100, under a microsecond):
+	 core 0's holds are as short as an aux thread's unless the
+	 switcher has taken core 0 away, and a sleep and wake costs far
+	 more than a few microseconds of spinning.  */
+      unsigned int limit = expected == BKL_CORE0 ? 1000 : BKL_AUX_SPINS;
       while (spins < limit
 	     && __atomic_load_n (&bkl.owner, __ATOMIC_RELAXED) != 0)
 	{

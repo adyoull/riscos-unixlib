@@ -54,6 +54,9 @@
      bigleak   (P37) a 20 MB block not freed before exit; then run
                bigcount: none of this program's Block areas are left.
      tcache0   (P62) the same with threads on this core.
+     mutexes   (P74) an uncontended mutex lock + unlock on core 0 and on
+               another core (ns); 3 aux threads and 2 core-0 threads
+               taking one mutex 100,000 times each: exact, never two in.
      clock0    (P72) CLOCK_MONOTONIC on core 0: the cost of a read; 500 ms
                of it against clock (); main and a worker read in turn
                20,000 times each, never going backwards.
@@ -1680,6 +1683,83 @@ time_pairs (int where, int big, long *bad)
   return (now_ns () - t0) / 1000000;
 }
 
+/* ---- (P74) mutexes without the big lock ------------------------------ */
+
+static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t mx_cond = PTHREAD_COND_INITIALIZER;
+static long mx_count, mx_bad;
+static volatile int mx_inside;
+
+static long long
+mx_uncontended (void)
+{
+  long long t0 = now_ns ();
+  for (int i = 0; i < 1000000; i++)
+    {
+      pthread_mutex_lock (&mx);
+      pthread_mutex_unlock (&mx);
+    }
+  return (now_ns () - t0) / 1000000;	/* ns a pair */
+}
+
+static void *
+mx_cost_thread (void *arg)
+{
+  (void) arg;
+  return (void *) (long) mx_uncontended ();
+}
+
+static void *
+mx_worker (void *arg)
+{
+  int n = (int) (intptr_t) arg;
+  for (int i = 0; i < n; i++)
+    {
+      pthread_mutex_lock (&mx);
+      if (mx_inside++ != 0)
+	mx_bad++;
+      long c = mx_count;
+      if ((i & 1023) == 0)
+	sched_yield ();
+      mx_count = c + 1;
+      mx_inside--;
+      if ((i & 255) == 0)
+	pthread_cond_broadcast (&mx_cond);
+      pthread_mutex_unlock (&mx);
+    }
+  return NULL;
+}
+
+static int
+mutexes_mode (void)
+{
+  long long c0 = mx_uncontended ();
+  pthread_t t;
+  void *r;
+  make (&t, mx_cost_thread, NULL);
+  pthread_join (t, &r);
+  printf ("mutexes: uncontended lock + unlock: %lld ns on core 0, %ld ns on"
+	  " another core\n", c0, (long) r);
+  /* 3 aux threads and 2 core-0 threads (the main one too), with
+     condition broadcasts under the mutex.  */
+  pthread_t w[4];
+  const int n = 100000;
+  long long t0 = now_ns ();
+  for (int i = 0; i < 3; i++)
+    make (&w[i], mx_worker, (void *) (intptr_t) n);
+  pthread_create (&w[3], NULL, mx_worker, (void *) (intptr_t) n);
+  mx_worker ((void *) (intptr_t) n);
+  for (int i = 0; i < 4; i++)
+    pthread_join (w[i], NULL);
+  long want = 5L * n;
+  int bad = mx_count != want || mx_bad != 0 || mx.owner != NULL
+	    || mx.waiting != NULL;
+  printf ("mutexes: 3 aux threads and 2 on this core x %d: %ld of %ld,"
+	  " %ld times two inside, in %lld ms\n%s\n", n, mx_count, want, mx_bad,
+	  (now_ns () - t0) / 1000000, bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 /* ---- (P72) core 0 reads the counter for CLOCK_MONOTONIC ------------- */
 
 static volatile int pp_turn;		/* 0: main's turn, 1: the worker's */
@@ -2105,6 +2185,8 @@ main (int argc, char **argv)
     return spinlock_mode ();
   if (strcmp (mode, "clock0") == 0)
     return clock0_mode ();
+  if (strcmp (mode, "mutexes") == 0)
+    return mutexes_mode ();
   if (strcmp (mode, "bigblock") == 0)
     return bigblock_mode ();
   if (strcmp (mode, "bigoff") == 0)

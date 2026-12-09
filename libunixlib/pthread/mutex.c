@@ -95,6 +95,13 @@ pthread_mutex_trylock (pthread_mutex_t *mutex)
   if (mutex == NULL || mutex->type != LOCK_MUTEX)
     return EINVAL;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (__pthread_mutex_try_take (mutex))	/* (P74) */
+    {
+      mutex->count = 1;
+      return 0;
+    }
+#endif
   return __pthread_lock_lock (mutex, LOCK_MUTEX, 1);
 }
 
@@ -105,6 +112,21 @@ pthread_mutex_lock (pthread_mutex_t *mutex)
   if (mutex == NULL || mutex->type != LOCK_MUTEX)
     return EINVAL;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P74): the common case, a free mutex, with one atomic
+     compare-and-swap of the owner and nothing held: no big lock, which
+     with threads on other cores (MWC) is a program-wide lock (Multicore,
+     9 Dec: an uncontended lock and unlock took 56 ns on core 0 before
+     MWC and 213 ns after; 324-460 ns on a worker under RISC OS on
+     Linux).  lock.c takes the owner the same way, so the two can't both
+     have it.  The count is the owner's alone.  */
+  if (__pthread_mutex_try_take (mutex))
+    {
+      mutex->count = 1;
+      return 0;
+    }
+  return __pthread_lock_lock (mutex, LOCK_MUTEX, 0);
+#else
   /* 2026 (P10): the common case, a free mutex, without the general code
      (lock.c): with switching held off, take it as __pthread_lock_acquire
      does.  Anything else (held by this thread or another) goes the old
@@ -120,6 +142,7 @@ pthread_mutex_lock (pthread_mutex_t *mutex)
   release_switching ();
 
   return __pthread_lock_lock (mutex, LOCK_MUTEX, 0);
+#endif
 }
 
 /* Unlock a previously locked mutex */
@@ -130,6 +153,27 @@ pthread_mutex_unlock (pthread_mutex_t *mutex)
      nobody waiting for it, without the general code: with switching held
      off, give it up as __pthread_lock_unlock does (there is nobody to
      wake, and so no yield).  Anything else goes the old way.  */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P74): held once by this thread with nobody waiting: give it up
+     with an atomic store and nothing held.  A thread that starts to wait
+     meanwhile adds itself to the list (holding the big lock), then
+     reads the owner again before it sleeps; this side clears the owner,
+     then reads the list.  A full barrier between each side's write and
+     read means at least one sees the other: the waiter takes the mutex
+     itself, or it is woken here (with the general code's wake).  */
+  if (mutex != NULL && mutex->type == LOCK_MUTEX
+      && mutex->owner == __pthread_running_thread && mutex->count == 1
+      && __atomic_load_n (&mutex->waiting, __ATOMIC_RELAXED) == NULL)
+    {
+      mutex->count = 0;
+      __atomic_store_n (&mutex->owner, NULL, __ATOMIC_RELEASE);
+      __atomic_thread_fence (__ATOMIC_SEQ_CST);
+      if (__atomic_load_n (&mutex->waiting, __ATOMIC_RELAXED) != NULL)
+	__pthread_lock_wake (mutex);
+      return 0;
+    }
+  return __pthread_lock_unlock (mutex, 1);
+#else
   if (mutex != NULL)
     {
       hold_switching ();
@@ -146,4 +190,5 @@ pthread_mutex_unlock (pthread_mutex_t *mutex)
     }
 
   return __pthread_lock_unlock (mutex,1);
+#endif
 }

@@ -11,6 +11,18 @@
 #include <internal/os.h>
 #include <internal/mwc.h>
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P74): a mutex's owner is taken only by an atomic compare-and-
+   swap (__pthread_mutex_try_take), here as in pthread/mutex.c's fast
+   path, which takes a free mutex without the hold; and given up by an
+   atomic store.  Read and write locks are unchanged: all of their work
+   is done with the hold taken.  */
+#  define MUTEX_FREE_TAKE(m, type) \
+  ((type) == LOCK_MUTEX ? __pthread_mutex_try_take (m) : (m)->owner == NULL)
+#else
+#  define MUTEX_FREE_TAKE(m, type) ((m)->owner == NULL)
+#endif
+
 /* Mark a mutex/rwlock as owned by the current thread */
 static void
 __pthread_lock_acquire (pthread_mutex_t *mutex, const enum __pthread_locktype type)
@@ -50,6 +62,23 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
     {
       __pthread_running_thread->state = STATE_MUTEX_WAIT;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      /* (P74) This thread is on the list: read the owner once more
+	 before sleeping, after a full barrier.  The fast unlock clears
+	 the owner and then reads the list, also after one, so either it
+	 sees this thread and wakes it, or this thread sees the mutex
+	 free and takes it here.  */
+      if (type == LOCK_MUTEX)
+	{
+	  __atomic_thread_fence (__ATOMIC_SEQ_CST);
+	  if (__pthread_mutex_try_take (mutex))
+	    {
+	      __pthread_running_thread->state = STATE_RUNNING;
+	      break;
+	    }
+	}
+#endif
+
 #ifdef PTHREAD_DEBUG
       debug_printf ("-- __pthread_lock_block: Unavailable, yielding %p from %p\n", mutex, __pthread_running_thread);
 #endif
@@ -62,7 +91,7 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
 #endif
       __pthread_disable_ints ();
 
-      if (mutex->owner == NULL)
+      if (MUTEX_FREE_TAKE (mutex, type))
         wait = 0; /* Lock is now available for us */
       else
         {
@@ -123,7 +152,8 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
     }
 #endif
 
-  if (mutex->owner == NULL || (mutex->type == LOCK_READ && type == LOCK_READ))
+  if (MUTEX_FREE_TAKE (mutex, type)
+      || (mutex->type == LOCK_READ && type == LOCK_READ))
     {
       /* Mutex is currently available */
       if (type == LOCK_READ)
@@ -226,7 +256,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
     {
       pthread_t thread;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      __atomic_store_n (&mutex->owner, NULL, __ATOMIC_RELEASE);	/* (P74) */
+#else
       mutex->owner = NULL;
+#endif
 
       thread = mutex->waiting;
 
@@ -280,3 +314,23 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
 
   return 0;
 }
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P74): after pthread_mutex_unlock's fast path (pthread/mutex.c)
+   cleared the owner and then found a thread waiting: wake the first, as
+   __pthread_lock_unlock does.  Woken, a waiter tries for the mutex again
+   (in __pthread_lock_block), and if another thread got there first it
+   waits again: that thread's unlock will find it on the list.  */
+void
+__pthread_lock_wake (pthread_mutex_t *mutex)
+{
+  __pthread_disable_ints ();
+  for (pthread_t thread = mutex->waiting; thread; thread = thread->nextwait)
+    if (thread->mutextype == LOCK_WRITE || thread->mutextype == LOCK_MUTEX)
+      {
+	__pthread_wake (thread);
+	break;
+      }
+  __pthread_enable_ints ();
+}
+#endif

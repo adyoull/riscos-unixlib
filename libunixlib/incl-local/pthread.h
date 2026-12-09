@@ -336,6 +336,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
 extern int __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype, const int trylock);
 extern int __pthread_lock_unlock (pthread_mutex_t *mutex, const int yield);
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P74): take a free mutex for the running thread with one atomic
+   compare-and-swap of its owner (nothing held); 1 if taken.  Every
+   taking of a mutex's owner goes through this (pthread/mutex.c's fast
+   path and lock.c's), so two threads can't both have it.  */
+static inline int
+__pthread_mutex_try_take (pthread_mutex_t *mutex)
+{
+  pthread_t expected = NULL;
+  return __atomic_compare_exchange_n (&mutex->owner, &expected,
+				      __pthread_running_thread, 0,
+				      __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+
+/* (P74) Wake a mutex's waiters as __pthread_lock_unlock does, after the
+   fast unlock (pthread/mutex.c) found some (takes the hold itself).  */
+extern void __pthread_lock_wake (pthread_mutex_t *mutex);
+#endif
+
 /* Call all cleanup handlers registered for the current thread */
 extern void __pthread_cleanup_callhandlers (void);
 

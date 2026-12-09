@@ -46,6 +46,8 @@ echo "== host tests: rename() and file types"
 tests/host/rename/run.sh
 echo "== host tests: semaphores (sem_wait blocks, sem_timedwait)"
 tests/host/sem/run.sh
+echo "== host tests: mutexes without the big lock (P74), on real threads"
+tests/host/mutex/run.sh
 
 echo "== data alignment: libunixlib.a, crt0.o, gcrt0.o (D2; needs a build)"
 if [ -f build/work/build/.libs/libunixlib.a ]; then
