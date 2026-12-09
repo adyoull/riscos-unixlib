@@ -26,10 +26,27 @@ char *tzname[2] = { __tzname[0], __tzname[1] };
 /* System V compatibility variables.  */
 int timezone = 0, daylight = 0;
 
+#ifndef __TARGET_SCL__
+/* 2026 (P75, from Multicore's review, 9 Dec): the answer is kept for a
+   second (for the same LC_TIME territory).  localtime, mktime, strftime,
+   ctime_r and gettimeofday call tzset each time, and each call was two
+   Territory SWIs, forwarded to core 0 from a thread on another core,
+   with the big lock held across them.  A time zone or daylight-saving
+   change is seen within a second.  */
+static int tz_valid, tz_territory;
+static clock_t tz_when;
+#endif
+
 void
 tzset (void)
 {
 #ifndef __TARGET_SCL__
+  int territory = __locale_global.locale_territory[LC_TIME];
+  if (__atomic_load_n (&tz_valid, __ATOMIC_ACQUIRE)
+      && territory == tz_territory
+      && (unsigned long) __ul_clock_os () - (unsigned long) tz_when < 100)
+    return;
+
   PTHREAD_UNSAFE
 #endif
 
@@ -78,4 +95,10 @@ tzset (void)
   /* Add 1 hour if we're in daylight saving time.  */
   if (daylight)
     timezone += 3600 * daylight;
+
+#ifndef __TARGET_SCL__
+  tz_territory = territory;
+  tz_when = __ul_clock_os ();
+  __atomic_store_n (&tz_valid, 1, __ATOMIC_RELEASE);
+#endif
 }

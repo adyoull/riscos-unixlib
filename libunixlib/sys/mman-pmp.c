@@ -509,15 +509,24 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	     && (a->kind[first + i + run] == PG_MAPPED
 		 || a->kind[first + i + run] == PG_HIDDEN))
 	run++;
+      /* (P75, from Multicore's review, 9 Dec) Only the pages whose
+	 access changes: a page mapped already with PROT goes without a
+	 SWI (WebKit's JavaScriptCore commits ranges that are partly
+	 committed already).  */
+      unsigned m = 0;
       for (unsigned k = 0; k < run; k++)
 	{
-	  list[k][0] = first + i + k;
-	  list[k][1] = first + i + k;
-	  list[k][2] = ap;
-	  a->prot[first + i + k] = prot;
-	  a->kind[first + i + k] = PG_MAPPED;
+	  unsigned pg = first + i + k;
+	  if (a->kind[pg] == PG_MAPPED && a->prot[pg] == prot)
+	    continue;
+	  list[m][0] = pg;
+	  list[m][1] = pg;
+	  list[m][2] = ap;
+	  m++;
+	  a->prot[pg] = prot;
+	  a->kind[pg] = PG_MAPPED;
 	}
-      if (!pmp_list (a, 22, list, run))
+      if (m && !pmp_list (a, 22, list, m))
 	return 0;
       i += run;
     }
