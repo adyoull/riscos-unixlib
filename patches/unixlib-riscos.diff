@@ -2035,7 +2035,7 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..594dc16 100644
+index eed3e61..7dd16f7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 @@ -102,16 +102,108 @@ struct __pthread_thread
@@ -2203,7 +2203,33 @@ index eed3e61..594dc16 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -215,6 +352,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -199,6 +336,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
+ extern int __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype, const int trylock);
+ extern int __pthread_lock_unlock (pthread_mutex_t *mutex, const int yield);
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (P74): take a free mutex for the running thread with one atomic
++   compare-and-swap of its owner (nothing held); 1 if taken.  Every
++   taking of a mutex's owner goes through this (pthread/mutex.c's fast
++   path and lock.c's), so two threads can't both have it.  */
++static inline int
++__pthread_mutex_try_take (pthread_mutex_t *mutex)
++{
++  pthread_t expected = NULL;
++  return __atomic_compare_exchange_n (&mutex->owner, &expected,
++				      __pthread_running_thread, 0,
++				      __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
++}
++
++/* (P74) Wake a mutex's waiters as __pthread_lock_unlock does, after the
++   fast unlock (pthread/mutex.c) found some (takes the hold itself).  */
++extern void __pthread_lock_wake (pthread_mutex_t *mutex);
++#endif
++
+ /* Call all cleanup handlers registered for the current thread */
+ extern void __pthread_cleanup_callhandlers (void);
+ 
+@@ -215,6 +371,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
  
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
@@ -6845,18 +6871,52 @@ index 54bb6bf..51eabca 100644
      }
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c b/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
-index d3fe656..34d2437 100644
+index d3fe656..ad8bc41 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
-@@ -9,6 +9,7 @@
+@@ -9,6 +9,19 @@
  #include <limits.h>
  
  #include <internal/os.h>
 +#include <internal/mwc.h>
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (P74): a mutex's owner is taken only by an atomic compare-and-
++   swap (__pthread_mutex_try_take), here as in pthread/mutex.c's fast
++   path, which takes a free mutex without the hold; and given up by an
++   atomic store.  Read and write locks are unchanged: all of their work
++   is done with the hold taken.  */
++#  define MUTEX_FREE_TAKE(m, type) \
++  ((type) == LOCK_MUTEX ? __pthread_mutex_try_take (m) : (m)->owner == NULL)
++#else
++#  define MUTEX_FREE_TAKE(m, type) ((m)->owner == NULL)
++#endif
  
  /* Mark a mutex/rwlock as owned by the current thread */
  static void
-@@ -54,7 +55,11 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
+@@ -49,15 +62,36 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
+     {
+       __pthread_running_thread->state = STATE_MUTEX_WAIT;
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      /* (P74) This thread is on the list: read the owner once more
++	 before sleeping, after a full barrier.  The fast unlock clears
++	 the owner and then reads the list, also after one, so either it
++	 sees this thread and wakes it, or this thread sees the mutex
++	 free and takes it here.  */
++      if (type == LOCK_MUTEX)
++	{
++	  __atomic_thread_fence (__ATOMIC_SEQ_CST);
++	  if (__pthread_mutex_try_take (mutex))
++	    {
++	      __pthread_running_thread->state = STATE_RUNNING;
++	      break;
++	    }
++	}
++#endif
++
+ #ifdef PTHREAD_DEBUG
+       debug_printf ("-- __pthread_lock_block: Unavailable, yielding %p from %p\n", mutex, __pthread_running_thread);
  #endif
        __pthread_enable_ints ();
        /* Yield until the mutex becomes available */
@@ -6867,11 +6927,16 @@ index d3fe656..34d2437 100644
 +#endif
        __pthread_disable_ints ();
  
-       if (mutex->owner == NULL)
-@@ -105,6 +110,19 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
+-      if (mutex->owner == NULL)
++      if (MUTEX_FREE_TAKE (mutex, type))
+         wait = 0; /* Lock is now available for us */
+       else
+         {
+@@ -105,7 +139,21 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
    debug_printf ("-- __pthread_lock_lock: %p type %d for %p\n", mutex, type, __pthread_running_thread);
  #endif
  
+-  if (mutex->owner == NULL || (mutex->type == LOCK_READ && type == LOCK_READ))
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  /* 2026 (P25): held by a thread on another core that MWC_TaskExit has
 +     killed (the program is exiting): it never lets go, so take it over
@@ -6885,10 +6950,24 @@ index d3fe656..34d2437 100644
 +    }
 +#endif
 +
-   if (mutex->owner == NULL || (mutex->type == LOCK_READ && type == LOCK_READ))
++  if (MUTEX_FREE_TAKE (mutex, type)
++      || (mutex->type == LOCK_READ && type == LOCK_READ))
      {
        /* Mutex is currently available */
-@@ -232,7 +250,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+       if (type == LOCK_READ)
+@@ -208,7 +256,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+     {
+       pthread_t thread;
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      __atomic_store_n (&mutex->owner, NULL, __ATOMIC_RELEASE);	/* (P74) */
++#else
+       mutex->owner = NULL;
++#endif
+ 
+       thread = mutex->waiting;
+ 
+@@ -232,7 +284,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
        if (write != NULL)
          {
            /* A writer was found, so give it a chance to run */
@@ -6900,7 +6979,7 @@ index d3fe656..34d2437 100644
          }
        else
          {
-@@ -241,7 +263,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+@@ -241,7 +297,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
  
            while (thread)
              {
@@ -6912,8 +6991,32 @@ index d3fe656..34d2437 100644
                thread = thread->nextwait;
              }
          }
+@@ -254,3 +314,23 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+ 
+   return 0;
+ }
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (P74): after pthread_mutex_unlock's fast path (pthread/mutex.c)
++   cleared the owner and then found a thread waiting: wake the first, as
++   __pthread_lock_unlock does.  Woken, a waiter tries for the mutex again
++   (in __pthread_lock_block), and if another thread got there first it
++   waits again: that thread's unlock will find it on the list.  */
++void
++__pthread_lock_wake (pthread_mutex_t *mutex)
++{
++  __pthread_disable_ints ();
++  for (pthread_t thread = mutex->waiting; thread; thread = thread->nextwait)
++    if (thread->mutextype == LOCK_WRITE || thread->mutextype == LOCK_MUTEX)
++      {
++	__pthread_wake (thread);
++	break;
++      }
++  __pthread_enable_ints ();
++}
++#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mutex.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mutex.c
-index b83909d..c2f1b70 100644
+index b83909d..2ecb323 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/mutex.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mutex.c
 @@ -5,6 +5,44 @@
@@ -6961,10 +7064,39 @@ index b83909d..c2f1b70 100644
  /* Initialise a mutex object with the specified attributes */
  int
  pthread_mutex_init (pthread_mutex_t *mutex, const pthread_mutexattr_t *attr)
-@@ -67,6 +105,20 @@ pthread_mutex_lock (pthread_mutex_t *mutex)
+@@ -57,6 +95,13 @@ pthread_mutex_trylock (pthread_mutex_t *mutex)
    if (mutex == NULL || mutex->type != LOCK_MUTEX)
      return EINVAL;
  
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  if (__pthread_mutex_try_take (mutex))	/* (P74) */
++    {
++      mutex->count = 1;
++      return 0;
++    }
++#endif
+   return __pthread_lock_lock (mutex, LOCK_MUTEX, 1);
+ }
+ 
+@@ -67,12 +112,83 @@ pthread_mutex_lock (pthread_mutex_t *mutex)
+   if (mutex == NULL || mutex->type != LOCK_MUTEX)
+     return EINVAL;
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P74): the common case, a free mutex, with one atomic
++     compare-and-swap of the owner and nothing held: no big lock, which
++     with threads on other cores (MWC) is a program-wide lock (Multicore,
++     9 Dec: an uncontended lock and unlock took 56 ns on core 0 before
++     MWC and 213 ns after; 324-460 ns on a worker under RISC OS on
++     Linux).  lock.c takes the owner the same way, so the two can't both
++     have it.  The count is the owner's alone.  */
++  if (__pthread_mutex_try_take (mutex))
++    {
++      mutex->count = 1;
++      return 0;
++    }
++  return __pthread_lock_lock (mutex, LOCK_MUTEX, 0);
++#else
 +  /* 2026 (P10): the common case, a free mutex, without the general code
 +     (lock.c): with switching held off, take it as __pthread_lock_acquire
 +     does.  Anything else (held by this thread or another) goes the old
@@ -6980,9 +7112,10 @@ index b83909d..c2f1b70 100644
 +  release_switching ();
 +
    return __pthread_lock_lock (mutex, LOCK_MUTEX, 0);
++#endif
  }
  
-@@ -74,5 +126,24 @@ pthread_mutex_lock (pthread_mutex_t *mutex)
+ /* Unlock a previously locked mutex */
  int
  pthread_mutex_unlock (pthread_mutex_t *mutex)
  {
@@ -6990,6 +7123,27 @@ index b83909d..c2f1b70 100644
 +     nobody waiting for it, without the general code: with switching held
 +     off, give it up as __pthread_lock_unlock does (there is nobody to
 +     wake, and so no yield).  Anything else goes the old way.  */
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P74): held once by this thread with nobody waiting: give it up
++     with an atomic store and nothing held.  A thread that starts to wait
++     meanwhile adds itself to the list (holding the big lock), then
++     reads the owner again before it sleeps; this side clears the owner,
++     then reads the list.  A full barrier between each side's write and
++     read means at least one sees the other: the waiter takes the mutex
++     itself, or it is woken here (with the general code's wake).  */
++  if (mutex != NULL && mutex->type == LOCK_MUTEX
++      && mutex->owner == __pthread_running_thread && mutex->count == 1
++      && __atomic_load_n (&mutex->waiting, __ATOMIC_RELAXED) == NULL)
++    {
++      mutex->count = 0;
++      __atomic_store_n (&mutex->owner, NULL, __ATOMIC_RELEASE);
++      __atomic_thread_fence (__ATOMIC_SEQ_CST);
++      if (__atomic_load_n (&mutex->waiting, __ATOMIC_RELAXED) != NULL)
++	__pthread_lock_wake (mutex);
++      return 0;
++    }
++  return __pthread_lock_unlock (mutex, 1);
++#else
 +  if (mutex != NULL)
 +    {
 +      hold_switching ();
@@ -7006,6 +7160,7 @@ index b83909d..c2f1b70 100644
 +    }
 +
    return __pthread_lock_unlock (mutex,1);
++#endif
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
 new file mode 100644
@@ -7252,10 +7407,10 @@ index 0000000..f5b1692
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..f789dce
+index 0000000..ffc5f36
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2161 @@
+@@ -0,0 +1,2171 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -7717,8 +7872,14 @@ index 0000000..f789dce
 +bkl_release (void)
 +{
 +  bkl.count = 0;
-+  __atomic_store_n (&bkl.owner, 0, __ATOMIC_SEQ_CST);
-+  if (__atomic_load_n (&bkl.waiters, __ATOMIC_SEQ_CST) != 0)
++  /* 2026 (P74, from Multicore's review, 9 Dec): a release store, then
++     one full barrier before the waiter count is read (the store must be
++     seen before the read: a thread going to sleep adds itself to the
++     count and then reads the owner).  Two barriers where SEQ_CST store
++     and load made three.  */
++  __atomic_store_n (&bkl.owner, 0, __ATOMIC_RELEASE);
++  __atomic_thread_fence (__ATOMIC_SEQ_CST);
++  if (__atomic_load_n (&bkl.waiters, __ATOMIC_RELAXED) != 0)
 +    (void) futex_wake (&bkl.owner, 1);
 +}
 +
@@ -7822,7 +7983,11 @@ index 0000000..f789dce
 +	  bkl.count = 1;
 +	  return sleeps;
 +	}
-+      unsigned int limit = expected == BKL_CORE0 ? 100 : BKL_AUX_SPINS;
++      /* (P74) 1000 when core 0 holds it (was 100, under a microsecond):
++	 core 0's holds are as short as an aux thread's unless the
++	 switcher has taken core 0 away, and a sleep and wake costs far
++	 more than a few microseconds of spinning.  */
++      unsigned int limit = expected == BKL_CORE0 ? 1000 : BKL_AUX_SPINS;
 +      while (spins < limit
 +	     && __atomic_load_n (&bkl.owner, __ATOMIC_RELAXED) != 0)
 +	{
@@ -20296,10 +20461,10 @@ index 14d4f3e..2831637 100644
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
 new file mode 100644
-index 0000000..2496529
+index 0000000..db41ee7
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
-@@ -0,0 +1,937 @@
+@@ -0,0 +1,946 @@
 +/* Anonymous memory mappings in UnixLib's own dynamic area.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -20811,15 +20976,24 @@ index 0000000..2496529
 +	     && (a->kind[first + i + run] == PG_MAPPED
 +		 || a->kind[first + i + run] == PG_HIDDEN))
 +	run++;
++      /* (P75, from Multicore's review, 9 Dec) Only the pages whose
++	 access changes: a page mapped already with PROT goes without a
++	 SWI (WebKit's JavaScriptCore commits ranges that are partly
++	 committed already).  */
++      unsigned m = 0;
 +      for (unsigned k = 0; k < run; k++)
 +	{
-+	  list[k][0] = first + i + k;
-+	  list[k][1] = first + i + k;
-+	  list[k][2] = ap;
-+	  a->prot[first + i + k] = prot;
-+	  a->kind[first + i + k] = PG_MAPPED;
++	  unsigned pg = first + i + k;
++	  if (a->kind[pg] == PG_MAPPED && a->prot[pg] == prot)
++	    continue;
++	  list[m][0] = pg;
++	  list[m][1] = pg;
++	  list[m][2] = ap;
++	  m++;
++	  a->prot[pg] = prot;
++	  a->kind[pg] = PG_MAPPED;
 +	}
-+      if (!pmp_list (a, 22, list, run))
++      if (m && !pmp_list (a, 22, list, m))
 +	return 0;
 +      i += run;
 +    }
@@ -22148,6 +22322,49 @@ index 0000000..2f754aa
 +    return 0;
 +  return base;
 +}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/time/tzset.c b/gcc4/recipe/files/gcc/libunixlib/time/tzset.c
+index 68e5be6..4dae918 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/time/tzset.c
++++ b/gcc4/recipe/files/gcc/libunixlib/time/tzset.c
+@@ -26,10 +26,27 @@ char *tzname[2] = { __tzname[0], __tzname[1] };
+ /* System V compatibility variables.  */
+ int timezone = 0, daylight = 0;
+ 
++#ifndef __TARGET_SCL__
++/* 2026 (P75, from Multicore's review, 9 Dec): the answer is kept for a
++   second (for the same LC_TIME territory).  localtime, mktime, strftime,
++   ctime_r and gettimeofday call tzset each time, and each call was two
++   Territory SWIs, forwarded to core 0 from a thread on another core,
++   with the big lock held across them.  A time zone or daylight-saving
++   change is seen within a second.  */
++static int tz_valid, tz_territory;
++static clock_t tz_when;
++#endif
++
+ void
+ tzset (void)
+ {
+ #ifndef __TARGET_SCL__
++  int territory = __locale_global.locale_territory[LC_TIME];
++  if (__atomic_load_n (&tz_valid, __ATOMIC_ACQUIRE)
++      && territory == tz_territory
++      && (unsigned long) __ul_clock_os () - (unsigned long) tz_when < 100)
++    return;
++
+   PTHREAD_UNSAFE
+ #endif
+ 
+@@ -78,4 +95,10 @@ tzset (void)
+   /* Add 1 hour if we're in daylight saving time.  */
+   if (daylight)
+     timezone += 3600 * daylight;
++
++#ifndef __TARGET_SCL__
++  tz_territory = territory;
++  tz_when = __ul_clock_os ();
++  __atomic_store_n (&tz_valid, 1, __ATOMIC_RELEASE);
++#endif
+ }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/atpath.c b/gcc4/recipe/files/gcc/libunixlib/unix/atpath.c
 new file mode 100644
 index 0000000..d50ca18
