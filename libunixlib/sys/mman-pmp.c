@@ -442,16 +442,6 @@ pmp_take_back (int let_go)
   __ul_bkl_take_back (let_go);
 }
 
-/* pmp_list with the lock let go of (if it may be).  */
-static int
-pmp_list_out (struct pmp *a, int reason, unsigned (*list)[3], unsigned n)
-{
-  int out = pmp_let_go ();
-  int ok = pmp_list (a, reason, list, n);
-  pmp_take_back (out);
-  return ok;
-}
-
 /* (P54) Pages from INDEX on may be free again.  */
 static inline void
 pmp_hint (struct pmp *a, unsigned index)
@@ -460,12 +450,55 @@ pmp_hint (struct pmp *a, unsigned index)
     a->hint = index;
 }
 
+/* 2026 (P78, from Multicore's review of P77, 9 Dec): every page a batch
+   of SWIs is about is BUSY while the lock is let go of, whatever it will
+   be after, and is given its new kind by the thread that made the SWIs,
+   before it takes the lock back (a release store: no lock needed, the
+   page is that thread's).  A call that meets a BUSY page in its range
+   waits, with the lock held, until it isn't (pmp_settle): the other
+   thread doesn't need the lock to finish.  P77 left a page RESERVED (or
+   MAPPED, STALE, HIDDEN) during its SWIs, so a second thread's mprotect
+   or MAP_FIXED on the same page could act on it at the same time: two
+   claims of one page, or a page claimed that still had one.
+
+   So a call is done a batch at a time: another thread may act on pages
+   of the same range between this one's batches (each page's change is
+   whole, as if one call came before the other), and after each batch
+   with the lock let go of, the rest of the range is settled again.  A
+   call made of steps over the whole range (MAP_FIXED: what was there
+   goes, then the commit) settles it between them.  */
+static inline void
+pmp_set (struct pmp *a, unsigned pg, int kind)
+{
+  __atomic_store_n (&a->kind[pg], (unsigned char) kind, __ATOMIC_RELEASE);
+}
+
+/* Wait until no page of FIRST..FIRST+N-1 is BUSY.  With the lock held.  */
+static void
+pmp_settle (struct pmp *a, unsigned first, unsigned n)
+{
+  for (unsigned k = 0; k < n; k++)
+    while (__atomic_load_n (&a->kind[first + k], __ATOMIC_ACQUIRE)
+	   == PG_BUSY)
+      __ul_mwc_pause ();
+}
+
+/* Take the lock back after a batch, and settle the rest of the range
+   (FIRST..FIRST+N-1) if it was let go of.  */
+static inline void
+pmp_back (int out, struct pmp *a, unsigned first, unsigned n)
+{
+  pmp_take_back (out);
+  if (out)
+    pmp_settle (a, first, n);
+}
+
 /* Give pages FIRST..FIRST+N-1 memory, mapped with PROT, zeroed.  Pages
    already mapped keep their contents and take PROT.  (P54) Cached pages
    are zeroed and used as they are (given PROT if it isn't read/write).
    (P77) So are KEPT pages; STALE ones are mapped in and zeroed.  The
-   SWIs and the zeroing are made with the lock let go of (if it may be);
-   the pages' kinds are set first to ones no other mmap takes.  */
+   SWIs and the zeroing are made with the lock let go of (if it may be),
+   the pages BUSY meanwhile (P78).  The range is settled.  */
 static int
 pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 {
@@ -494,13 +527,14 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	{
 	  for (unsigned k = 0; k < run; k++)
 	    {
-	      a->kind[first + i + k] = PG_RESERVED;	/* (P77) not free */
+	      pmp_set (a, first + i + k, PG_BUSY);
 	      list[k][0] = first + i + k;
 	      list[k][1] = (unsigned) -2;
 	      list[k][2] = 0;
 	    }
 	  int out = pmp_let_go ();
-	  int ok = pmp_list (a, 21, list, run);
+	  int claimed = pmp_list (a, 21, list, run);
+	  int ok = claimed;
 	  if (ok)
 	    {
 	      for (unsigned k = 0; k < run; k++)
@@ -517,28 +551,30 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 		  for (unsigned k = 0; k < run; k++)
 		    list[k][1] = (unsigned) -1, list[k][2] = 0;
 		  pmp_list (a, 21, list, run);
-		  ok = 0;
+		  ok = claimed = 0;
 		}
 	      else
-		memset (a->base + (size_t) (first + i) * PAGE, 0,
-			run * PAGE);
+		{
+		  memset (a->base + (size_t) (first + i) * PAGE, 0,
+			  run * PAGE);
+		  if (ap != ap_fill)
+		    {
+		      for (unsigned k = 0; k < run; k++)
+			list[k][2] = ap;
+		      ok = pmp_list (a, 22, list, run);
+		    }
+		}
 	    }
-	  pmp_take_back (out);
-	  if (!ok)
-	    return 0;
-	  pst.pages_in += run;
 	  for (unsigned k = 0; k < run; k++)
 	    {
-	      a->kind[first + i + k] = PG_MAPPED;
-	      a->prot[first + i + k] = prot;
+	      a->prot[first + i + k] = claimed ? prot : PROT_NONE;
+	      pmp_set (a, first + i + k, claimed ? PG_MAPPED : PG_RESERVED);
 	    }
-	  if (ap != ap_fill)
-	    {
-	      for (unsigned k = 0; k < run; k++)
-		list[k][2] = ap;
-	      if (!pmp_list_out (a, 22, list, run))
-		return 0;
-	    }
+	  pmp_back (out, a, first + i + run, n - i - run);
+	  if (claimed)
+	    pst.pages_in += run;
+	  if (!ok)
+	    return 0;
 	  i += run;
 	  continue;
 	}
@@ -554,8 +590,7 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	    {
 	      if (a->kind[first + i + k] == PG_CACHED)
 		pmp_cached--;
-	      a->kind[first + i + k] = PG_MAPPED;
-	      a->prot[first + i + k] = prot;
+	      pmp_set (a, first + i + k, PG_BUSY);
 	      list[k][0] = first + i + k;
 	      list[k][1] = first + i + k;
 	      list[k][2] = ap;
@@ -563,7 +598,12 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	  int out = pmp_let_go ();
 	  memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
 	  int ok = ap == ap_fill || pmp_list (a, 22, list, run);
-	  pmp_take_back (out);
+	  for (unsigned k = 0; k < run; k++)
+	    {
+	      a->prot[first + i + k] = prot;
+	      pmp_set (a, first + i + k, PG_MAPPED);
+	    }
+	  pmp_back (out, a, first + i + run, n - i - run);
 	  if (!ok)
 	    return 0;
 	  i += run;
@@ -578,13 +618,15 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	{
 	  for (unsigned k = 0; k < run; k++)
 	    {
+	      pmp_set (a, first + i + k, PG_BUSY);
 	      list[k][0] = first + i + k;
 	      list[k][1] = first + i + k;
 	      list[k][2] = ap_fill;
 	    }
 	  int out = pmp_let_go ();
-	  int ok = pmp_list (a, 22, list, run);
-	  if (ok)
+	  int in = pmp_list (a, 22, list, run);
+	  int ok = in;
+	  if (in)
 	    {
 	      memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
 	      if (ap != ap_fill)
@@ -594,15 +636,16 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 		  ok = pmp_list (a, 22, list, run);
 		}
 	    }
-	  pmp_take_back (out);
-	  if (!ok)
-	    return 0;
 	  for (unsigned k = 0; k < run; k++)
 	    {
-	      a->kind[first + i + k] = PG_MAPPED;
-	      a->prot[first + i + k] = prot;
+	      a->prot[first + i + k] = in ? prot : PROT_NONE;
+	      pmp_set (a, first + i + k, in ? PG_MAPPED : PG_STALE);
 	    }
-	  pmp_stale -= run;
+	  pmp_back (out, a, first + i + run, n - i - run);
+	  if (in)
+	    pmp_stale -= run;
+	  if (!ok)
+	    return 0;
 	  i += run;
 	  continue;
 	}
@@ -612,15 +655,15 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	     && (a->kind[first + i + run] == PG_MAPPED
 		 || a->kind[first + i + run] == PG_HIDDEN))
 	run++;
-      /* (P77) None of these: a page another thread is giving back (BUSY),
-	 which is the program's own race: fail rather than loop.  */
+      /* (P77) None of these: shouldn't happen in a settled range; fail
+	 rather than loop.  */
       if (!run)
 	return 0;
       /* (P75, from Multicore's review, 9 Dec) Only the pages whose
 	 access changes: a page mapped already with PROT goes without a
 	 SWI (WebKit's JavaScriptCore commits ranges that are partly
 	 committed already).  */
-      unsigned m = 0;
+      unsigned m = 0, pages[BATCH];
       for (unsigned k = 0; k < run; k++)
 	{
 	  unsigned pg = first + i + k;
@@ -629,12 +672,22 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	  list[m][0] = pg;
 	  list[m][1] = pg;
 	  list[m][2] = ap;
-	  m++;
-	  a->prot[pg] = prot;
-	  a->kind[pg] = PG_MAPPED;
+	  pages[m++] = pg;
+	  pmp_set (a, pg, PG_BUSY);
 	}
-      if (m && !pmp_list_out (a, 22, list, m))
-	return 0;
+      if (m)
+	{
+	  int out = pmp_let_go ();
+	  int ok = pmp_list (a, 22, list, m);
+	  for (unsigned k = 0; k < m; k++)
+	    {
+	      a->prot[pages[k]] = prot;
+	      pmp_set (a, pages[k], PG_MAPPED);
+	    }
+	  pmp_back (out, a, first + i + run, n - i - run);
+	  if (!ok)
+	    return 0;
+	}
       i += run;
     }
   return 1;
@@ -642,23 +695,21 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 
 /* Take the memory from pages FIRST..FIRST+N-1; they become KIND
    (PG_RESERVED or PG_FREE).  (P54) Cached pages too.  (P77) The SWIs
-   are made with the lock let go of (if it may be); pages becoming free
-   are BUSY until they're done.  A page another thread is giving back
-   (BUSY already) is left to it.  */
+   are made with the lock let go of (if it may be); (P78) the pages with
+   memory are BUSY meanwhile, and the range is settled.  */
 static void
 pmp_release (struct pmp *a, unsigned first, unsigned n, int kind)
 {
-  unsigned unmap[BATCH][3], give[BATCH][3], busy[BATCH];
+  unsigned unmap[BATCH][3], give[BATCH][3];
   unsigned i = 0;
+  pmp_settle (a, first, n);
   while (i < n)
     {
-      unsigned nu = 0, ng = 0, nb = 0;
+      unsigned nu = 0, ng = 0;
       while (i < n && ng < BATCH)
 	{
 	  unsigned pg = first + i++;
 	  int was = a->kind[pg];
-	  if (was == PG_BUSY)
-	    continue;
 	  if (was == PG_MAPPED || was == PG_CACHED || was == PG_KEPT)
 	    {
 	      unmap[nu][0] = pg;
@@ -669,38 +720,38 @@ pmp_release (struct pmp *a, unsigned first, unsigned n, int kind)
 	  int has_page = was == PG_MAPPED || was == PG_HIDDEN
 			 || was == PG_CACHED || was == PG_KEPT
 			 || was == PG_STALE;
+	  if (was == PG_CACHED)
+	    pmp_cached--;
+	  else if (was == PG_STALE)
+	    pmp_stale--;
+	  a->prot[pg] = PROT_NONE;
 	  if (has_page)
 	    {
 	      give[ng][0] = pg;
 	      give[ng][1] = (unsigned) -1;
 	      give[ng][2] = 0;
 	      ng++;
-	    }
-	  if (was == PG_CACHED)
-	    pmp_cached--;
-	  else if (was == PG_STALE)
-	    pmp_stale--;
-	  a->prot[pg] = PROT_NONE;
-	  if (has_page && kind == PG_FREE)
-	    {
-	      a->kind[pg] = PG_BUSY;
-	      busy[nb++] = pg;
+	      pmp_set (a, pg, PG_BUSY);
 	    }
 	  else
-	    a->kind[pg] = kind;
+	    pmp_set (a, pg, kind);
 	}
-      /* Unmap (22, page -1), then give the pages back (21, page -1).  */
-      if (nu || ng)
+      /* Unmap (22, page -1), then give the pages back (21, page -1).
+	 The list entries' page numbers are read back after the SWIs, so
+	 they're kept apart.  */
+      if (ng)
 	{
+	  unsigned pages[BATCH];
+	  for (unsigned k = 0; k < ng; k++)
+	    pages[k] = give[k][0];
 	  int out = pmp_let_go ();
 	  if (nu)
 	    pmp_list (a, 22, unmap, nu);
-	  if (ng)
-	    pmp_list (a, 21, give, ng);
-	  pmp_take_back (out);
+	  pmp_list (a, 21, give, ng);
+	  for (unsigned k = 0; k < ng; k++)
+	    pmp_set (a, pages[k], kind);
+	  pmp_back (out, a, first + i, n - i);
 	}
-      for (unsigned k = 0; k < nb; k++)
-	a->kind[busy[k]] = PG_FREE;
       pst.pages_out += ng;
     }
   if (kind == PG_FREE)
@@ -725,6 +776,7 @@ pmp_release_kept (struct pmp *a, unsigned first, unsigned n)
 	run++;
       pmp_release (a, first + i, run, PG_RESERVED);
       i += run;
+      pmp_settle (a, first + i, n - i);	/* (P78) */
     }
 }
 
@@ -732,7 +784,7 @@ pmp_release_kept (struct pmp *a, unsigned first, unsigned n)
    cached pages are taken out of the cache (KEPT: the count of cached
    pages falls now, not at the commit) and free ones become RESERVED, so
    no other mmap takes them while the lock is let go of.  How many are
-   KEPT.  */
+   KEPT.  The range must be settled (no SWIs here).  */
 static unsigned
 pmp_claim_range (struct pmp *a, unsigned first, unsigned n)
 {
@@ -763,7 +815,8 @@ pmp_claim_range (struct pmp *a, unsigned first, unsigned n)
    maps it in and zeroes it).  So a decommit made as a PROT_NONE
    MAP_FIXED over committed pages, and the commit after it, cost one
    SWI a batch each instead of two, and a read/write MAP_FIXED over
-   read/write pages none.  */
+   read/write pages none.  The range must be settled; the caller settles
+   it again afterwards.  */
 static void
 pmp_refix (struct pmp *a, unsigned first, unsigned n, int prot)
 {
@@ -803,14 +856,10 @@ pmp_refix (struct pmp *a, unsigned first, unsigned n, int prot)
 	  list[m][0] = pg;
 	  list[m][1] = (unsigned) -1;
 	  list[m][2] = 0;
-	  a->kind[pg] = PG_STALE;
 	  a->prot[pg] = PROT_NONE;
+	  pmp_set (a, pg, PG_BUSY);
 	  pmp_stale++;
-	  if (++m == BATCH)
-	    {
-	      pmp_list_out (a, 22, list, m);
-	      m = 0;
-	    }
+	  m++;
 	}
       else if (was == PG_HIDDEN)
 	{
@@ -818,9 +867,19 @@ pmp_refix (struct pmp *a, unsigned first, unsigned n, int prot)
 	  a->prot[pg] = PROT_NONE;
 	  pmp_stale++;
 	}
+      if (m == BATCH || (m && k == n - 1))
+	{
+	  unsigned pages[BATCH];
+	  for (unsigned j = 0; j < m; j++)
+	    pages[j] = list[j][0];
+	  int out = pmp_let_go ();
+	  pmp_list (a, 22, list, m);
+	  for (unsigned j = 0; j < m; j++)
+	    pmp_set (a, pages[j], PG_STALE);
+	  pmp_back (out, a, pg + 1, n - k - 1);
+	  m = 0;
+	}
     }
-  if (m)
-    pmp_list_out (a, 22, list, m);
 }
 
 /* (P54) Cached pages beyond the limit go back to RISC OS, the highest
@@ -857,6 +916,7 @@ static void
 pmp_uncommit (struct pmp *a, unsigned first, unsigned n)
 {
   unsigned i = 0;
+  pmp_settle (a, first, n);	/* (P78) */
   while (i < n)
     {
       unsigned run = 0;
@@ -882,6 +942,7 @@ pmp_uncommit (struct pmp *a, unsigned first, unsigned n)
 	run++;
       pmp_release (a, first + i, run, PG_FREE);
       i += run;
+      pmp_settle (a, first + i, n - i);	/* (P78) */
     }
   pmp_trim ();
 }
@@ -937,8 +998,10 @@ __pmp_mmap (void *addr, size_t len, int prot, int flags)
 	 Pages with memory keep it (they were given back and claimed
 	 again).  Free and cached pages in the range are taken first, so
 	 that none is free while the lock is let go of.  */
+      pmp_settle (a, first, n);	/* (P78) */
       pmp_claim_range (a, first, n);
       pmp_refix (a, first, n, prot);
+      pmp_settle (a, first, n);
     }
   else
     {
@@ -1009,8 +1072,9 @@ __pmp_mprotect (void *addr, size_t len, int prot, int *result)
   unsigned first = ((char *) addr - a->base) / PAGE;
   unsigned n = (len + PAGE - 1) / PAGE;
   __pthread_disable_ints ();
+  pmp_settle (a, first, n);	/* (P78) */
   for (unsigned k = 0; k < n; k++)
-    if (PG_AVAIL (a->kind[first + k]) || a->kind[first + k] == PG_BUSY)
+    if (PG_AVAIL (a->kind[first + k]))
       {
 	__pthread_enable_ints ();
 	*result = __set_errno (ENOMEM);
@@ -1022,25 +1086,29 @@ __pmp_mprotect (void *addr, size_t len, int prot, int *result)
   if (prot == PROT_NONE)
     {
       /* Mapped out, page kept (see the top of this file).  */
-      unsigned list[BATCH][3];
+      unsigned list[BATCH][3], pages[BATCH];
       unsigned run = 0;
       for (unsigned k = 0; k < n && ok; k++)
 	{
-	  if (a->kind[first + k] != PG_MAPPED)
-	    continue;
-	  list[run][0] = first + k;
-	  list[run][1] = (unsigned) -1;
-	  list[run][2] = 0;
-	  a->prot[first + k] = PROT_NONE;
-	  a->kind[first + k] = PG_HIDDEN;
-	  if (++run == BATCH)
+	  if (a->kind[first + k] == PG_MAPPED)
 	    {
-	      ok = pmp_list_out (a, 22, list, run);	/* (P77) */
+	      list[run][0] = first + k;
+	      list[run][1] = (unsigned) -1;
+	      list[run][2] = 0;
+	      pages[run++] = first + k;
+	      a->prot[first + k] = PROT_NONE;
+	      pmp_set (a, first + k, PG_BUSY);	/* (P78) */
+	    }
+	  if (run == BATCH || (run && k == n - 1))
+	    {
+	      int out = pmp_let_go ();	/* (P77) */
+	      ok = pmp_list (a, 22, list, run);
+	      for (unsigned j = 0; j < run; j++)
+		pmp_set (a, pages[j], PG_HIDDEN);
+	      pmp_back (out, a, first + k + 1, n - k - 1);
 	      run = 0;
 	    }
 	}
-      if (ok && run)
-	ok = pmp_list_out (a, 22, list, run);
     }
   else
     ok = pmp_commit (a, first, n, prot);
@@ -1089,6 +1157,7 @@ __pmp_mremap (void *addr, size_t old_len, size_t new_len, int may_move,
   unsigned new_n = (new_len + PAGE - 1) / PAGE;
   int prot = a->prot[first];
   __pthread_disable_ints ();
+  pmp_settle (a, first, old_n);	/* (P78) */
   if (new_n <= old_n)
     {
       pmp_uncommit (a, first + new_n, old_n - new_n);	/* (P54) */

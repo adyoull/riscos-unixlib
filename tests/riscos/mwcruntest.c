@@ -80,6 +80,8 @@
      pmpmt     (P77) 4 aux threads map, fill, protect, MAP_FIXED over and
                unmap 300 blocks of 64 KB to 1 MB each, checking contents at
                every step (the big lock is let go of for the SWIs).
+     pmprace   (P78) 2 aux threads mprotect, and MAP_FIXED, the same
+               pages at the same moment: every call succeeds, zeros after.
      eprintf   (P76) fprintf to an unbuffered file: return values, %n,
                long output; 4 aux threads write 1,500 lines each: every
                line whole (one write per fprintf).
@@ -2305,6 +2307,93 @@ eprintf_mode (void)
   return bad != 0;
 }
 
+/* (P78) Two aux threads act on the same pages at once: both mprotect a
+   PROT_NONE range read/write; then one MAP_FIXEDs it PROT_NONE while the
+   other mprotects it read/write.  Every call must succeed, and the range,
+   made read/write again, must read as zeros (MAP_FIXED drops contents).
+   Multicore's review of P77: a page was left RESERVED while one thread's
+   SWIs were made with the lock let go of, so the other could claim it
+   too.  */
+#define PR_LEN (512 * 1024)
+static unsigned char *pr_base;
+static volatile int pr_phase[2];
+static volatile long pr_bad[2];
+
+static void
+pr_meet (int id, int round)
+{
+  pr_phase[id] = round;
+  while (pr_phase[!id] < round)
+    sched_yield ();
+}
+
+static void *
+pmprace_worker (void *arg)
+{
+  int id = (int) (long) arg;
+  int round = 0;
+  for (int n = 0; n < 200; n++)
+    {
+      pr_meet (id, ++round);
+      if (mprotect (pr_base, PR_LEN, PROT_READ | PROT_WRITE))
+	pr_bad[id]++;
+      pr_meet (id, ++round);
+      if (id == 0)
+	{
+	  for (size_t i = 0; i < PR_LEN; i += 1021)
+	    pr_bad[id] += pr_base[i] != 0;
+	  memset (pr_base, 0x5C, PR_LEN);
+	}
+      pr_meet (id, ++round);
+      if (id == 0)
+	{
+	  if (mmap (pr_base, PR_LEN, PROT_NONE,
+		    MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0) != pr_base)
+	    pr_bad[id]++;
+	}
+      else if (mprotect (pr_base, PR_LEN, PROT_READ | PROT_WRITE))
+	pr_bad[id]++;
+      pr_meet (id, ++round);
+      if (id == 0)
+	{
+	  if (mprotect (pr_base, PR_LEN, PROT_READ | PROT_WRITE))
+	    pr_bad[id]++;
+	  for (size_t i = 0; i < PR_LEN; i += 1021)
+	    pr_bad[id] += pr_base[i] != 0;
+	  if (mmap (pr_base, PR_LEN, PROT_NONE,
+		    MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0) != pr_base)
+	    pr_bad[id]++;
+	}
+    }
+  return NULL;
+}
+
+static int
+pmprace_mode (void)
+{
+  pr_base = mmap (NULL, PR_LEN, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (pr_base == MAP_FAILED)
+    {
+      printf ("WRONG: no mapping\nFAIL\n");
+      return 1;
+    }
+  pthread_t t[2];
+  long long t0 = now_ns ();
+  for (int i = 0; i < 2; i++)
+    make (&t[i], pmprace_worker, (void *) (long) i);
+  for (int i = 0; i < 2; i++)
+    pthread_join (t[i], NULL);
+  long long t1 = now_ns ();
+  extern char __pmp_mmap_error[];
+  printf ("pmprace: 2 aux threads x 200 rounds on the same 512 KB: %lld ms,"
+	  " wrong %ld and %ld%s%s\n", (t1 - t0) / 1000000, pr_bad[0],
+	  pr_bad[1], __pmp_mmap_error[0] ? "; last error: " : "",
+	  __pmp_mmap_error);
+  int bad = pr_bad[0] || pr_bad[1];
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2335,6 +2424,8 @@ main (int argc, char **argv)
     return pmpmt_mode ();
   if (strcmp (mode, "eprintf") == 0)
     return eprintf_mode ();
+  if (strcmp (mode, "pmprace") == 0)
+    return pmprace_mode ();
   if (strcmp (mode, "profile") == 0 || strcmp (mode, "profcheck") == 0)
     return profile_mode (argc, argv);
   if (strcmp (mode, "auxabort") == 0 || strcmp (mode, "auxfault") == 0

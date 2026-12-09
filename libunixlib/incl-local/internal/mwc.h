@@ -162,6 +162,9 @@ extern int __ul_mwc_aux_self (void);
    and take it back.  */
 extern int __ul_bkl_let_go_for_swi (void);
 extern void __ul_bkl_take_back (int __let_go);
+/* (P78) One turn of a wait for another thread (core 0: lets MWC's
+   callbacks run).  */
+extern void __ul_mwc_pause (void);
 
 /* 2026 (P39): give an ended aux thread's malloc cache back to the heap
    (stdlib/alloc.c).  Call with malloc's lock held.  */

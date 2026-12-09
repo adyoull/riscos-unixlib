@@ -2183,6 +2183,23 @@ __ul_bkl_take_back (int let_go)
     (void) bkl_lock_aux (aux_self ());
 }
 
+/* (P78) A turn of a wait for another thread that doesn't need the lock
+   to finish (mman-pmp.c's BUSY pages): on core 0 a SWI, so that MWC can
+   run that thread's forwarded SWIs (core0_let_callbacks_run); elsewhere
+   a "yield".  Note (Multicore's review of P77): the time between
+   __ul_bkl_let_go_for_swi and __ul_bkl_take_back is only SWIs and a
+   memset of pages mapped read/write, so no signal handler should
+   longjmp out of it; one that did would leave the thread's hold count
+   without the lock (__ul_jmp_restore sees another owner).  */
+void
+__ul_mwc_pause (void)
+{
+  if (__ul_mwc_on && !aux_self ())
+    (void) core0_let_callbacks_run ();
+  else
+    __asm__ volatile ("yield" ::: "memory");
+}
+
 /* Whether the caller is an aux thread (np.c).  */
 int
 __ul_mwc_aux_self (void)
