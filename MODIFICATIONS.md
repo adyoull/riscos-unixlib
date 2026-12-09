@@ -2634,6 +2634,45 @@ Our test didn't show Strada's 10–18% on rc43; P63 removes the extra work that 
 - **`stacktest over`:** runs out of a 16MB stack. One clean report, the same as rc45's with 1MB: "Unixlib detected stack overflow", then one backtrace line a frame (about 4,000 frames, so about 1,000 lines). No signal recursion in either.
 - **The full set:** as rc45.
 
+### P74. pthread mutexes without the big lock; a cheaper big-lock release (`pthread/mutex.c`, `pthread/lock.c`, `incl-local/pthread.h`, `pthread/mwcrun.c`) - commit `9bafb9e`
+
+**Problem.** Multicore's review of why threaded programs run slower with MWC (9 Dec).
+- **The cost:** an uncontended `pthread_mutex_lock` and `unlock` took 56 ns on core 0 before MWC and 213 ns after. Under RISC OS on Linux they took 324–460 ns on a worker.
+- **Why:** both went through `__pthread_disable_ints`, which, with threads on other cores, is the program-wide big lock.
+
+**Change.**
+- **The fast path holds nothing.** A free mutex is taken with one atomic compare-and-swap of its owner (`__pthread_mutex_try_take`) and given up with an atomic store. This is the fast path of `pthread_mutex_lock`, `_trylock` and `_unlock`.
+- **The general code takes a mutex's owner the same way,** and gives it up with a release store, so the two can't both have it. Read/write locks are unchanged.
+- **Waiting is as before,** with one extra check:
+  - **A waiting thread** adds itself to the list with the hold taken, then reads the owner once more, after a full barrier, before it sleeps.
+  - **The fast unlock** clears the owner, then reads the list after a full barrier. If anyone is on it, it wakes the first, as the general code does (`__pthread_lock_wake`).
+  - **So no wakeup is lost:** either the waiter sees the mutex free, or the unlocker sees the waiter. A woken waiter tries again, as before.
+  - **Recursive and error-checking mutexes,** and a held mutex, go the general way.
+- **The big lock's release** is a release store and one full barrier before the waiter count is read: two barriers where a SEQ_CST store and load made three.
+- **An aux thread spins 1000 times** (was 100) before sleeping when core 0 holds the big lock.
+
+**Verification.**
+- **Host:** `tests/host/mutex` (new, in `make check`) builds `lock.c` and `mutex.c` against a stand-in for the hold, waiting and waking, and runs them on real host threads:
+  - 8 threads, 200,000 rounds each, a seventh of them `trylock`s, switching away while holding every 64th time;
+  - checks: the count is exact, never two inside, and it ends free with nobody waiting;
+  - recursive and error-checking semantics;
+  - three runs.
+  - **Limit:** the race the extra check closes is narrow, and the test didn't catch its removal (a later unlock wakes the waiter anyway), so this rests on the reasoning above.
+- **The ARM code:** `pthread_mutex_lock`'s fast path is one `ldrex`/`strex` loop and a `dmb`.
+- **Not yet run on the Pi** (it isn't booting). `mwcruntest mutexes` (new) is ready for it: the uncontended cost on core 0 and on a worker, and 5 threads on both cores with condition broadcasts.
+
+### P75. `mprotect` skips pages whose access doesn't change; `tzset` kept a second (`sys/mman-pmp.c`, `time/tzset.c`) - commit `9d1f32a`
+
+**Problem.** From Multicore's review (9 Dec).
+- **`mprotect`:** in UnixLib's own mmap area it mapped every page of a run with `OS_DynamicArea` 22, including pages already mapped with the same access. WebKit's JavaScriptCore commits ranges that are partly committed already.
+- **`tzset`:** it is called by `localtime`, `mktime`, `strftime`, `ctime_r` and `gettimeofday` each time, and made two Territory SWIs. From another core those were forwarded to core 0, with the big lock held.
+
+**Change.**
+- **`mprotect`:** only the pages whose access changes go to the SWI; if none do, no SWI.
+- **`tzset`:** its answer is kept for a second, for the same `LC_TIME` territory. The check is made before the lock is taken. A time zone or daylight-saving change is seen within a second.
+
+**Verification.** The build and `make check`. Not yet run on the Pi.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

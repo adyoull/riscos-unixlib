@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc47 (2026-12-09, pre-release, tag v5.0.3.13-rc47)
+
+5.0.3.13-rc46 plus P74 and P75. libtool `-version-info` 17:0:12 (unchanged). **Not tested on the Pi** (it isn't booting): built, `make check` (with a new host test of the mutex code on real threads) passes.
+
+- **pthread mutexes no longer take the big lock** when they're free (P74). An uncontended lock and unlock is an atomic compare-and-swap and a store. With threads on other cores, the big lock had made them several times slower.
+- **`mprotect` makes no SWI for pages whose access doesn't change**, and **`tzset`'s answer is kept for a second** (P75).
+
 ## 5.0.3.13-rc46 (2026-12-08, pre-release, tag v5.0.3.13-rc46)
 
 5.0.3.13-rc45 plus P72 and P73. libtool `-version-info` 17:0:12 (unchanged). On the owner's Pi 4 with MWC 0.41 loaded, the full set gives the same results as rc45.
