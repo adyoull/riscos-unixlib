@@ -157,6 +157,11 @@ extern int __ul_mwc_resume_thread (pthread_t thread);
 extern int __ul_mwc_thread_registers (pthread_t thread, int *regs);
 extern void __ul_mwc_suspend_core0 (pthread_t thread);
 extern int __ul_mwc_aux_self (void);
+/* 2026 (P77): let go of the big lock around a forwarded SWI when the
+   caller's own __pthread_disable_ints is the only hold (1 if let go);
+   and take it back.  */
+extern int __ul_bkl_let_go_for_swi (void);
+extern void __ul_bkl_take_back (int __let_go);
 
 /* 2026 (P39): give an ended aux thread's malloc cache back to the heap
    (stdlib/alloc.c).  Call with malloc's lock held.  */

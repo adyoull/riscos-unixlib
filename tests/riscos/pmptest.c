@@ -108,6 +108,31 @@ main (int argc, char **argv)
       return 1;
     }
 
+  /* 2026 (P77): a PROT_NONE MAP_FIXED over read/write pages keeps their
+     memory now (STALE), mapped out: a touch must still fault.  As with
+     "fault", the abort ends the program (on the Pi, rc47 and rc48 alike:
+     "Fatal signal received: EMT trap", the handler isn't reached); a
+     pass is that fault, not the FAIL line after it.  */
+  if (argc > 1 && !strcmp (argv[1], "fixfault"))
+    {
+      char *p = mmap (NULL, 3 * 4096, PROT_READ | PROT_WRITE,
+		      MAP_ANON | MAP_PRIVATE, -1, 0);
+      memset (p, 0x33, 3 * 4096);
+      if (mmap (p + 4096, 4096, PROT_NONE,
+		MAP_FIXED | MAP_ANON | MAP_PRIVATE, -1, 0) != p + 4096)
+	{
+	  printf ("FAIL  MAP_FIXED\n");
+	  return 1;
+	}
+      signal (SIGSEGV, segv);
+      printf ("touching the page a PROT_NONE MAP_FIXED replaced at %p\n",
+	      p + 4096);
+      fflush (stdout);
+      p[4096] = 1;
+      printf ("FAIL  wrote to it without a fault\n");
+      return 1;
+    }
+
   /* 1. A plain mapping.  */
   char *a = mmap (NULL, 1024 * 1024, PROT_READ | PROT_WRITE,
 		  MAP_ANON | MAP_PRIVATE, -1, 0);
@@ -156,6 +181,55 @@ main (int argc, char **argv)
   extern char __pmp_mmap_error[];
   CHECK (!p3 && a[0] == 0x5A, "made read-only, still readable (mprotect %d, errno %d %s)", p3, errno, __pmp_mmap_error);
   mprotect (a, 4096, PROT_READ | PROT_WRITE);
+
+  /* 3b. (P77) MAP_FIXED over committed pages: what was there goes (zeros
+     after), but the pages are kept: a PROT_NONE one maps them out (one
+     SWI for 64 pages, was two), mprotect back maps them in (one, was
+     two); a read/write one over read/write pages makes none (was four).  */
+  {
+    extern int __pmp_stats (unsigned int *);
+    unsigned v0[8], v1[8], v2[8], v3[8];
+    char *f = a + 256 * 1024;
+    size_t fl = 64 * 4096;
+    memset (f, 0x66, fl);
+    __pmp_stats (v0);
+    char *f1 = mmap (f, fl, PROT_NONE, MAP_FIXED | MAP_ANON | MAP_PRIVATE, -1, 0);
+    __pmp_stats (v1);
+    int m1 = mprotect (f, fl, PROT_READ | PROT_WRITE);
+    __pmp_stats (v2);
+    int z = 1;
+    for (size_t i = 0; i < fl; i += 997)
+      z &= f[i] == 0;
+    CHECK (f1 == f && !m1 && z,
+	   "PROT_NONE MAP_FIXED over 64 read/write pages, then mprotect back:"
+	   " zeros (SWIs %u then %u)", v1[5] - v0[5], v2[5] - v1[5]);
+    CHECK (v1[5] - v0[5] <= 1 && v2[5] - v1[5] <= 1,
+	   "one SWI each, or none (P77; it was two each)");
+    memset (f, 0x67, fl);
+    char *f2 = mmap (f, fl, PROT_READ | PROT_WRITE,
+		     MAP_FIXED | MAP_ANON | MAP_PRIVATE, -1, 0);
+    __pmp_stats (v3);
+    z = 1;
+    for (size_t i = 0; i < fl; i += 997)
+      z &= f[i] == 0;
+    CHECK (f2 == f && z && v3[5] == v2[5],
+	   "read/write MAP_FIXED over read/write pages: zeros, SWIs %u (P77: none)",
+	   v3[5] - v2[5]);
+    memset (f, 0x68, fl);
+    char *f3 = mmap (f, fl, PROT_READ, MAP_FIXED | MAP_ANON | MAP_PRIVATE, -1, 0);
+    z = 1;
+    for (size_t i = 0; i < fl; i += 997)
+      z &= f[i] == 0;
+    CHECK (f3 == f && z, "read-only MAP_FIXED over read/write pages: zeros");
+    char *f4 = mmap (f, fl, PROT_NONE, MAP_FIXED | MAP_ANON | MAP_PRIVATE, -1, 0);
+    int m4 = mprotect (f, fl, PROT_READ | PROT_WRITE | PROT_EXEC);
+    z = 1;
+    for (size_t i = 0; i < fl; i += 997)
+      z &= f[i] == 0;
+    CHECK (f4 == f && !m4 && z,
+	   "PROT_NONE MAP_FIXED over read-only pages, then read/write/execute: zeros");
+    memset (f, 0x5A, fl);
+  }
 
   /* 4. mremap.  */
   char *b = mmap (NULL, 8192, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);

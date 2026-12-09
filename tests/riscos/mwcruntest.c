@@ -77,6 +77,12 @@
                mixed sizes for 2.5 s; malloc_stats (); with
                UnixLib$MallocStats <file> and UnixLib$MallocStatsEvery 1
                set, the file has two lines or more.
+     pmpmt     (P77) 4 aux threads map, fill, protect, MAP_FIXED over and
+               unmap 300 blocks of 64 KB to 1 MB each, checking contents at
+               every step (the big lock is let go of for the SWIs).
+     eprintf   (P76) fprintf to an unbuffered file: return values, %n,
+               long output; 4 aux threads write 1,500 lines each: every
+               line whole (one write per fprintf).
      mapcache  (P54) mmap's freed pages are reused, zeroed, with no SWI;
                2000 malloc/free pairs of 100 KB-2 MB on this core and on
                another: maps, SWIs a pair (few, unless run with
@@ -2128,6 +2134,177 @@ walltime_mode (void)
   return bad;
 }
 
+/* ---- (P77) mmap from several cores; (P76) fprintf, unbuffered -------- */
+
+/* 4 threads each map, fill, protect, MAP_FIXED over and unmap blocks of
+   64 KB to 1 MB directly (so the big lock is let go of for the SWIs on
+   another core), checking every block's contents at each step.  */
+static void *
+pmpmt_worker (void *arg)
+{
+  long bad = 0;
+  int id = (int) (long) arg;
+  unsigned int seed = 4242 + id;
+  for (int n = 0; n < 300; n++)
+    {
+      seed = seed * 1103515245u + 12345u;
+      size_t len = ((16 + (seed >> 8) % 241) * 4096);
+      unsigned char *p = mmap (NULL, len, PROT_READ | PROT_WRITE,
+			       MAP_PRIVATE | MAP_ANON, -1, 0);
+      if (p == MAP_FAILED)
+	{
+	  bad++;
+	  continue;
+	}
+      unsigned char v = (unsigned char) (id * 64 + n);
+      for (size_t i = 0; i < len; i += 509)
+	bad += p[i] != 0;
+      memset (p, v, len);
+      switch (n % 3)
+	{
+	case 0:			/* contents kept through PROT_NONE */
+	  bad += mprotect (p, len, PROT_NONE) != 0;
+	  bad += mprotect (p, len, PROT_READ | PROT_WRITE) != 0;
+	  for (size_t i = 0; i < len; i += 509)
+	    bad += p[i] != v;
+	  break;
+	case 1:			/* decommit, recommit: zeros */
+	  bad += mmap (p, len / 2, PROT_NONE,
+		       MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0) != p;
+	  bad += mprotect (p, len / 2, PROT_READ | PROT_WRITE) != 0;
+	  for (size_t i = 0; i < len / 2; i += 509)
+	    bad += p[i] != 0;
+	  for (size_t i = len / 2 + 4096; i < len; i += 509)
+	    bad += p[i] != v;
+	  break;
+	default:		/* read/write over read/write: zeros */
+	  bad += mmap (p + 4096, len - 4096, PROT_READ | PROT_WRITE,
+		       MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0) != p + 4096;
+	  for (size_t i = 4096; i < len; i += 509)
+	    bad += p[i] != 0;
+	  bad += p[100] != v;
+	  break;
+	}
+      bad += munmap (p, len) != 0;
+    }
+  return (void *) bad;
+}
+
+static int
+pmpmt_mode (void)
+{
+  unsigned int v0[8], v1[8];
+  pthread_t t[4];
+  void *r;
+  long bad = 0;
+  void *probe = mmap (NULL, 65536, PROT_READ | PROT_WRITE,
+		      MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (probe == MAP_FAILED || !__pmp_stats (v0))
+    {
+      printf ("WRONG: no own mmap area\nFAIL\n");
+      return 1;
+    }
+  munmap (probe, 65536);
+  __pmp_stats (v0);
+  long long t0 = now_ns ();
+  for (int i = 0; i < 4; i++)
+    if (make (&t[i], pmpmt_worker, (void *) (long) i))
+      printf ("WRONG: no thread %d\n", i), bad++;
+  for (int i = 0; i < 4; i++)
+    {
+      pthread_join (t[i], &r);
+      bad += (long) r;
+    }
+  long long t1 = now_ns ();
+  __pmp_stats (v1);
+  printf ("pmpmt: 4 threads x 300 blocks of 64 KB-1 MB: %lld ms, %ld wrong,"
+	  " mmaps %u, from the cache %u, SWIs %u\n", (t1 - t0) / 1000000, bad,
+	  v1[0] - v0[0], v1[2] - v0[2], v1[5] - v0[5]);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
+#define EP_LINES 1500
+static FILE *ep_file;
+
+static void *
+eprintf_worker (void *arg)
+{
+  int id = (int) (long) arg;
+  for (int n = 0; n < EP_LINES; n++)
+    fprintf (ep_file, "T%d L%05d %s|%d|%c%s\n", id, n, "abcdefgh", n * 7,
+	     'A' + id, "end");
+  return NULL;
+}
+
+static int
+eprintf_mode (void)
+{
+  int bad = 0;
+  const char *name = "<Wimp$ScrapDir>.ulep";
+  ep_file = fopen (name, "w");
+  if (!ep_file)
+    {
+      printf ("WRONG: no file\nFAIL\n");
+      return 1;
+    }
+  setvbuf (ep_file, NULL, _IONBF, 0);
+  /* The return value, %n, and output longer than the buffer.  */
+  int nn = -1;
+  int r1 = fprintf (ep_file, "x%dy%n%sz\n", 12345, &nn, "short");
+  char longs[1500];
+  memset (longs, 'q', sizeof (longs) - 1);
+  longs[sizeof (longs) - 1] = '\0';
+  int r2 = fprintf (ep_file, "<%s>%d\n", longs, 7);
+  int r3 = fprintf (ep_file, "%s", "");
+  if (r1 != 14 || nn != 7 || r2 != 1499 + 4 || r3 != 0)
+    printf ("WRONG: fprintf gave %d (n %d), %d, %d\n", r1, nn, r2, r3), bad++;
+  pthread_t t[4];
+  long long t0 = now_ns ();
+  for (int i = 0; i < 4; i++)
+    make (&t[i], eprintf_worker, (void *) (long) i);
+  for (int i = 0; i < 4; i++)
+    pthread_join (t[i], NULL);
+  long long t1 = now_ns ();
+  fclose (ep_file);
+
+  /* Each thread's lines whole, in order.  */
+  FILE *f = fopen (name, "r");
+  char line[2000];
+  int next[4] = { 0 }, broken = 0;
+  if (!f || !fgets (line, sizeof (line), f) || strcmp (line, "x12345yshortz\n")
+      || !fgets (line, sizeof (line), f) || strlen (line) != 1499 + 4)
+    printf ("WRONG: the first lines\n"), bad++;
+  while (f && fgets (line, sizeof (line), f))
+    {
+      int id, n, m;
+      char c, want[100];
+      if (sscanf (line, "T%d L%d abcdefgh|%d|%c", &id, &n, &m, &c) != 4
+	  || id < 0 || id > 3 || n != next[id] || m != n * 7)
+	{
+	  broken++;
+	  continue;
+	}
+      snprintf (want, sizeof (want), "T%d L%05d abcdefgh|%d|%cend\n", id, n,
+		n * 7, 'A' + id);
+      if (strcmp (line, want))
+	broken++;
+      next[id] = n + 1;
+    }
+  if (f)
+    fclose (f);
+  remove (name);
+  for (int i = 0; i < 4; i++)
+    if (next[i] != EP_LINES)
+      bad++;
+  bad += broken != 0;
+  printf ("eprintf: 4 threads x %d lines to an unbuffered file: %lld ms,"
+	  " %d broken, last lines %d %d %d %d\n", EP_LINES,
+	  (t1 - t0) / 1000000, broken, next[0], next[1], next[2], next[3]);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2154,6 +2331,10 @@ main (int argc, char **argv)
     return mstats_mode ();
   if (strcmp (mode, "mapcache") == 0)
     return mapcache_mode ();
+  if (strcmp (mode, "pmpmt") == 0)
+    return pmpmt_mode ();
+  if (strcmp (mode, "eprintf") == 0)
+    return eprintf_mode ();
   if (strcmp (mode, "profile") == 0 || strcmp (mode, "profcheck") == 0)
     return profile_mode (argc, argv);
   if (strcmp (mode, "auxabort") == 0 || strcmp (mode, "auxfault") == 0

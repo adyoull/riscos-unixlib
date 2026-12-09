@@ -2153,6 +2153,36 @@ __ul_mwc_suspend_core0 (pthread_t thread)
 }
 #pragma pop_macro ("__pthread_running_thread")
 
+/* 2026 (P77, from Multicore's review, 9 Dec, item 2): a SWI that goes
+   to core 0 from an aux thread whose only hold is the caller's own one
+   (one __pthread_disable_ints): the lock is let go of while it waits, so
+   the other threads don't wait for core 0 too.  1 if it was let go of;
+   __ul_bkl_take_back (1) takes it again.  0, and nothing done, on core 0
+   (whose SWIs aren't forwarded), without MWC, or under any deeper hold
+   (malloc's, stdio's, a PTHREAD_UNSAFE function's: their state may be
+   half changed).  A protection (PTHREAD_UNSAFE) taken when the lock is
+   held already doesn't add to the count, but the caller's own
+   __pthread_disable_ints always does, so a count of 1 is the caller's
+   hold alone.  */
+int
+__ul_bkl_let_go_for_swi (void)
+{
+  if (!__ul_mwc_on)
+    return 0;
+  pthread_t aux = aux_self ();
+  if (!aux || bkl.owner != (unsigned int) aux || bkl.count != 1)
+    return 0;
+  bkl_release ();
+  return 1;
+}
+
+void
+__ul_bkl_take_back (int let_go)
+{
+  if (let_go)
+    (void) bkl_lock_aux (aux_self ());
+}
+
 /* Whether the caller is an aux thread (np.c).  */
 int
 __ul_mwc_aux_self (void)

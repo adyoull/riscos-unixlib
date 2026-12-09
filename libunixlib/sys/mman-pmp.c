@@ -57,6 +57,7 @@
 #include <internal/os.h>
 #include <internal/unix.h>
 #include <internal/local.h>
+#include <internal/mwc.h>
 #include <pthread.h>
 
 #ifndef OS_DynamicArea
@@ -90,8 +91,18 @@ enum
   PG_MAPPED = 2,		/* part of a mapping, page mapped */
   PG_HIDDEN = 3,		/* PROT_NONE: page kept (contents too), not
 				   mapped in, so any access faults */
-  PG_CACHED = 4			/* (P54) not part of any mapping, but its
+  PG_CACHED = 4,		/* (P54) not part of any mapping, but its
 				   page is kept, mapped read/write */
+  /* 2026 (P77): */
+  PG_STALE = 5,			/* part of a mapping: page kept, not mapped
+				   in, contents not wanted (MAP_FIXED over
+				   it): zeroed when committed */
+  PG_BUSY = 6,			/* being given back with the lock let go of:
+				   not free yet */
+  PG_KEPT = 7			/* part of a mapping being made: page kept,
+				   mapped read/write (it was cached, or
+				   MAP_FIXED over a read/write page);
+				   zeroed when committed */
 };
 
 /* (P54) Free for a new mapping.  */
@@ -137,6 +148,9 @@ static char pmp_name[32];
    off.  (P60) Or the program's __unixlib_mmap_cache_mb.  */
 static unsigned pmp_cache_max;	/* pages */
 static unsigned pmp_cached;	/* pages PG_CACHED now */
+/* (P77) Pages PG_STALE now: kept by a PROT_NONE MAP_FIXED, within the
+   cache's limit (beyond it they're given back, as before).  */
+static unsigned pmp_stale;
 
 /* (P54) Counts, for UnixLib$MallocStats (stdlib/alloc.c).  */
 static struct
@@ -381,7 +395,7 @@ pmp_list (struct pmp *a, int reason, unsigned (*list)[3], unsigned n)
   while (left > 0)
     {
       int *was = at;
-      pst.swis++;
+      __atomic_fetch_add (&pst.swis, 1, __ATOMIC_RELAXED);	/* (P77) */
       _kernel_oserror *e = _swix (OS_DynamicArea, _INR (0, 3) | _OUTR (2, 3),
 				  reason, a->area, at, left, &at, &left);
       if (e)
@@ -399,6 +413,45 @@ pmp_list (struct pmp *a, int reason, unsigned (*list)[3], unsigned n)
   return 1;
 }
 
+/* 2026 (P77, from Multicore's review, 9 Dec, item 2): page-list SWIs
+   (OS_DynamicArea 21 and 22) go to core 0 from a thread on another core,
+   and wait for it: 250 us each in Strada's stage 2 on the Pi, 5.7 ms on
+   RISC OS on Linux, 3,136 of them in an Octane run.  With the big lock
+   held, every other thread that wanted it waited as long.  So when
+   mmap, munmap, mprotect or mremap is the caller's only hold (on another
+   core: not under malloc's lock, say), the lock is let go of around each
+   batch of SWIs, and the zeroing.  On core 0, and under a deeper hold,
+   nothing changes.
+
+   Meanwhile the pages the SWIs are about belong to the call: they are
+   part of the mapping being made or changed (RESERVED, KEPT, STALE,
+   MAPPED, HIDDEN), or, being given back, BUSY; none is free (PG_AVAIL)
+   until the SWIs are done and the lock is held again, so no other mmap
+   can take one.  Everything else (the kind of other pages, the cache's
+   count, the hint, the pool's size, new areas) is changed only with the
+   lock held.  */
+static inline int
+pmp_let_go (void)
+{
+  return __ul_bkl_let_go_for_swi ();
+}
+
+static inline void
+pmp_take_back (int let_go)
+{
+  __ul_bkl_take_back (let_go);
+}
+
+/* pmp_list with the lock let go of (if it may be).  */
+static int
+pmp_list_out (struct pmp *a, int reason, unsigned (*list)[3], unsigned n)
+{
+  int out = pmp_let_go ();
+  int ok = pmp_list (a, reason, list, n);
+  pmp_take_back (out);
+  return ok;
+}
+
 /* (P54) Pages from INDEX on may be free again.  */
 static inline void
 pmp_hint (struct pmp *a, unsigned index)
@@ -409,7 +462,10 @@ pmp_hint (struct pmp *a, unsigned index)
 
 /* Give pages FIRST..FIRST+N-1 memory, mapped with PROT, zeroed.  Pages
    already mapped keep their contents and take PROT.  (P54) Cached pages
-   are zeroed and used as they are (given PROT if it isn't read/write).  */
+   are zeroed and used as they are (given PROT if it isn't read/write).
+   (P77) So are KEPT pages; STALE ones are mapped in and zeroed.  The
+   SWIs and the zeroing are made with the lock let go of (if it may be);
+   the pages' kinds are set first to ones no other mmap takes.  */
 static int
 pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 {
@@ -438,29 +494,39 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	{
 	  for (unsigned k = 0; k < run; k++)
 	    {
+	      a->kind[first + i + k] = PG_RESERVED;	/* (P77) not free */
 	      list[k][0] = first + i + k;
 	      list[k][1] = (unsigned) -2;
 	      list[k][2] = 0;
 	    }
-	  if (!pmp_list (a, 21, list, run))
-	    return 0;
-	  for (unsigned k = 0; k < run; k++)
+	  int out = pmp_let_go ();
+	  int ok = pmp_list (a, 21, list, run);
+	  if (ok)
 	    {
-	      list[k][0] = first + i + k;
-	      list[k][1] = first + i + k;
-	      list[k][2] = ap_fill;
-	    }
-	  if (!pmp_list (a, 22, list, run))
-	    {
-	      /* (P54) Claimed but not mapped: give them back (the caller's
-		 release only gives back pages it knows are mapped).  */
 	      for (unsigned k = 0; k < run; k++)
-		list[k][1] = (unsigned) -1, list[k][2] = 0;
-	      pmp_list (a, 21, list, run);
-	      return 0;
+		{
+		  list[k][0] = first + i + k;
+		  list[k][1] = first + i + k;
+		  list[k][2] = ap_fill;
+		}
+	      if (!pmp_list (a, 22, list, run))
+		{
+		  /* (P54) Claimed but not mapped: give them back (the
+		     caller's release only gives back pages it knows are
+		     mapped).  */
+		  for (unsigned k = 0; k < run; k++)
+		    list[k][1] = (unsigned) -1, list[k][2] = 0;
+		  pmp_list (a, 21, list, run);
+		  ok = 0;
+		}
+	      else
+		memset (a->base + (size_t) (first + i) * PAGE, 0,
+			run * PAGE);
 	    }
+	  pmp_take_back (out);
+	  if (!ok)
+	    return 0;
 	  pst.pages_in += run;
-	  memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
 	  for (unsigned k = 0; k < run; k++)
 	    {
 	      a->kind[first + i + k] = PG_MAPPED;
@@ -470,36 +536,73 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	    {
 	      for (unsigned k = 0; k < run; k++)
 		list[k][2] = ap;
-	      if (!pmp_list (a, 22, list, run))
+	      if (!pmp_list_out (a, 22, list, run))
 		return 0;
 	    }
 	  i += run;
 	  continue;
 	}
-      /* (P54) A run of cached pages: read/write already; zeroed.  */
+      /* (P54) A run of cached pages: read/write already; zeroed.  (P77)
+	 Kept pages too (taken out of the cache already).  */
       while (i + run < n && run < BATCH
-	     && a->kind[first + i + run] == PG_CACHED)
+	     && (a->kind[first + i + run] == PG_CACHED
+		 || a->kind[first + i + run] == PG_KEPT))
 	run++;
       if (run)
 	{
+	  for (unsigned k = 0; k < run; k++)
+	    {
+	      if (a->kind[first + i + k] == PG_CACHED)
+		pmp_cached--;
+	      a->kind[first + i + k] = PG_MAPPED;
+	      a->prot[first + i + k] = prot;
+	      list[k][0] = first + i + k;
+	      list[k][1] = first + i + k;
+	      list[k][2] = ap;
+	    }
+	  int out = pmp_let_go ();
 	  memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
-	  pmp_cached -= run;
+	  int ok = ap == ap_fill || pmp_list (a, 22, list, run);
+	  pmp_take_back (out);
+	  if (!ok)
+	    return 0;
+	  i += run;
+	  continue;
+	}
+      /* (P77) A run of stale pages (kept, not mapped in): mapped in,
+	 zeroed, given PROT.  */
+      while (i + run < n && run < BATCH
+	     && a->kind[first + i + run] == PG_STALE)
+	run++;
+      if (run)
+	{
+	  for (unsigned k = 0; k < run; k++)
+	    {
+	      list[k][0] = first + i + k;
+	      list[k][1] = first + i + k;
+	      list[k][2] = ap_fill;
+	    }
+	  int out = pmp_let_go ();
+	  int ok = pmp_list (a, 22, list, run);
+	  if (ok)
+	    {
+	      memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
+	      if (ap != ap_fill)
+		{
+		  for (unsigned k = 0; k < run; k++)
+		    list[k][2] = ap;
+		  ok = pmp_list (a, 22, list, run);
+		}
+	    }
+	  pmp_take_back (out);
+	  if (!ok)
+	    return 0;
 	  for (unsigned k = 0; k < run; k++)
 	    {
 	      a->kind[first + i + k] = PG_MAPPED;
 	      a->prot[first + i + k] = prot;
 	    }
-	  if (ap != ap_fill)
-	    {
-	      for (unsigned k = 0; k < run; k++)
-		{
-		  list[k][0] = first + i + k;
-		  list[k][1] = first + i + k;
-		  list[k][2] = ap;
-		}
-	      if (!pmp_list (a, 22, list, run))
-		return 0;
-	    }
+	  pmp_stale -= run;
 	  i += run;
 	  continue;
 	}
@@ -509,6 +612,10 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	     && (a->kind[first + i + run] == PG_MAPPED
 		 || a->kind[first + i + run] == PG_HIDDEN))
 	run++;
+      /* (P77) None of these: a page another thread is giving back (BUSY),
+	 which is the program's own race: fail rather than loop.  */
+      if (!run)
+	return 0;
       /* (P75, from Multicore's review, 9 Dec) Only the pages whose
 	 access changes: a page mapped already with PROT goes without a
 	 SWI (WebKit's JavaScriptCore commits ranges that are partly
@@ -526,7 +633,7 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	  a->prot[pg] = prot;
 	  a->kind[pg] = PG_MAPPED;
 	}
-      if (m && !pmp_list (a, 22, list, m))
+      if (m && !pmp_list_out (a, 22, list, m))
 	return 0;
       i += run;
     }
@@ -534,47 +641,186 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 }
 
 /* Take the memory from pages FIRST..FIRST+N-1; they become KIND
-   (PG_RESERVED or PG_FREE).  (P54) Cached pages too.  */
+   (PG_RESERVED or PG_FREE).  (P54) Cached pages too.  (P77) The SWIs
+   are made with the lock let go of (if it may be); pages becoming free
+   are BUSY until they're done.  A page another thread is giving back
+   (BUSY already) is left to it.  */
 static void
 pmp_release (struct pmp *a, unsigned first, unsigned n, int kind)
 {
-  unsigned unmap[BATCH][3], give[BATCH][3];
+  unsigned unmap[BATCH][3], give[BATCH][3], busy[BATCH];
   unsigned i = 0;
   while (i < n)
     {
-      unsigned nu = 0, ng = 0;
+      unsigned nu = 0, ng = 0, nb = 0;
       while (i < n && ng < BATCH)
 	{
-	  int was = a->kind[first + i];
-	  if (was == PG_MAPPED || was == PG_CACHED)
+	  unsigned pg = first + i++;
+	  int was = a->kind[pg];
+	  if (was == PG_BUSY)
+	    continue;
+	  if (was == PG_MAPPED || was == PG_CACHED || was == PG_KEPT)
 	    {
-	      unmap[nu][0] = first + i;
+	      unmap[nu][0] = pg;
 	      unmap[nu][1] = (unsigned) -1;
 	      unmap[nu][2] = 0;
 	      nu++;
 	    }
-	  if (was == PG_MAPPED || was == PG_HIDDEN || was == PG_CACHED)
+	  int has_page = was == PG_MAPPED || was == PG_HIDDEN
+			 || was == PG_CACHED || was == PG_KEPT
+			 || was == PG_STALE;
+	  if (has_page)
 	    {
-	      give[ng][0] = first + i;
+	      give[ng][0] = pg;
 	      give[ng][1] = (unsigned) -1;
 	      give[ng][2] = 0;
 	      ng++;
 	    }
 	  if (was == PG_CACHED)
 	    pmp_cached--;
-	  a->kind[first + i] = kind;
-	  a->prot[first + i] = PROT_NONE;
-	  i++;
+	  else if (was == PG_STALE)
+	    pmp_stale--;
+	  a->prot[pg] = PROT_NONE;
+	  if (has_page && kind == PG_FREE)
+	    {
+	      a->kind[pg] = PG_BUSY;
+	      busy[nb++] = pg;
+	    }
+	  else
+	    a->kind[pg] = kind;
 	}
       /* Unmap (22, page -1), then give the pages back (21, page -1).  */
-      if (nu)
-	pmp_list (a, 22, unmap, nu);
-      if (ng)
-	pmp_list (a, 21, give, ng);
+      if (nu || ng)
+	{
+	  int out = pmp_let_go ();
+	  if (nu)
+	    pmp_list (a, 22, unmap, nu);
+	  if (ng)
+	    pmp_list (a, 21, give, ng);
+	  pmp_take_back (out);
+	}
+      for (unsigned k = 0; k < nb; k++)
+	a->kind[busy[k]] = PG_FREE;
       pst.pages_out += ng;
     }
   if (kind == PG_FREE)
     pmp_hint (a, first);
+}
+
+/* (P77) Only the KEPT pages of FIRST..FIRST+N-1 given back (they become
+   RESERVED): a PROT_NONE mapping has no memory behind it.  */
+static void
+pmp_release_kept (struct pmp *a, unsigned first, unsigned n)
+{
+  unsigned i = 0;
+  while (i < n)
+    {
+      if (a->kind[first + i] != PG_KEPT)
+	{
+	  i++;
+	  continue;
+	}
+      unsigned run = 0;
+      while (i + run < n && a->kind[first + i + run] == PG_KEPT)
+	run++;
+      pmp_release (a, first + i, run, PG_RESERVED);
+      i += run;
+    }
+}
+
+/* (P77) Pages FIRST..FIRST+N-1 are about to be part of a new mapping:
+   cached pages are taken out of the cache (KEPT: the count of cached
+   pages falls now, not at the commit) and free ones become RESERVED, so
+   no other mmap takes them while the lock is let go of.  How many are
+   KEPT.  */
+static unsigned
+pmp_claim_range (struct pmp *a, unsigned first, unsigned n)
+{
+  unsigned kept = 0;
+  for (unsigned k = 0; k < n; k++)
+    {
+      unsigned char *kd = &a->kind[first + k];
+      if (*kd == PG_FREE)
+	*kd = PG_RESERVED;
+      else if (*kd == PG_CACHED)
+	{
+	  *kd = PG_KEPT;
+	  pmp_cached--;
+	  kept++;
+	}
+      else if (*kd == PG_KEPT)
+	kept++;
+    }
+  return kept;
+}
+
+/* (P77) MAP_FIXED over pages FIRST..FIRST+N-1 of a mapping, for a new
+   one with PROT: what was there goes, but pages with memory keep it
+   (they were given back and claimed again: four SWIs a batch).  A
+   read/write page becomes KEPT (no SWI; the commit zeroes it), unless
+   the new mapping is PROT_NONE; any other mapped page is mapped out
+   (one SWI a batch) and, like a hidden one, becomes STALE (the commit
+   maps it in and zeroes it).  So a decommit made as a PROT_NONE
+   MAP_FIXED over committed pages, and the commit after it, cost one
+   SWI a batch each instead of two, and a read/write MAP_FIXED over
+   read/write pages none.  */
+static void
+pmp_refix (struct pmp *a, unsigned first, unsigned n, int prot)
+{
+  /* A PROT_NONE one is a decommit: its pages are kept only while they
+     and the cache fit the cache's limit; past it (or with the cache
+     off) they go back to RISC OS, as before.  */
+  if (prot == PROT_NONE)
+    {
+      unsigned with = 0;
+      for (unsigned k = 0; k < n; k++)
+	{
+	  int was = a->kind[first + k];
+	  with += was == PG_MAPPED || was == PG_KEPT || was == PG_HIDDEN;
+	}
+      if (with && pmp_cached + pmp_stale + with > pmp_cache_max)
+	{
+	  pmp_release (a, first, n, PG_RESERVED);
+	  return;
+	}
+    }
+  unsigned list[BATCH][3];
+  unsigned m = 0;
+  for (unsigned k = 0; k < n; k++)
+    {
+      unsigned pg = first + k;
+      int was = a->kind[pg];
+      if (was == PG_MAPPED && prot != PROT_NONE
+	  && a->prot[pg] == (PROT_READ | PROT_WRITE))
+	{
+	  a->kind[pg] = PG_KEPT;
+	  a->prot[pg] = PROT_NONE;
+	}
+      else if (was == PG_KEPT && prot != PROT_NONE)
+	;			/* read/write already: stays */
+      else if (was == PG_MAPPED || was == PG_KEPT)
+	{
+	  list[m][0] = pg;
+	  list[m][1] = (unsigned) -1;
+	  list[m][2] = 0;
+	  a->kind[pg] = PG_STALE;
+	  a->prot[pg] = PROT_NONE;
+	  pmp_stale++;
+	  if (++m == BATCH)
+	    {
+	      pmp_list_out (a, 22, list, m);
+	      m = 0;
+	    }
+	}
+      else if (was == PG_HIDDEN)
+	{
+	  a->kind[pg] = PG_STALE;
+	  a->prot[pg] = PROT_NONE;
+	  pmp_stale++;
+	}
+    }
+  if (m)
+    pmp_list_out (a, 22, list, m);
 }
 
 /* (P54) Cached pages beyond the limit go back to RISC OS, the highest
@@ -687,8 +933,12 @@ __pmp_mmap (void *addr, size_t len, int prot, int flags)
 	  return (void *) __set_errno (EINVAL);
 	}
       first = ((char *) addr - a->base) / PAGE;
-      /* A new mapping replaces what was there: old contents go.  */
-      pmp_release (a, first, n, PG_RESERVED);
+      /* A new mapping replaces what was there: old contents go.  (P77)
+	 Pages with memory keep it (they were given back and claimed
+	 again).  Free and cached pages in the range are taken first, so
+	 that none is free while the lock is let go of.  */
+      pmp_claim_range (a, first, n);
+      pmp_refix (a, first, n, prot);
     }
   else
     {
@@ -703,19 +953,17 @@ __pmp_mmap (void *addr, size_t len, int prot, int flags)
     }
   if (first >= 0)
     {
-      unsigned cached = 0;
-      for (unsigned k = 0; k < n; k++)
-	if (a->kind[first + k] == PG_FREE)
-	  a->kind[first + k] = PG_RESERVED;
-	else if (a->kind[first + k] == PG_CACHED)
-	  cached++;
+      /* (P77) Out of the cache now (KEPT), so no other mmap takes them
+	 while the lock is let go of for the commit's SWIs.  */
+      unsigned kept = pmp_claim_range (a, first, n);
       pst.mmaps++;
-      if (cached == n && prot != PROT_NONE)
+      if (kept == n && prot != PROT_NONE)
 	pst.hits++;
       /* PROT_NONE: address space only, no memory behind it (P54: cached
-	 pages there go back).  */
-      if (prot == PROT_NONE && cached)
-	pmp_release (a, first, n, PG_RESERVED);
+	 pages there go back; (P77) only those: a MAP_FIXED's STALE pages
+	 stay, mapped out).  */
+      if (prot == PROT_NONE && kept)
+	pmp_release_kept (a, first, n);
       if (prot == PROT_NONE || pmp_commit (a, first, n, prot))
 	result = a->base + (size_t) first * PAGE;
       else
@@ -762,7 +1010,7 @@ __pmp_mprotect (void *addr, size_t len, int prot, int *result)
   unsigned n = (len + PAGE - 1) / PAGE;
   __pthread_disable_ints ();
   for (unsigned k = 0; k < n; k++)
-    if (PG_AVAIL (a->kind[first + k]))
+    if (PG_AVAIL (a->kind[first + k]) || a->kind[first + k] == PG_BUSY)
       {
 	__pthread_enable_ints ();
 	*result = __set_errno (ENOMEM);
@@ -787,12 +1035,12 @@ __pmp_mprotect (void *addr, size_t len, int prot, int *result)
 	  a->kind[first + k] = PG_HIDDEN;
 	  if (++run == BATCH)
 	    {
-	      ok = pmp_list (a, 22, list, run);
+	      ok = pmp_list_out (a, 22, list, run);	/* (P77) */
 	      run = 0;
 	    }
 	}
       if (ok && run)
-	ok = pmp_list (a, 22, list, run);
+	ok = pmp_list_out (a, 22, list, run);
     }
   else
     ok = pmp_commit (a, first, n, prot);
@@ -854,12 +1102,11 @@ __pmp_mremap (void *addr, size_t old_len, size_t new_len, int may_move,
     k++;
   if (k == new_n)
     {
-      for (k = old_n; k < new_n; k++)
-	if (a->kind[first + k] == PG_FREE)
-	  a->kind[first + k] = PG_RESERVED;
-      /* (P54) cached pages: kept for the commit, or given back.  */
-      if (prot == PROT_NONE)
-	pmp_release (a, first + old_n, new_n - old_n, PG_RESERVED);
+      /* (P54) cached pages: kept for the commit, or given back.  (P77)
+	 Out of the cache now, as for mmap.  */
+      if (pmp_claim_range (a, first + old_n, new_n - old_n)
+	  && prot == PROT_NONE)
+	pmp_release_kept (a, first + old_n, new_n - old_n);
       if (prot == PROT_NONE || pmp_commit (a, first + old_n, new_n - old_n, prot))
 	*result = addr;
       else
