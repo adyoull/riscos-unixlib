@@ -414,10 +414,53 @@ index 0653d66..2e6504a 100644
        /* Filter out zero length results.  */
        size_t size = end_prefix - prefix;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/common/riscosify.c b/gcc4/recipe/files/gcc/libunixlib/common/riscosify.c
-index b5e931d..0825bef 100644
+index b5e931d..73767c4 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/common/riscosify.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/common/riscosify.c
-@@ -957,6 +957,13 @@ __riscosify (const char *name, int create_dir,
+@@ -732,6 +732,42 @@ guess_or_null (int create_dir, int flags, char *buffer, const char *buf_end,
+       if (__sfixfind (last + 1, strlen (last + 1)))
+ 	{
+ 	  /* foo.getopt/c so it's probably RISC OS */
++#ifndef __TARGET_SOLOADER__
++	  /* 2026 (P83, the GNU Octave port's gap 17): unless there is no
++	     RISC OS object of that name, and the Unix reading's parent is a
++	     directory that exists: then it's the Unix directory or file
++	     "c" (or "h", "cc", ...) inside it.  "run/c" was always taken as
++	     the RISC OS name "run/c", so mkdir ("run/c") made a directory
++	     called "run/c" next to "run", and "run/c/partC.m" (which is
++	     read as Unix: "run.c.partC/m") then had nowhere to go: a Unix
++	     tree with a directory named after a suffix couldn't be
++	     unpacked (Octave's test kit; any source tree with a "c"
++	     directory).  A RISC OS name that exists, or one whose Unix
++	     parent isn't a directory (the usual "getopt/c" in the current
++	     directory), is taken as before.  Two or three SWIs, only for
++	     names ending in "/<suffix>".  */
++	  int objtype;
++	  if (copy_or_null (orig_out, orig_in, buf_end)
++	      && (SWI_OS_File_ReadCatInfo (buffer, &objtype, NULL, NULL, NULL,
++					   NULL) != NULL || objtype == 0)
++	      && translate_or_null (0, flags, buffer, buf_end, NULL, orig_out,
++				    orig_in, path))
++	    {
++	      char *dot = strrchr (orig_out, '.');
++	      int isdir = 0;
++	      if (dot && dot > buffer)
++		{
++		  *dot = '\0';
++		  isdir = SWI_OS_File_ReadCatInfo (buffer, &objtype, NULL,
++						   NULL, NULL, NULL) == NULL
++			  && (objtype == 2 || objtype == 3);
++		  *dot = '.';
++		}
++	      if (isdir)
++		return translate_or_null (create_dir, flags, buffer, buf_end,
++					  filetype, orig_out, orig_in, path);
++	    }
++#endif
+ 	  return copy_or_null (orig_out, orig_in, buf_end);
+ 	}
+     }
+@@ -957,6 +993,13 @@ __riscosify (const char *name, int create_dir,
           /usr/xxx                    xxx
           /xxx                        xxx */
  
@@ -11601,6 +11644,52 @@ index 1f425ed..441a6d8 100644
  
    return rtrn;
  }
+diff --git a/gcc4/recipe/files/gcc/libunixlib/resource/getrusage.c b/gcc4/recipe/files/gcc/libunixlib/resource/getrusage.c
+index 7dbcfa3..2f5f379 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/resource/getrusage.c
++++ b/gcc4/recipe/files/gcc/libunixlib/resource/getrusage.c
+@@ -6,29 +6,31 @@
+ #include <errno.h>
+ #include <time.h>
+ 
++#include <stdint.h>
+ #include <internal/unix.h>
+ 
++/* time/clk_gettime.c (P82).  */
++extern uint64_t __ul_process_ns (void);
++
+ /* Return resource usage information on process indicated by WHO
+    and put it in *USAGE.  Returns 0 for success, -1 for failure.  */
+ int
+ getrusage (__rusage_who_t who, struct rusage *usage)
+ {
+-  int ticks;
+-
+   if (who != RUSAGE_SELF && who != RUSAGE_CHILDREN)
+     return __set_errno (EINVAL);
+ 
+   if (usage == 0)
+     return -1;
+ 
+-  ticks = (int) clock ();
+-  /* Since clock () returns all time the current program has been
+-     running for, we shall not bother with the ru_stime structure.  */
+-  /* Time spend executing user instructions.  */
+-  usage->ru_utime.tv_sec = ticks / 100;
+-  /* Separate the centiseconds from the seconds and then convert
+-     to microseconds.  */
+-  usage->ru_utime.tv_usec = (ticks - ((int) (ticks / 100) * 100)) * 10000;
++  /* The time the program has been running (RISC OS can't tell processor
++     time apart), so we shall not bother with the ru_stime structure.
++     2026 (P82, Octave's gap 20): to the microsecond, from the monotonic
++     clock; it was clock ()'s centiseconds, so Octave's cputime and speed
++     saw 0 for short work.  */
++  uint64_t ns = __ul_process_ns ();
++  usage->ru_utime.tv_sec = (time_t) (ns / 1000000000u);
++  usage->ru_utime.tv_usec = (long) ((ns % 1000000000u) / 1000u);
+   /* Time spend in operating system code on behalf of 'who'.  */
+   usage->ru_stime.tv_sec = 0;
+   usage->ru_stime.tv_usec = 0;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sched/sched_prio.c b/gcc4/recipe/files/gcc/libunixlib/sched/sched_prio.c
 new file mode 100644
 index 0000000..09a1e5a
@@ -22445,10 +22534,10 @@ index 9b84e27..bcb94e6 100644
        if (s != NULL)
  	s[0] = '\0';
 diff --git a/gcc4/recipe/files/gcc/libunixlib/time/clk_getres.c b/gcc4/recipe/files/gcc/libunixlib/time/clk_getres.c
-index 822f613..b322956 100644
+index 822f613..6054010 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/time/clk_getres.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/time/clk_getres.c
-@@ -5,15 +5,29 @@
+@@ -5,15 +5,30 @@
  #include <errno.h>
  #include <time.h>
  
@@ -22461,6 +22550,7 @@ index 822f613..b322956 100644
    switch (clk_id)
      {
        case CLOCK_MONOTONIC:
++      case CLOCK_PROCESS_CPUTIME_ID:	/* (P82): from the same clock */
 +	/* 2026 (T9): what clock_gettime really gives (T6): one tick of
 +	   the HAL counter natively (1 us on a Pi), 1 ns under RISC OS on
 +	   Linux, a centisecond only if neither is there.  It said a
@@ -22481,10 +22571,10 @@ index 822f613..b322956 100644
  	  {
  	    res->tv_sec = 0;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c b/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
-index 9927105..4d733f7 100644
+index 9927105..ef373b4 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
-@@ -8,6 +8,327 @@
+@@ -8,6 +8,354 @@
  #include <internal/os.h>
  #include <internal/local.h>
  
@@ -22809,10 +22899,37 @@ index 9927105..4d733f7 100644
 +  return (uint64_t) sec * 1000000000u + nsec;
 +}
 +
++/* 2026 (P82, the GNU Octave port's gap 20): the time the program has
++   been running, in ns, with the monotonic clock's resolution (a
++   microsecond on a Pi) instead of clock ()'s centisecond, which
++   CLOCKS_PER_SEC (100) fixes in programs already built.  RISC OS can't
++   tell processor time from running time, so, as for clock (), it is the
++   latter.  The base is set on the first call, from clock () (which
++   counts from the program's start), so the two agree to a centisecond;
++   differences between calls have the full resolution.  Octave's
++   cputime and speed saw 0 for anything under a centisecond.  */
++static uint64_t process_base_ns;
++static int process_base_set;
++
++uint64_t
++__ul_process_ns (void)
++{
++  uint64_t now = __ul_monotonic_ns ();
++  if (!__atomic_load_n (&process_base_set, __ATOMIC_ACQUIRE))
++    {
++      clock_t c = clock ();
++      uint64_t ran = c == (clock_t) -1 ? 0
++		     : (uint64_t) (unsigned long) c * (1000000000u / CLOCKS_PER_SEC);
++      process_base_ns = now > ran ? now - ran : 0;
++      __atomic_store_n (&process_base_set, 1, __ATOMIC_RELEASE);
++    }
++  return now > process_base_ns ? now - process_base_ns : 0;
++}
++
  int
  clock_gettime (clockid_t clk_id, struct timespec *tp)
  {
-@@ -18,6 +339,20 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
+@@ -18,6 +366,20 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
      {
        case CLOCK_REALTIME:
          {
@@ -22833,7 +22950,7 @@ index 9927105..4d733f7 100644
  	  unsigned int buf[2];
  	  buf[0] = 3;
  	  if (_kernel_osword (14, (int *)buf) < 0)
-@@ -39,11 +374,10 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
+@@ -39,11 +401,18 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
  
        case CLOCK_MONOTONIC:
  	{
@@ -22846,6 +22963,14 @@ index 9927105..4d733f7 100644
 +	  monotonic_now (&sec, &nsec);
 +	  tp->tv_sec = (time_t) sec;
 +	  tp->tv_nsec = (long) nsec;
++	  break;
++	}
++
++      case CLOCK_PROCESS_CPUTIME_ID:	/* (P82) */
++	{
++	  uint64_t ns = __ul_process_ns ();
++	  tp->tv_sec = (time_t) (ns / 1000000000u);
++	  tp->tv_nsec = (long) (ns % 1000000000u);
  	  break;
  	}
  
