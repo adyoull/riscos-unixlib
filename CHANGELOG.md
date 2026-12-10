@@ -5,6 +5,16 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc60 (2026-12-10, pre-release, tag v5.0.3.13-rc60)
+
+5.0.3.13-rc59 plus P94. libtool `-version-info` 18:0:13 (unchanged). Tested on the owner's Pi 4 with MWC 0.45.
+
+- **Fixed: data races between cores found by an external audit** (P94).
+  - `pthread_once` now orders its "done" flag, so another core sees what the init routine wrote.
+  - The counter-to-nanoseconds conversion can no longer give 0 on another core.
+  - A thread's "suspended" flag no longer shares a word with its other flags.
+  - The big lock's dead-owner check, and MWC detection, are ordered too.
+
 ## 5.0.3.13-rc59 (2026-12-10, pre-release, tag v5.0.3.13-rc59)
 
 5.0.3.13-rc58 plus P92 and P93. libtool `-version-info` 18:0:13 (functions added). Tested on the owner's Pi 4 with MWC 0.44a.

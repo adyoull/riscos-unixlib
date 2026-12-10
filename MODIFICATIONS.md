@@ -2995,6 +2995,28 @@ Also:
 - `fdopendir` lists the directory's files, `dirfd` gives the fd back, `closedir` closes it, and a file gives ENOTDIR.
 The 32- and 64-bit file-offset builds link to `statvfs`/`statvfs64` as intended.
 
+### P94. Data races between cores, from an external audit (`pthread/once.c`, `pthread/mwcrun.c`, `pthread/mwc.c`, `pthread/np.c`, `incl-local/pthread.h`) - commit `a81bcef`
+
+**Problem.** An external audit of the UnixLib diff, which the owner passed on through Multicore (10 Dec), found these. Multicore confirmed F-01 to F-04 in rc59. With MWC, threads run on several cores at once, and some state was published without the ordering another core needs:
+- **F-01, `pthread_once`:** the fast path read `ONCE_DONE` with no acquire, and the completion was a plain store. A thread on another core could see DONE before the init routine's writes. This matters for C++ static initialisation and OpenJDK.
+- **F-03, `ticks_to_ns`:** `tk_mul` and `tk_freq` were set lazily with no ordering. Another core could see the new frequency with the multiplier still 0, and turn counter ticks into 0 ns.
+- **F-02, `thread->suspended`:** a 1-bit field sharing a word with the cancel and detach flags. It is written from core 0 and from aux threads, so a read-modify-write on one core could undo another's change to a different flag.
+- **F-04, `owner_dead`:** core 0 asked MWC about the last-seen owner of the big lock through that thread's handle. The owner may have let go, ended and been freed in between, its node reused.
+- **F-06, `__ul_mwc.asked`/`env_read`:** published after the data they guard, with compiler barriers only.
+
+**Change.**
+- **F-01:** `pthread_once` loads with acquire and stores `ONCE_DONE` with release.
+- **F-03:** `ticks_to_ns` publishes `tk_mul` before `tk_freq` (release) and reads `tk_freq` first (acquire).
+- **F-02:** `suspended` is a word of its own at the end of the internal thread structure, written with `__atomic` stores. Its old bit is kept unused, so nothing else moves.
+- **F-04:** `owner_dead` takes the handle once, and believes MWC's answer only if the lock still has that owner, the handle is the same and the node is still a thread.
+- **F-06:** release stores and acquire loads.
+
+The audit's F-05 (UpCallV at MWC level < 10), F-07 and F-08 aren't changed; F-09 is a note on scalability.
+
+**Performance and behaviour.** A barrier or two on paths that are already rare (pthread_once after the first call is a load-acquire). No public structure changes.
+
+**Verification.** The regression set (K0, L0, L1, L3, L9, N0, P0, Y0) and `mwcruntest statvfs`, `workerfault`, `faultnest`, `faultresume` and `mwcruntest` all give the same results as rc59 (Pi 4, MWC 0.45 as Multicore left it loaded; L3 includes `mwcruntest suspend`).
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
