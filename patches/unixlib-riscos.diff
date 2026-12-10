@@ -23785,6 +23785,72 @@ index de312db..41851bb 100644
  int
  __fsstat (const char *ux_filename, struct stat *buf)
  {
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c b/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
+index 4b0e7fe..6c991cf 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
+@@ -133,6 +133,40 @@ newstream (const char *name, __off_t offset)
+ }
+ 
+ 
++/* 2026 (P86, the GNU Octave port's gap 17): whether the RISC OS directory
++   RO_NAME, whose leafname is a suffix ("c", "h", ...), holds what a suffix
++   directory holds: files whose names have no "/" (the Unix ".": foo.c is
++   c.foo, never c.foo/x), and at least one.  Otherwise it is an ordinary
++   Unix directory that happens to be called "c": listed as itself, not
++   as its files with ".c" added.  Octave's unzip/untar of a folder "c"
++   (x.txt, y) wrote the files but readdir of "c" gave nothing, and the
++   parent listed "x.txt.c" and "y.c".  */
++static int
++is_suffix_dir (const char *ro_name)
++{
++  union { __os_gbpb_10 rec; char bytes[512]; } buf;
++  int offset = 0, seen = 0;
++  do
++    {
++      int read = 0;
++      if (_swix (OS_GBPB, _INR (0, 6) | _OUTR (3, 4), 10, ro_name, &buf,
++		 64, offset, sizeof (buf), "*", &read, &offset))
++	return 0;
++      const char *p = buf.bytes;
++      for (int k = 0; k < read; k++)
++	{
++	  const __os_gbpb_10 *r = (const __os_gbpb_10 *) p;
++	  if (r->obj_type != 1 || strchr (r->obj_name, '/'))
++	    return 0;
++	  seen++;
++	  p = (const char *) (((unsigned) (r->obj_name + strlen (r->obj_name)
++					    + 1) + 3) & ~3u);
++	}
++    }
++  while (offset != -1);
++  return seen > 0;
++}
++
+ /* Open 'name' as a directory stream. */
+ DIR *
+ opendir (const char *ux_name)
+@@ -187,7 +221,9 @@ opendir (const char *ux_name)
+       debug_printf ("name 0x%p, leafname 0x%p\n", name, leafname);
+       debug_printf ("name '%s', leafname '%s'\n", name, leafname);
+ #endif
+-      if (__sfixfind (leafname, strlen (leafname)))
++      /* (P86) Unless it is an ordinary directory that is only called
++	 like a suffix (and is listed as such by its parent).  */
++      if (__sfixfind (leafname, strlen (leafname)) && is_suffix_dir (name))
+ 	{
+ 	  (void) __set_errno (ENOENT);
+ 	  return NULL;
+@@ -527,6 +563,9 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
+               char *str = stpcpy (name, stream->dd_name_can);
+               *str++ = '.';
+               strcpy(str, entry->d_name);
++              /* (P86) An ordinary directory called "c": listed as it is.  */
++              if (!is_suffix_dir (name))
++                break;
+ 
+               stream->suffix = newstream (name , stream->dd_suf_off);
+               stream->dd_suf_off = GBPB_START_ENUM;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dup2.c b/gcc4/recipe/files/gcc/libunixlib/unix/dup2.c
 index e7c9575..6001d80 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dup2.c
