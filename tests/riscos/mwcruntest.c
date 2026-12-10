@@ -101,6 +101,8 @@
                faultresume's faults (and a
                load from &FFFFFFFC) on an aux thread, 10,000 each, handled
                and carried on there; faultnest's nesting and siglongjmp too.
+     statvfs   (P93) statvfs/fstatvfs/statfs of a scrap directory, and
+               fdopendir on it (it then owns the fd).
      todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
                microsecond: many values, never backwards, near time ().
      hiddensfx (P85) ".h" is a hidden file (RISC OS /h), not a suffix.
@@ -2822,6 +2824,94 @@ todfine_mode (void)
 
 /* (P85) Octave's gap 26: hidden files named like a suffix (".h", ".c"):
    written and read back, and no directory "h" made.  */
+
+/* (P93) The OpenJDK port's item 4: statvfs/fstatvfs/statfs on a scrap
+   directory, and fdopendir on it.  */
+#include <sys/statvfs.h>
+#include <sys/statfs.h>
+static int
+statvfs_mode (void)
+{
+  int bad = 0;
+  const char *dir = "/<Wimp$ScrapDir>/ulsv";
+  char path[80];
+  mkdir (dir, 0777);
+  snprintf (path, sizeof path, "%s/a.txt", dir);
+  FILE *f = fopen (path, "w");
+  if (f)
+    fputs ("a\n", f), fclose (f);
+  snprintf (path, sizeof path, "%s/b.txt", dir);
+  f = fopen (path, "w");
+  if (f)
+    fputs ("b\n", f), fclose (f);
+
+  struct statvfs v, w;
+  if (statvfs (dir, &v) != 0)
+    printf ("WRONG: statvfs: %s\n", strerror (errno)), bad++;
+  else
+    {
+      printf ("statvfs: %lu-byte units, %llu total, %llu free, %llu MB free;"
+	      " names %lu\n", v.f_frsize, (unsigned long long) v.f_blocks,
+	      (unsigned long long) v.f_bavail,
+	      (unsigned long long) v.f_bavail * v.f_frsize >> 20, v.f_namemax);
+      if (v.f_frsize == 0 || v.f_blocks == 0 || v.f_bavail > v.f_blocks
+	  || v.f_bfree != v.f_bavail)
+	printf ("WRONG: statvfs values\n"), bad++;
+    }
+  int fd = open (path, O_RDONLY);
+  if (fd < 0 || fstatvfs (fd, &w) != 0)
+    printf ("WRONG: fstatvfs: %s\n", strerror (errno)), bad++;
+  else if (w.f_blocks != v.f_blocks || w.f_frsize != v.f_frsize)
+    printf ("WRONG: fstatvfs differs from statvfs\n"), bad++;
+  if (fd >= 0)
+    close (fd);
+  struct statfs sf;
+  if (statfs (dir, &sf) != 0 || sf.f_blocks != v.f_blocks)
+    printf ("WRONG: statfs: %s\n", strerror (errno)), bad++;
+  errno = 0;
+  if (statvfs ("/<Wimp$ScrapDir>/ulsv-none", &v) != -1 || errno != ENOENT)
+    printf ("WRONG: statvfs of a missing file: errno %d\n", errno), bad++;
+
+  /* fdopendir: a stream on a directory fd, which it then owns.  */
+  int dfd = open (dir, O_RDONLY);
+  DIR *d = dfd >= 0 ? fdopendir (dfd) : NULL;
+  if (d == NULL)
+    printf ("WRONG: fdopendir: %s\n", strerror (errno)), bad++;
+  else
+    {
+      int seen = 0, n = 0;
+      struct dirent *e;
+      while ((e = readdir (d)) != NULL)
+	{
+	  n++;
+	  if (strcmp (e->d_name, "a.txt") == 0)
+	    seen |= 1;
+	  if (strcmp (e->d_name, "b.txt") == 0)
+	    seen |= 2;
+	}
+      printf ("fdopendir: %d entries, a.txt and b.txt %s; dirfd %s\n", n,
+	      seen == 3 ? "seen" : "NOT both seen",
+	      dirfd (d) == dfd ? "is the fd" : "DIFFERS");
+      if (seen != 3 || dirfd (d) != dfd)
+	bad++;
+      closedir (d);
+      if (fcntl (dfd, F_GETFD) != -1)
+	printf ("WRONG: closedir left the fd open\n"), bad++;
+    }
+  fd = open (path, O_RDONLY);
+  errno = 0;
+  if (fd >= 0 && (fdopendir (fd) != NULL || errno != ENOTDIR))
+    printf ("WRONG: fdopendir of a file: errno %d\n", errno), bad++;
+  if (fd >= 0)
+    close (fd);
+  remove (path);
+  snprintf (path, sizeof path, "%s/a.txt", dir);
+  remove (path);
+  rmdir (dir);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 static int
 hiddensfx_mode (void)
 {
@@ -3449,6 +3539,8 @@ main (int argc, char **argv)
     return faultnest_mode (1);
   if (strcmp (mode, "workerfault") == 0)
     return workerfault_mode ();
+  if (strcmp (mode, "statvfs") == 0)
+    return statvfs_mode ();
   if (strcmp (mode, "workerresume") == 0)
     return workerresume_mode (0);
   if (strcmp (mode, "workerresume1") == 0)
