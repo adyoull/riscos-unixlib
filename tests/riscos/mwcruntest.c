@@ -2688,14 +2688,52 @@ sfixdir_mode (void)
   if (type != 1)
     printf ("WRONG: not at <Wimp$ScrapDir>.ul17x.run.c.partC/m (type %d)\n",
 	    type), bad++;
-  printf ("sfixdir: readdir (\"run\"):");
+  /* (P86) "run/c" holds partC/m (a "/" in its name): an ordinary
+     directory, so it is listed as "c", and readdir of it gives partC.m.  */
+  char seen[200] = "";
   DIR *d = opendir ("run");
   struct dirent *e;
   while (d && (e = readdir (d)))
-    printf (" %s", e->d_name);
+    if (strcmp (e->d_name, ".") && strcmp (e->d_name, ".."))
+      strcat (strcat (seen, " "), e->d_name);
   if (d)
     closedir (d);
-  printf ("\n");
+  printf ("sfixdir: readdir (\"run\"):%s\n", seen);
+  if (strcmp (seen, " c"))
+    printf ("WRONG: run should list \"c\"\n"), bad++;
+  seen[0] = '\0';
+  d = opendir ("run/c");
+  while (d && (e = readdir (d)))
+    if (strcmp (e->d_name, ".") && strcmp (e->d_name, ".."))
+      strcat (strcat (seen, " "), e->d_name);
+  if (d)
+    closedir (d);
+  printf ("sfixdir: readdir (\"run/c\"):%s\n", seen);
+  if (strcmp (seen, " partC.m"))
+    printf ("WRONG: run/c should list partC.m\n"), bad++;
+  /* A real suffix directory (C sources) is listed as before: src/foo.c
+     is src.c.foo, and readdir ("src") gives foo.c, not c.  */
+  mkdir ("src", 0777);
+  f = fopen ("src/foo.c", "w");
+  if (f)
+    fclose (f);
+  type = 0;
+  _swix (OS_File, _INR (0, 1) | _OUT (0), 17,
+	 "<Wimp$ScrapDir>.ul17x.src.c.foo", &type);
+  seen[0] = '\0';
+  d = opendir ("src");
+  while (d && (e = readdir (d)))
+    if (strcmp (e->d_name, ".") && strcmp (e->d_name, ".."))
+      strcat (strcat (seen, " "), e->d_name);
+  if (d)
+    closedir (d);
+  printf ("sfixdir: src/foo.c is src.c.foo (type %d); readdir (\"src\"):%s\n",
+	  type, seen);
+  if (type != 1 || strcmp (seen, " foo.c"))
+    printf ("WRONG: a suffix directory isn't listed as before\n"), bad++;
+  remove ("src/foo.c");
+  rmdir ("src/c");
+  rmdir ("src");
   f = fopen ("run/h", "w");	/* a file named after a suffix */
   if (!f || fclose (f) || stat ("run/h", &st) || !S_ISREG (st.st_mode))
     printf ("WRONG: file run/h\n"), bad++;
