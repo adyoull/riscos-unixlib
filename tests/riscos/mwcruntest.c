@@ -110,6 +110,8 @@
                netmask, broadcast address and flags.
      workerfork (P98) posix_spawn, execve, vfork and system on an aux
                thread: refused (ENOSYS, -1); posix_spawn from core 0 after.
+     mallocmix (P103) one aux thread mallocs, another frees, two more
+               churn calloc/realloc (contents checked); timed.
      fionread  (P99) ioctl FIONREAD on a pipe as it's written and read.
      ifindex   (P101) if_nameindex, if_nametoindex, if_indextoname.
      guard     (P100) __unixlib_mmap_stacks: thread stacks in UnixLib's
@@ -2946,6 +2948,16 @@ spawn_mode (void)
 {
   int bad = 0;
   const char *out = "/<Wimp$ScrapDir>/ulspawn2";
+  if (getenv ("ULSpawnMark"))
+    {
+      /* (Diagnosis: a mark that this ran, apart from stdout.)  */
+      FILE *m = fopen ("/<Wimp$ScrapDir>/ulspawnmk", "a");
+      if (m)
+	{
+	  fprintf (m, "spawn_mode ran, pid %d\n", (int) getpid ());
+	  fclose (m);
+	}
+    }
   remove (out);
   posix_spawn_file_actions_t fa;
   posix_spawnattr_t at;
@@ -3628,6 +3640,113 @@ workerresume_mode (int one)
 }
 
 
+
+/* (P103) malloc on aux threads as Strada's JS uses it: one thread
+   mallocs and another frees (a ring between them), and two more churn
+   calloc and realloc, checking the contents.  Timed; run with
+   UnixLib$LockStats to count the takings of the lock.  */
+#define MM_RING 1024
+#define MM_N 400000
+static void *volatile mm_ring[MM_RING];
+static volatile unsigned int mm_put, mm_got;
+static volatile int mm_bad;
+
+static void *
+mm_producer (void *arg)
+{
+  (void) arg;
+  unsigned int x = 1;
+  for (unsigned int i = 0; i < MM_N; i++)
+    {
+      while (mm_put - __atomic_load_n (&mm_got, __ATOMIC_ACQUIRE) >= MM_RING)
+	sched_yield ();
+      x = x * 1103515245u + 12345u;
+      size_t n = 16 + (x >> 16) % 600;
+      unsigned char *b = malloc (n);
+      if (b == NULL)
+	{
+	  mm_bad++;
+	  break;
+	}
+      b[0] = (unsigned char) i;
+      b[n - 1] = (unsigned char) n;
+      mm_ring[mm_put % MM_RING] = b;
+      __atomic_store_n (&mm_put, mm_put + 1, __ATOMIC_RELEASE);
+    }
+  return NULL;
+}
+
+static void *
+mm_consumer (void *arg)
+{
+  (void) arg;
+  for (unsigned int i = 0; i < MM_N; i++)
+    {
+      while (__atomic_load_n (&mm_put, __ATOMIC_ACQUIRE) == mm_got)
+	sched_yield ();
+      unsigned char *b = mm_ring[mm_got % MM_RING];
+      if (b[0] != (unsigned char) i)
+	mm_bad++;
+      free (b);
+      __atomic_store_n (&mm_got, mm_got + 1, __ATOMIC_RELEASE);
+    }
+  return NULL;
+}
+
+static void *
+mm_churn (void *arg)
+{
+  unsigned int x = (unsigned int) arg;
+  for (int i = 0; i < 150000; i++)
+    {
+      x = x * 1103515245u + 12345u;
+      size_t n = 8 + (x >> 16) % 900;
+      unsigned char *b = calloc (1, n);
+      if (b == NULL)
+	{
+	  mm_bad++;
+	  break;
+	}
+      if (b[0] || b[n / 2] || b[n - 1])
+	mm_bad++;
+      memset (b, 0x5A, n);
+      size_t m = (x & 1) ? n * 2 + 3 : n / 2 + 1;
+      unsigned char *c = realloc (b, m);
+      if (c == NULL)
+	{
+	  free (b);
+	  mm_bad++;
+	  break;
+	}
+      size_t k = m < n ? m : n;
+      if (c[0] != 0x5A || c[k - 1] != 0x5A)
+	mm_bad++;
+      free (c);
+    }
+  return NULL;
+}
+
+static int
+mallocmix_mode (void)
+{
+  pthread_t t[4];
+  long long t0 = now_ns ();
+  int ok = make (&t[0], mm_producer, NULL) == 0
+	   && make (&t[1], mm_consumer, NULL) == 0
+	   && make (&t[2], mm_churn, (void *) 1) == 0
+	   && make (&t[3], mm_churn, (void *) 7) == 0;
+  for (int i = 0; i < 4; i++)
+    pthread_join (t[i], NULL);
+  long long t1 = now_ns ();
+  printf ("mallocmix: %d blocks passed between threads, 2 x 150000"
+	  " calloc/realloc/free; %lld ms; %d wrong\n", MM_N,
+	  (t1 - t0) / 1000000, mm_bad);
+  CHECK (ok, "threads made");
+  CHECK (mm_bad == 0, "contents right (%d wrong)", mm_bad);
+  printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+  return fails != 0;
+}
+
 /* ---- P98-P101 (rc62) ------------------------------------------------ */
 #include <net/if.h>
 #include <sys/ioctl.h>
@@ -3985,6 +4104,8 @@ main (int argc, char **argv)
     return ifindex_mode ();
   if (strcmp (mode, "guard") == 0)
     return guard_mode ();
+  if (strcmp (mode, "mallocmix") == 0)
+    return mallocmix_mode ();
   if (strcmp (mode, "popenfail2") == 0)
     return popenfail2_mode ();
   if (strcmp (mode, "cputime") == 0)
