@@ -1665,7 +1665,8 @@ fault_name (int kind)
 static void
 handle_faults (void)
 {
-  int sig = 0;
+  int sig = 0, sig_kind = 0;
+  unsigned int sig_pc = 0, sig_far = 0;
   char buf[160];
 
   fault_word = 0;
@@ -1692,11 +1693,17 @@ handle_faults (void)
       trace ("fault: kind, FSR", kind, fsr);
       trace ("fault: thread", (unsigned int) t, 0);
       if (sig == 0)
-	sig = (kind == 1 || kind == 6) ? SIGILL : SIGSEGV;
+	{
+	  sig = (kind == 1 || kind == 6) ? SIGILL : SIGSEGV;
+	  sig_pc = pc, sig_far = far, sig_kind = kind;
+	}
     }
   __pthread_enable_ints ();
+  /* 2026 (P91, the OpenJDK port): with that thread's fault pc and
+     address as the handler's arm_pc and si_addr (raise () gave core 0's
+     own interrupted registers).  */
   if (sig)
-    raise (sig);
+    __ul_exception_from_worker (sig, sig_pc, sig_far, sig_kind);
 }
 
 /* What the idle thread (and others on core 0) look at.  */

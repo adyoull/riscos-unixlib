@@ -78,6 +78,9 @@ static unsigned int exc_regs[17];	/* r0-r15, cpsr */
 static unsigned int exc_addr;
 static int exc_code;
 static int exc_signo;			/* the signal they are for, or 0 */
+/* 2026 (P91): they are an aux thread's (MWC), reported on core 0: the
+   handler sees them, but nothing carries on from them here.  */
+static int exc_worker;
 /* 2026 (P89): how many handlers may run at once, the first and the
    nested ones (__ul_global.executing_signalhandler counts them).  */
 #define SIG_NEST_MAX 16
@@ -201,6 +204,39 @@ __ul_exception_from_error (unsigned int errnum)
   __unixlib_raise_signal (0, signo);
   exc_signo = 0;
 }
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P91, the OpenJDK port): a thread on another core (MWC) faulted
+   and has ended; core 0 (pthread/mwcrun.c, handle_faults) raises SIGNO
+   for it with what MWC_ThreadInfo says: the faulting instruction's
+   address PC, and for a data abort (KIND 4) the data address FAR.  The
+   handler gets those as arm_pc, si_addr and fault_address (it used to
+   get core 0's own interrupted registers); MWC doesn't keep the other
+   registers, so they are 0.  The thread can't carry on: a handler that
+   moves arm_pc changes nothing.  */
+void
+__ul_exception_from_worker (int signo, unsigned int pc, unsigned int far,
+			    int kind)
+{
+  memset (exc_regs, 0, sizeof (exc_regs));
+  exc_regs[15] = pc;
+  exc_regs[16] = 0x10;
+  exc_addr = (signo == SIGSEGV && kind == 4) ? far : pc;
+  if (signo == SIGILL)
+    exc_code = ILL_ILLOPC;
+  else
+    {
+      exc_code = SEGV_MAPERR;
+      if (__pmp_mmap_holds ((const void *) exc_addr, 1))
+	exc_code = SEGV_ACCERR;
+    }
+  exc_worker = 1;
+  exc_signo = signo;
+  __unixlib_raise_signal (0, signo);
+  exc_signo = 0;
+  exc_worker = 0;
+}
+#endif
 
 /* Given an address to the approximate start of a function, try
    to obtain an embedded function name.  */
@@ -986,12 +1022,13 @@ death:
 	int have_regs = 0, code = 0;
 	if (exc_signo == signo)
 	  {
-	    /* (P87) A hardware exception RISC OS reported as an error.  */
+	    /* (P87) A hardware exception RISC OS reported as an error.
+	       (P91) Or an aux thread's fault: no carrying on from it.  */
 	    memcpy (&uc_own.arm_r0, exc_regs, 4 * 17);
 	    uc_own.fault_address = exc_addr;
 	    code = exc_code;
 	    exc_signo = 0;
-	    have_regs = 1;
+	    have_regs = !exc_worker;
 	  }
 	else if (__signal_have_saved_regs (signo))
 	  {
@@ -1160,7 +1197,7 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
       ss->currently_handling = 1;
       post_signal (ss, signo);
     }
-  else if (signo != 0 && signo == exc_signo
+  else if (signo != 0 && signo == exc_signo && !exc_worker
 	   && __pthread_running_thread != NULL
 	   && !sigismember (&__pthread_running_thread->blocked, signo)
 	   && ss->actions[signo].sa_handler != SIG_DFL

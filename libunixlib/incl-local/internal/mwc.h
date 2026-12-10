@@ -157,6 +157,9 @@ extern int __ul_mwc_resume_thread (pthread_t thread);
 extern int __ul_mwc_thread_registers (pthread_t thread, int *regs);
 extern void __ul_mwc_suspend_core0 (pthread_t thread);
 extern int __ul_mwc_aux_self (void);
+/* 2026 (P91): signal/post.c; raise SIGNO for an aux thread's fault.  */
+extern void __ul_exception_from_worker (int signo, unsigned int pc,
+					unsigned int far, int kind);
 /* 2026 (P77): let go of the big lock around a forwarded SWI when the
    caller's own __pthread_disable_ints is the only hold (1 if let go);
    and take it back.  */

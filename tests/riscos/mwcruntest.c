@@ -94,6 +94,9 @@
                (siglongjmp from the inner handler): each level carries on
                with its own context.  faultnestmax: 17 levels must end
                the program ("recursion of signal SIGSEGV").
+     workerfault (P90, P91) uname on an aux thread; a udf and a PROT_NONE
+               load on aux threads: core 0's handler gets their pc, address
+               and si_code (the threads end; moving arm_pc does nothing).
      todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
                microsecond: many values, never backwards, near time ().
      hiddensfx (P85) ".h" is a hidden file (RISC OS /h), not a suffix.
@@ -3148,6 +3151,125 @@ faultnest_mode (int max)
   return bad;
 }
 
+/* (P90, P91) The OpenJDK port on MWC: uname () on an aux thread (it was
+   an undefined instruction there), and the signal core 0 raises for an
+   aux thread's fault has that thread's pc and data address (it had core
+   0's own interrupted registers).  The faulting threads end; the handler
+   runs on core 0 and can't carry on from them, so moving arm_pc there
+   must change nothing.  */
+#include <sys/utsname.h>
+static volatile int wf_sig, wf_calls, wf_code;
+static volatile unsigned long wf_pc, wf_addr, wf_r1;
+static char wf_machine[65];
+
+static void
+wf_handler (int sig, siginfo_t *si, void *ctx)
+{
+  struct sigcontext *uc = ctx;
+  wf_sig = sig, wf_pc = uc->arm_pc, wf_addr = (unsigned long) si->si_addr;
+  wf_code = si->si_code, wf_r1 = uc->arm_r1;
+  uc->arm_pc += 4;		/* must not carry on anywhere */
+  wf_calls++;
+}
+
+static void *
+wf_uname (void *arg)
+{
+  struct utsname u;
+  (void) arg;
+  if (uname (&u) == 0)
+    strcpy (wf_machine, u.machine);
+  return NULL;
+}
+
+static void *
+wf_udf (void *arg)
+{
+  (void) arg;
+  fr_udf ();
+  return NULL;
+}
+
+static void *
+wf_load (void *arg)
+{
+  fr_load (arg);
+  return NULL;
+}
+
+static int
+wf_wait (int calls)
+{
+  for (int i = 0; i < 300 && wf_calls < calls; i++)
+    usleep (10000);
+  return wf_calls >= calls;
+}
+
+static int
+workerfault_mode (void)
+{
+  int bad = 0;
+  if (!mwc)
+    {
+      printf ("workerfault: needs MWC\nPASS\n");
+      return 0;
+    }
+  struct utsname u;
+  uname (&u);
+  pthread_t t;
+  make (&t, wf_uname, NULL);
+  pthread_join (t, NULL);
+  printf ("workerfault: uname machine \"%s\" here, \"%s\" on an aux thread\n",
+	  u.machine, wf_machine);
+  if (strcmp (u.machine, wf_machine) != 0)
+    printf ("WRONG: uname differs on the aux thread\n"), bad++;
+
+  struct sigaction sa;
+  memset (&sa, 0, sizeof sa);
+  sa.sa_sigaction = wf_handler;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction (SIGSEGV, &sa, NULL);
+  sigaction (SIGILL, &sa, NULL);
+  fr_page = mmap (NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+
+  make (&t, wf_udf, NULL);
+  if (!wf_wait (1))
+    printf ("WRONG: udf on an aux thread: no handler call\n"), bad++;
+  else
+    {
+      printf ("workerfault: udf: signal %d, pc %lx (the udf is %lx), addr %lx,"
+	      " code %d\n", wf_sig, wf_pc, (unsigned long) fr_udf_insn,
+	      wf_addr, wf_code);
+      if (wf_sig != SIGILL || wf_pc != (unsigned long) fr_udf_insn
+	  || wf_addr != wf_pc || wf_code != ILL_ILLOPC)
+	printf ("WRONG: udf\n"), bad++;
+    }
+  make (&t, wf_load, fr_page);
+  if (!wf_wait (2))
+    printf ("WRONG: load on an aux thread: no handler call\n"), bad++;
+  else
+    {
+      printf ("workerfault: PROT_NONE load: signal %d, pc %lx (the ldr is %lx),"
+	      " addr %lx (want %lx), code %d\n", wf_sig, wf_pc,
+	      (unsigned long) fr_ldr_insn, wf_addr,
+	      (unsigned long) fr_page + 8, wf_code);
+      if (wf_sig != SIGSEGV || wf_pc != (unsigned long) fr_ldr_insn
+	  || wf_addr != (unsigned long) fr_page + 8 || wf_code != SEGV_ACCERR)
+	printf ("WRONG: load\n"), bad++;
+    }
+  /* This core carried on as before, the handler still set.  */
+  struct sigaction old;
+  sigaction (SIGSEGV, NULL, &old);
+  if (old.sa_sigaction != wf_handler)
+    printf ("WRONG: the handler was reset\n"), bad++;
+  printf ("workerfault: %d handler calls; this core carried on\n", wf_calls);
+  munmap (fr_page, 4096);
+  signal (SIGSEGV, SIG_DFL);
+  signal (SIGILL, SIG_DFL);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -3198,6 +3320,8 @@ main (int argc, char **argv)
     return faultnest_mode (0);
   if (strcmp (mode, "faultnestmax") == 0)
     return faultnest_mode (1);
+  if (strcmp (mode, "workerfault") == 0)
+    return workerfault_mode ();
   if (strcmp (mode, "hiddensfx") == 0)
     return hiddensfx_mode ();
   if (strcmp (mode, "closename") == 0 && argc > 2)
