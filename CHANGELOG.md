@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc52 (2026-12-10, pre-release, tag v5.0.3.13-rc52)
+
+5.0.3.13-rc51 plus P81. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.
+
+- **A redirected program's output is no longer lost after `fork` + `exec` of a command that fails** (P81, Octave's gap 24, the case P80 didn't cover). The parent never learned that the child's command had closed its output file.
+
 ## 5.0.3.13-rc51 (2026-12-10, pre-release, tag v5.0.3.13-rc51)
 
 5.0.3.13-rc50 plus P80. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.

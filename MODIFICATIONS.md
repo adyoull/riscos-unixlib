@@ -2758,6 +2758,30 @@ Our test didn't show Strada's 10–18% on rc43; P63 removes the extra work that 
 - **rc50:** the file stops after "a", and its handle (239) is still open after the program has ended. That is the report exactly.
 - Also as before: `popenfork`, `system` and `stdio`.
 
+### P81. A fork's parent learns what its child's exec redirected (`sys/exec.c`, `sys/vfork.c`, `incl-local/internal/unix.h`) - commit `23683b0`
+
+**Problem.** Octave's gap 24, the case left after P80 (10 Dec). Part A of Octave's test suite still lost all output after `toplev.cc-tst`. Its asynchronous `system` forks and execs `/bin/sh`, which RISC OS doesn't have.
+- **The cause:** the child's fd 1 is the parent's stdout file. Its exec redirects output there, the command fails, and the kernel closes that handle.
+- **Why the parent never noticed:** `exec` records what it did (the redirection it replaced, the handle and file name, a pipe's read position) in this program's memory. After a **fork**, the parent's own copy of application space is put back when the child ends, so those writes are gone. The parent therefore neither put the redirection back nor reopened the closed file, and every later write to stdout went to a closed handle. After a **vfork**, child and parent share memory, so P80 covered it.
+
+**Change.**
+- `__fork_pre` makes a block in the RMA for each fork or vfork (`struct __ul_exec_redir`, internal).
+- The child's `exec` fills it: whether it ran, the output handle, the redirection it replaced, the pipe offset, and the file's name (up to 999 characters).
+- `__fork_post`'s parent half reads the block if it was filled, and otherwise the variables as before. It puts the redirection back, reopens the closed file where it was used (P80), and frees the block.
+- A vfork child's own fork stacks its block on the outer one. Without RMA for the block, the old way.
+- **Also fixed:** after a fork, the previous redirection is now put back. Before, `-1, -1` only read it.
+
+**Verification.** `mwcruntest popenfail2 > file 2>&1` (new, Pi, MWC 0.44). It runs, printing a line between each:
+- `system` and `popen` of commands with their own `1>/dev/null 2>&1`;
+- `vfork` + `execl ("/bin/sh", …)`;
+- `fork` + `execl ("/bin/sh", …)`;
+- `fork` + `execl` of another program that doesn't exist.
+
+Results:
+- **rc52:** the file holds a to f, and nothing is left open.
+- **rc51:** the file stops at d, just before the first fork. That is part A exactly.
+- **Also as before:** `popenfail`, `popenfork`, `system`, `stdio`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
