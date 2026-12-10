@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc53 (2026-12-10, pre-release, tag v5.0.3.13-rc53)
+
+5.0.3.13-rc52 plus P82 and P83. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.
+
+- **`getrusage` and `clock_gettime (CLOCK_PROCESS_CPUTIME_ID)` measure to the microsecond** (P82, Octave's gap 20). They counted centiseconds, and the second gave an error. `clock ()` is unchanged.
+- **A Unix directory named after a suffix (`c`, `h`, …) can be made and used by a relative name** (P83, Octave's gap 17). `mkdir ("run/c")` made the RISC OS name `run/c` instead.
+
 ## 5.0.3.13-rc52 (2026-12-10, pre-release, tag v5.0.3.13-rc52)
 
 5.0.3.13-rc51 plus P81. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.

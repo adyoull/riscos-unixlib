@@ -2782,6 +2782,31 @@ Results:
 - **rc51:** the file stops at d, just before the first fork. That is part A exactly.
 - **Also as before:** `popenfail`, `popenfork`, `system`, `stdio`.
 
+### P82. `getrusage` and `CLOCK_PROCESS_CPUTIME_ID` to the microsecond (`resource/getrusage.c`, `time/clk_gettime.c`, `time/clk_getres.c`) - commit `b565787`
+
+**Problem.** Gap 20 in the GNU Octave port's list (`Octave/work/UNIXLIB-GAPS.md`, 8 Dec; it hadn't come as a handoff). `getrusage`'s `ru_utime` came from `clock ()`, which counts centiseconds. Octave's `cputime` (which is `getrusage`) and `speed` therefore saw 0 for anything shorter ("speed: All running times were zero"). `clock_gettime (CLOCK_PROCESS_CPUTIME_ID)` gave `EINVAL`.
+
+**Change.**
+- **`__ul_process_ns`:** the time the program has been running, from the monotonic clock (a microsecond on a Pi). Its base is set on the first call from `clock ()`, so the two agree to a centisecond. As with `clock ()`, RISC OS can't tell processor time from running time.
+- **`getrusage`'s `ru_utime`** and **`clock_gettime (CLOCK_PROCESS_CPUTIME_ID)`** use it. `clock_getres` gives the monotonic clock's resolution for it.
+- **`clock ()` keeps `CLOCKS_PER_SEC` 100:** programs already built divide by it. `CLOCK_THREAD_CPUTIME_ID` stays `EINVAL`.
+
+**Verification.** `mwcruntest cputime` (new, Pi, MWC 0.44, twice): 2 ms of work reads 2,001–2,007 µs through both, they agree with `clock ()` to a centisecond, and there are no backward steps in 100,000 reads. Built against rc52: 0 µs, `EINVAL`.
+
+### P83. `NAME/<suffix>` is the Unix name when NAME is a directory (`common/riscosify.c`) - commit `38284b9`
+
+**Problem.** Gap 17 in the Octave port's list (8 Dec; not sent as a handoff either). A directory named after a suffix (`c`, `h`, `cc`, …) couldn't hold files when made by a relative name: `untar` of Octave's test kit failed on `run/c/partC.m`.
+- **The cause:** for a name whose last part is a suffix, `__riscosify` guesses between Unix and RISC OS. `run/c` was always read as the RISC OS name `run/c` (Unix `run.c`), as in `getopt/c`. So `mkdir ("run/c")` made a directory called `run/c` beside `run`.
+- **The knock-on:** `run/c/partC.m` is read as Unix (`run.c.partC/m`), and it had nowhere to go.
+
+**Change.** In that guess, if no RISC OS object of that name exists and the Unix reading's parent (`run`) is an existing directory, the name is read as Unix. A RISC OS name that exists, or one with no such directory (the usual `getopt/c` in the current directory), is read as before. It costs two or three SWIs, only for names ending in `/<suffix>`.
+
+**Still as before (by design):** a directory named after a suffix is a suffix directory. `readdir ("run")` lists the file in `run/c` as `partC.m.c`, not a directory `c`. A program that wants real Unix directory names can turn suffix swapping off (`__riscosify_control`, or `UnixEnv$<prog>$sfix`).
+
+**Verification.**
+- **Host:** `tests/host/riscosify`, 6 new checks with fake objects: `run` a directory gives `run.c`; nothing there, `run` a file, or `run/c` existing gives `run/c`; `getopt/c` stays. The old code fails the first.
+- **Pi, `mwcruntest sfixdir`** (new): relative names in a scratch directory. `mkdir ("run/c")`, then write and read `run/c/partC.m` (at `run.c.partC/m`), a file `run/h`, and RISC OS `getopt/c` is still that file. **PASS twice.** Built against rc52: "can't write run/c/partC.m". Run in a TaskWindow this time, leaving no screen behind.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
