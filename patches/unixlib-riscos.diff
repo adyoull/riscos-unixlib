@@ -414,10 +414,26 @@ index 0653d66..2e6504a 100644
        /* Filter out zero length results.  */
        size_t size = end_prefix - prefix;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/common/riscosify.c b/gcc4/recipe/files/gcc/libunixlib/common/riscosify.c
-index b5e931d..73767c4 100644
+index b5e931d..b829a87 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/common/riscosify.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/common/riscosify.c
-@@ -732,6 +732,42 @@ guess_or_null (int create_dir, int flags, char *buffer, const char *buf_end,
+@@ -560,8 +560,13 @@ translate_or_null (int create_dir, int flags,
+   /* Terminate the output */
+   *out = '\0';
+ 
+-  /* See if the leafname suffix matches a known suffix */
+-  if (last_out_dot && !(flags & __RISCOSIFY_NO_SUFFIX))
++  /* See if the leafname suffix matches a known suffix.  2026 (P85, the
++     GNU Octave port's gap 26): not when nothing comes before the dot: a
++     leafname like ".h" is a hidden file, not an empty name with the
++     suffix "h".  fopen (".h", "w") made a directory "h" and then failed
++     to open a file with an empty name in it.  */
++  if (last_out_dot && last_out_dot != last_out_slash
++      && !(flags & __RISCOSIFY_NO_SUFFIX))
+     suffix = __sfixfind (last_out_dot + 1, strlen (last_out_dot + 1));
+   else
+     suffix = NULL;
+@@ -732,6 +737,42 @@ guess_or_null (int create_dir, int flags, char *buffer, const char *buf_end,
        if (__sfixfind (last + 1, strlen (last + 1)))
  	{
  	  /* foo.getopt/c so it's probably RISC OS */
@@ -460,7 +476,7 @@ index b5e931d..73767c4 100644
  	  return copy_or_null (orig_out, orig_in, buf_end);
  	}
      }
-@@ -957,6 +993,13 @@ __riscosify (const char *name, int create_dir,
+@@ -957,6 +998,13 @@ __riscosify (const char *name, int create_dir,
           /usr/xxx                    xxx
           /xxx                        xxx */
  
@@ -22571,10 +22587,10 @@ index 822f613..6054010 100644
  	  {
  	    res->tv_sec = 0;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c b/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
-index 9927105..ef373b4 100644
+index 9927105..dd1cec2 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/time/clk_gettime.c
-@@ -8,6 +8,354 @@
+@@ -8,6 +8,402 @@
  #include <internal/os.h>
  #include <internal/local.h>
  
@@ -22899,6 +22915,54 @@ index 9927105..ef373b4 100644
 +  return (uint64_t) sec * 1000000000u + nsec;
 +}
 +
++/* 2026 (P84, the GNU Octave port's gap 20, second half): the time of day
++   in ns since 1970 where the clock is read with OS_Word 14 (core 0, and
++   without MWC), to the monotonic clock's resolution instead of a
++   centisecond.  RISC OS's clock still decides the centisecond; within it,
++   the time since this centisecond was first seen is added (the monotonic
++   clock's movement), at most 9.999999 ms.  So it never goes back (a new
++   centisecond starts at or after anything the last one gave) and is never
++   more than a centisecond from RISC OS's own time.  When calls are far
++   apart the first one in a centisecond reads its start: no worse than
++   before.  Octave (10 Dec): 20,000 time () calls gave 28 values; tic/toc
++   of nothing read 0 a quarter of the time; rng ("shuffle") twice within
++   10 ms gave the same seed.  -1 if the clock can't be read.  */
++static int64_t rt_cs_seen = INT64_MIN;
++static uint64_t rt_cs_mono;
++
++int
++__ul_realtime_ns_fine (int64_t *out)
++{
++  unsigned int buf[2];
++  buf[0] = 3;
++  if (_kernel_osword (14, (int *) buf) < 0)
++    return -1;
++  int64_t cs = __cvt_riscos_time_csec (((int64_t) (buf[1] & 0xFF) << 32)
++				      + buf[0]);
++  int64_t ns = cs * 10000000;
++  if (__ul_monotonic_res_ns () < 10000000)
++    {
++      uint64_t mono = __ul_monotonic_ns ();
++      uint64_t sub = 0;
++      HR_LOCK ();
++      if (cs > rt_cs_seen)
++	{
++	  rt_cs_seen = cs;
++	  rt_cs_mono = mono;
++	}
++      else if (cs == rt_cs_seen && mono > rt_cs_mono)
++	sub = mono - rt_cs_mono;
++      /* (cs < rt_cs_seen: the clock was set back, or another thread saw
++	 the next centisecond between our reads: its start.)  */
++      HR_UNLOCK ();
++      if (sub > 9999999)
++	sub = 9999999;
++      ns += (int64_t) sub;
++    }
++  *out = ns;
++  return 0;
++}
++
 +/* 2026 (P82, the GNU Octave port's gap 20): the time the program has
 +   been running, in ns, with the monotonic clock's resolution (a
 +   microsecond on a Pi) instead of clock ()'s centisecond, which
@@ -22929,10 +22993,13 @@ index 9927105..ef373b4 100644
  int
  clock_gettime (clockid_t clk_id, struct timespec *tp)
  {
-@@ -18,6 +366,20 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
+@@ -18,32 +414,48 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
      {
        case CLOCK_REALTIME:
          {
+-	  unsigned int buf[2];
+-	  buf[0] = 3;
+-	  if (_kernel_osword (14, (int *)buf) < 0)
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +	  int64_t rns;
 +	  if (__ul_mwc_on && __ul_mwc_realtime_ns (&rns))	/* (P47) */
@@ -22947,10 +23014,27 @@ index 9927105..ef373b4 100644
 +	      break;
 +	    }
 +#endif
- 	  unsigned int buf[2];
- 	  buf[0] = 3;
- 	  if (_kernel_osword (14, (int *)buf) < 0)
-@@ -39,11 +401,18 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
++	  /* (P84) To the monotonic clock's resolution.  */
++	  int64_t ns;
++	  if (__ul_realtime_ns_fine (&ns) < 0)
+ 	    return -1;
+-
+-	  /* Convert RISC OS time to Unix time (with csec resolution).  */
+-	  __int64_t csec = __cvt_riscos_time_csec (((__int64_t)(buf[1] & 0xFF) << 32)
+-						   + buf[0]);
+-	  tp->tv_sec = csec / 100;
+-	  tp->tv_nsec = csec % 100;
++	  tp->tv_sec = (time_t) (ns / 1000000000);
++	  tp->tv_nsec = (long) (ns % 1000000000);
+ 	  if (tp->tv_nsec < 0)
+ 	    {
+-	      tp->tv_nsec = 100 + tp->tv_nsec;
++	      tp->tv_nsec += 1000000000;
+ 	      tp->tv_sec -= 1;
+ 	    }
+-	  tp->tv_nsec *= 10000000;
+           break;
+         }
  
        case CLOCK_MONOTONIC:
  	{
@@ -23032,13 +23116,17 @@ index 7734c53..b3acd01 100644
 +  return (clock_t) ((unsigned long) now - (unsigned long) __ul_clock_base);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/time/gettod.c b/gcc4/recipe/files/gcc/libunixlib/time/gettod.c
-index 03d77bb..3ddea40 100644
+index 03d77bb..8a0b0c4 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/time/gettod.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/time/gettod.c
-@@ -8,6 +8,10 @@
+@@ -8,6 +8,14 @@
  
  #include <internal/os.h>
  #include <internal/local.h>
++#include <stdint.h>
++
++/* time/clk_gettime.c (P84).  */
++extern int __ul_realtime_ns_fine (int64_t *__ns);
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +#  include <stdint.h>
 +#  include <internal/mwc.h>
@@ -23046,10 +23134,13 @@ index 03d77bb..3ddea40 100644
  
  /* The `gettimeofday' function returns the current date and time in
     the `struct timeval' structure indicated by TP.  Information about
-@@ -34,6 +38,20 @@ gettimeofday (struct timeval *tv, struct timezone *tz)
+@@ -34,23 +42,36 @@ gettimeofday (struct timeval *tv, struct timezone *tz)
    if (tv == NULL)
      return __set_errno (EINVAL);
  
+-  unsigned buf[2];
+-  buf[0] = 3;
+-  if (_kernel_osword (14, buf) < 0)
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  int64_t rns;
 +  if (__ul_mwc_on && __ul_mwc_realtime_ns (&rns))	/* (P47) */
@@ -23064,12 +23155,26 @@ index 03d77bb..3ddea40 100644
 +      goto tz;
 +    }
 +#endif
-   unsigned buf[2];
-   buf[0] = 3;
-   if (_kernel_osword (14, buf) < 0)
-@@ -51,6 +69,9 @@ gettimeofday (struct timeval *tv, struct timezone *tz)
++  /* 2026 (P84): to the microsecond (time/clk_gettime.c); it gave
++     centiseconds.  */
++  int64_t ns;
++  if (__ul_realtime_ns_fine (&ns) < 0)
+     return -1;
+-
+-  /* Convert RISC OS time to Unix time (with csec resolution).  */
+-  __int64_t csec = __cvt_riscos_time_csec (((__int64_t)(buf[1] & 0xFF) << 32)
+-					   + buf[0]);
+-  tv->tv_sec = csec / 100;
+-  tv->tv_usec = csec % 100;
++  tv->tv_sec = (time_t) (ns / 1000000000);
++  tv->tv_usec = (suseconds_t) ((ns % 1000000000) / 1000);
+   if (tv->tv_usec < 0)
+     {
+-      tv->tv_usec = 100 + tv->tv_usec;
++      tv->tv_usec += 1000000;
+       tv->tv_sec -= 1;
      }
-   tv->tv_usec *= 10000;
+-  tv->tv_usec *= 10000;
  
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +tz:
