@@ -76,6 +76,12 @@ typedef struct __dir_stream DIR;
    This is a cancellation point.  */
 extern DIR *opendir (const char *__name) __nonnull ((1)) __wur;
 
+#if defined __USE_XOPEN2K8 || defined __USE_GNU
+/* 2026 (P93): a directory stream on the directory FD is open on; the
+   stream owns FD from then on (closedir closes it).  */
+extern DIR *fdopendir (int __fd) __wur;
+#endif
+
 /* Read a directory entry from dirp.
    Return a pointer to a struct dirent describing the entry,
    or NULL for EOF or error.  The storage returned may be overwritten

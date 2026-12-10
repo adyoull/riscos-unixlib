@@ -1219,6 +1219,7 @@ unix_src = \
 	unix/dev.c \
 	unix/dirent.c \
 	unix/dirfd.c \
+	unix/fdopendir.c \
 	unix/dup.c \
 	unix/dup2.c \
 	unix/eventfd.c \
@@ -1278,7 +1279,7 @@ unix_src = \
 	unix/ul_setenv.c \
 	unix/stat.c \
 	unix/stat64.c \
-	unix/statfs.c \
+	unix/statvfs.c \
 	unix/sync.c \
 	unix/sysconf.c \
 	unix/syslog.c \
@@ -1480,6 +1481,7 @@ libc_headers = \
 	sys/socket.h \
 	sys/soundcard.h \
 	sys/statfs.h \
+	sys/statvfs.h \
 	sys/stat.h \
 	sys/sysinfo.h \
 	sys/syslog.h \
