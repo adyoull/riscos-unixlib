@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc56 (2026-12-10, pre-release, tag v5.0.3.13-rc56)
+
+5.0.3.13-rc55 plus P87 and P88. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.
+
+- **A SIGSEGV/SIGILL handler can recover** (P87, for the OpenJDK port). Data/prefetch aborts and undefined instructions on core 0 were SIGEMT with no context and always ended the program. Now they are SIGSEGV/SIGILL with the faulting registers, `arm_pc` at the faulting instruction, `si_addr` and `si_code`; a handler that moves `arm_pc` carries on there.
+- **A handler set with `sigaction` is no longer reset after it runs** (P88). Only with the new `SA_RESETHAND`; `signal ()` and `sigvec ()` set it and behave as before.
+
 ## 5.0.3.13-rc55 (2026-12-10, pre-release, tag v5.0.3.13-rc55)
 
 5.0.3.13-rc54 plus P86. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.

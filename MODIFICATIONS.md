@@ -2858,6 +2858,40 @@ A folder of C sources (`c.foo`, `c.bar`) is listed exactly as before. It costs o
 - rc54 lists `partC.m.c`, and nothing for `run/c`.
 - `hiddensfx` and `mwcruntest` pass as before.
 
+### P87. Faults a handler can recover from: SIGSEGV/SIGILL with the faulting context (`signal/_signal.s`, `signal/post.c`, `include/signal.h`) - commit `48a9578`
+
+**Problem.** The OpenJDK port (handoff of 10 Dec, item 1). A JIT uses faults on purpose: a load from a protected page for safepoint polls and implicit null checks, an undefined instruction as a trap, and it carries on from the handler by changing the saved pc. On core 0 RISC OS reports a data abort, prefetch abort or undefined instruction as an error (&80000000-&80000002), not through the vectors:
+- UnixLib raised SIGEMT for it, with no registers, so `arm_pc` and `si_addr` were meaningless;
+- the program ended when the handler returned, so nothing could carry on.
+The signals that do come through the vectors (on MWC's cores) had `arm_pc` past the faulting instruction (+4 or +8) and no `si_addr`.
+
+**Change.**
+- `__h_error`: an error &80000000-&80000002 calls `__ul_exception_from_error`. It reads RISC OS's exception register dump (`OS_ChangeEnvironment 13`) and raises SIGILL (undefined instruction) or SIGSEGV (aborts) with that context:
+  - `arm_pc` is the faulting instruction (dump pc − 4 for undefined, − 8 for aborts); the flags and the Thumb bit come from the dumped CPSR;
+  - `si_addr` is the data address for a data abort, decoded from the instruction (LDR/STR in all forms, LDRH/LDRD/SWP/LDREX, LDM/STM, VLDR/VSTR/VLDM/VSTM), or the pc for a prefetch abort;
+  - `si_code` is `SEGV_ACCERR` for a page UnixLib's mmap holds (PROT_NONE etc.), otherwise `SEGV_MAPERR`; SIGILL has `ILL_ILLOPC`.
+- On the vector path `arm_pc` is now the instruction's own address too (SIGILL − 4, Thumb − 2; data abort − 8, prefetch abort − 4), and a data abort gets the decoded `si_addr`.
+- A handler that returns with `arm_pc` changed carries on there, with the condition flags and Thumb state restored (`__signal_restart`). A handler that leaves `arm_pc` alone ends the program as before, with the RISC OS error and the dumped registers printed.
+- `signal.h` gains `SEGV_MAPERR`, `SEGV_ACCERR`, `ILL_ILLOPC` (macros only; no structure changes).
+
+**Limits.**
+- The page at 0 is readable on RISC OS, so a NULL load does not fault; a JIT needs explicit null checks (or a guard address of its own).
+- A fault on one of MWC's cores cannot carry on: the thread ends as before (MWC's design).
+
+**Performance and behaviour.** No cost unless a fault happens; a recovered fault takes 20-26 µs on the Pi 4. A program with no handler, or one whose handler returns without changing `arm_pc`, ends as before (SIGSEGV/SIGILL now instead of SIGEMT).
+
+**Verification.** `mwcruntest faultresume` (Pi, twice): a load from a PROT_NONE page, `udf` and a jump into a PROT_NONE page, 10,000 each, all recovered with the right `arm_pc`, `si_addr` and flags, 0 wrong. `pmptest fault`/`fixfault` now reach their SIGSEGV handler; `stacktest over` still reports the stack overflow (rc 203); the regression set (K0, L0, L1, L3, L9, N0, P0, Y0) is as for rc48.
+
+### P88. A handler set by sigaction stays set; `SA_RESETHAND` (`signal/post.c`, `signal/signal.c`, `signal/sigvec.c`, `include/signal.h`) - commit `e047c56`
+
+**Problem.** The OpenJDK port (item 2). Every handler was reset to SIG_DFL when it ran, so a second fault killed the program even if the first was handled; POSIX resets only with `SA_RESETHAND`.
+
+**Change.** `post_signal` resets the handler only when `sa_flags` has `SA_RESETHAND` (new, 0x80000000). `signal ()` and `sigvec ()` set it, so they behave as before; `sigvec`'s wrapper also had its `sa_flags` and `sa_mask` uninitialised, now set.
+
+**Performance and behaviour.** No cost. Programs using `signal ()` see no change; programs using `sigaction ()` keep their handler, as on Linux.
+
+**Verification.** `mwcruntest faultresume` takes 10,000 faults with one `sigaction`, and checks that a `signal ()` handler is still reset after one; `sleep`, `system` and the regression set as before.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
