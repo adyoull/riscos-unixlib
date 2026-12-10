@@ -732,6 +732,42 @@ guess_or_null (int create_dir, int flags, char *buffer, const char *buf_end,
       if (__sfixfind (last + 1, strlen (last + 1)))
 	{
 	  /* foo.getopt/c so it's probably RISC OS */
+#ifndef __TARGET_SOLOADER__
+	  /* 2026 (P83, the GNU Octave port's gap 17): unless there is no
+	     RISC OS object of that name, and the Unix reading's parent is a
+	     directory that exists: then it's the Unix directory or file
+	     "c" (or "h", "cc", ...) inside it.  "run/c" was always taken as
+	     the RISC OS name "run/c", so mkdir ("run/c") made a directory
+	     called "run/c" next to "run", and "run/c/partC.m" (which is
+	     read as Unix: "run.c.partC/m") then had nowhere to go: a Unix
+	     tree with a directory named after a suffix couldn't be
+	     unpacked (Octave's test kit; any source tree with a "c"
+	     directory).  A RISC OS name that exists, or one whose Unix
+	     parent isn't a directory (the usual "getopt/c" in the current
+	     directory), is taken as before.  Two or three SWIs, only for
+	     names ending in "/<suffix>".  */
+	  int objtype;
+	  if (copy_or_null (orig_out, orig_in, buf_end)
+	      && (SWI_OS_File_ReadCatInfo (buffer, &objtype, NULL, NULL, NULL,
+					   NULL) != NULL || objtype == 0)
+	      && translate_or_null (0, flags, buffer, buf_end, NULL, orig_out,
+				    orig_in, path))
+	    {
+	      char *dot = strrchr (orig_out, '.');
+	      int isdir = 0;
+	      if (dot && dot > buffer)
+		{
+		  *dot = '\0';
+		  isdir = SWI_OS_File_ReadCatInfo (buffer, &objtype, NULL,
+						   NULL, NULL, NULL) == NULL
+			  && (objtype == 2 || objtype == 3);
+		  *dot = '.';
+		}
+	      if (isdir)
+		return translate_or_null (create_dir, flags, buffer, buf_end,
+					  filetype, orig_out, orig_in, path);
+	    }
+#endif
 	  return copy_or_null (orig_out, orig_in, buf_end);
 	}
     }

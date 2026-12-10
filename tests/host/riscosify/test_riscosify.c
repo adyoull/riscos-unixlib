@@ -13,9 +13,26 @@ _kernel_oserror err = { 1, "no RISC OS here" };
 _kernel_oserror *_kernel_swi (int n, _kernel_swi_regs *i, _kernel_swi_regs *o)
 { (void) n; (void) i; (void) o; return &err; }
 _kernel_oserror *__os_swi (int n, int *r) { (void) n; (void) r; return &err; }
+/* (P83) Objects that "exist": NAME=TYPE pairs (1 file, 2 directory);
+   none unless a test sets them.  */
+static const char *const *fake_objects;
 _kernel_oserror *SWI_OS_File_ReadCatInfo (const char *f, unsigned *a, unsigned *b,
 					  unsigned *c, unsigned *d, unsigned *e)
-{ (void) f; (void) a; (void) b; (void) c; (void) d; (void) e; return &err; }
+{
+  (void) b; (void) c; (void) d; (void) e;
+  for (const char *const *o = fake_objects; o && *o; o += 2)
+    if (!strcmp (*o, f))
+      {
+	*a = (unsigned) (o[1][0] - '0');
+	return NULL;
+      }
+  if (fake_objects)
+    {
+      *a = 0;			/* not found */
+      return NULL;
+    }
+  return &err;
+}
 int __get_riscosify_control (void) { return 0; }
 struct passwd *__pwddefault (void)
 {
@@ -64,6 +81,23 @@ main (void)
   t ("//gcc:/libgcc.o", "gcc:o.libgcc");
   t ("///arm/rname.c", "$.arm.c.rname");
   t ("///dev/tty", "tty:");
+
+  /* 2026 (P83): NAME/<suffix> with no such RISC OS object, when NAME is
+     a directory: the Unix "c" inside it (Octave's gap 17); otherwise
+     the RISC OS name, as before.  */
+  t ("run/c", "run/c");				/* nothing exists */
+  static const char *const run_dir[] = { "run", "2", NULL };
+  fake_objects = run_dir;
+  t ("run/c", "run.c");				/* "run" is a directory */
+  t ("run/c/partC.m", "run.c.partC/m");	/* as before */
+  t ("getopt/c", "getopt/c");			/* no "getopt" directory */
+  static const char *const both[] = { "run", "2", "run/c", "1", NULL };
+  fake_objects = both;
+  t ("run/c", "run/c");				/* the RISC OS file exists */
+  static const char *const run_file[] = { "run", "1", NULL };
+  fake_objects = run_file;
+  t ("run/c", "run/c");				/* "run" is a file */
+  fake_objects = NULL;
 
   printf ("riscosify: %d checks, %d failed\n", checks, failures);
   return failures != 0;
