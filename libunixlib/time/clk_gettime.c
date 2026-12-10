@@ -329,6 +329,33 @@ __ul_monotonic_ns (void)
   return (uint64_t) sec * 1000000000u + nsec;
 }
 
+/* 2026 (P82, the GNU Octave port's gap 20): the time the program has
+   been running, in ns, with the monotonic clock's resolution (a
+   microsecond on a Pi) instead of clock ()'s centisecond, which
+   CLOCKS_PER_SEC (100) fixes in programs already built.  RISC OS can't
+   tell processor time from running time, so, as for clock (), it is the
+   latter.  The base is set on the first call, from clock () (which
+   counts from the program's start), so the two agree to a centisecond;
+   differences between calls have the full resolution.  Octave's
+   cputime and speed saw 0 for anything under a centisecond.  */
+static uint64_t process_base_ns;
+static int process_base_set;
+
+uint64_t
+__ul_process_ns (void)
+{
+  uint64_t now = __ul_monotonic_ns ();
+  if (!__atomic_load_n (&process_base_set, __ATOMIC_ACQUIRE))
+    {
+      clock_t c = clock ();
+      uint64_t ran = c == (clock_t) -1 ? 0
+		     : (uint64_t) (unsigned long) c * (1000000000u / CLOCKS_PER_SEC);
+      process_base_ns = now > ran ? now - ran : 0;
+      __atomic_store_n (&process_base_set, 1, __ATOMIC_RELEASE);
+    }
+  return now > process_base_ns ? now - process_base_ns : 0;
+}
+
 int
 clock_gettime (clockid_t clk_id, struct timespec *tp)
 {
@@ -378,6 +405,14 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
 	  monotonic_now (&sec, &nsec);
 	  tp->tv_sec = (time_t) sec;
 	  tp->tv_nsec = (long) nsec;
+	  break;
+	}
+
+      case CLOCK_PROCESS_CPUTIME_ID:	/* (P82) */
+	{
+	  uint64_t ns = __ul_process_ns ();
+	  tp->tv_sec = (time_t) (ns / 1000000000u);
+	  tp->tv_nsec = (long) (ns % 1000000000u);
 	  break;
 	}
 

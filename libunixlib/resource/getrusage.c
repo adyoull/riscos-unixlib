@@ -6,29 +6,31 @@
 #include <errno.h>
 #include <time.h>
 
+#include <stdint.h>
 #include <internal/unix.h>
+
+/* time/clk_gettime.c (P82).  */
+extern uint64_t __ul_process_ns (void);
 
 /* Return resource usage information on process indicated by WHO
    and put it in *USAGE.  Returns 0 for success, -1 for failure.  */
 int
 getrusage (__rusage_who_t who, struct rusage *usage)
 {
-  int ticks;
-
   if (who != RUSAGE_SELF && who != RUSAGE_CHILDREN)
     return __set_errno (EINVAL);
 
   if (usage == 0)
     return -1;
 
-  ticks = (int) clock ();
-  /* Since clock () returns all time the current program has been
-     running for, we shall not bother with the ru_stime structure.  */
-  /* Time spend executing user instructions.  */
-  usage->ru_utime.tv_sec = ticks / 100;
-  /* Separate the centiseconds from the seconds and then convert
-     to microseconds.  */
-  usage->ru_utime.tv_usec = (ticks - ((int) (ticks / 100) * 100)) * 10000;
+  /* The time the program has been running (RISC OS can't tell processor
+     time apart), so we shall not bother with the ru_stime structure.
+     2026 (P82, Octave's gap 20): to the microsecond, from the monotonic
+     clock; it was clock ()'s centiseconds, so Octave's cputime and speed
+     saw 0 for short work.  */
+  uint64_t ns = __ul_process_ns ();
+  usage->ru_utime.tv_sec = (time_t) (ns / 1000000000u);
+  usage->ru_utime.tv_usec = (long) ((ns % 1000000000u) / 1000u);
   /* Time spend in operating system code on behalf of 'who'.  */
   usage->ru_stime.tv_sec = 0;
   usage->ru_stime.tv_usec = 0;
