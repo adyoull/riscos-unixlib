@@ -468,6 +468,11 @@ extern pid_t __fork_post (pid_t pid, int isfork);
 extern int __fork_pre (int isfork, void **sul_fork, pid_t *pid, void *sp);
 
 extern unsigned int __get_cpu_arch (void);
+/* 2026 (P90): __get_cpu_arch () + 1 as found on core 0 at start-up
+   (__unixinit), or 0 before then.  __get_cpu_arch uses OS_EnterOS and
+   reads CP15, which a thread on another core (MWC) can't: OS_EnterOS is
+   forwarded to core 0, and the read is then an undefined instruction.  */
+extern unsigned int __ul_cpu_arch1 __attribute__ ((visibility ("hidden")));
 
 /* 2026 (P81): where a forked or vforked child's exec tells its parent
    which handle it redirected output to (sys/exec.c, sys/vfork.c).  In

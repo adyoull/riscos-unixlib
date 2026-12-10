@@ -270,6 +270,9 @@ __free_process (struct __sul_process *process)
 
    No calls to 'brk', 'sbrk' or 'malloc' should occur before calling
    this function.  */
+/* 2026 (P90): see internal/unix.h.  */
+unsigned int __ul_cpu_arch1;
+
 void
 __unixinit (void)
 {
@@ -282,6 +285,10 @@ __unixinit (void)
 
   /* 2026 (P69): clock () counts from here.  */
   __ul_clock_base = __ul_clock_os ();
+
+  /* 2026 (P90, the OpenJDK port): the CPU architecture, for uname (),
+     found here on core 0; a thread on another core can't find it.  */
+  __ul_cpu_arch1 = __get_cpu_arch () + 1;
 
   /* Calls to 'brk', 'sbrk' or 'malloc' can occur once the call
      to '__resource_initialise' has completed.  */

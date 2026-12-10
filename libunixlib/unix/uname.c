@@ -72,8 +72,11 @@ uname (struct utsname *name)
   /* The name of the operating system in use.  */
   strcpy (name->sysname, "RISC OS");
 
-  /* Type of hardware that is in use.  */
-  if ((arch = __get_cpu_arch ()) == 0)
+  /* Type of hardware that is in use.  2026 (P90, the OpenJDK port): as
+     found on core 0 at start-up; __get_cpu_arch () is an undefined
+     instruction on another core (MWC).  */
+  arch = __ul_cpu_arch1 ? __ul_cpu_arch1 - 1 : __get_cpu_arch ();
+  if (arch == 0)
     strcpy (name->machine, "arm");
   else
     {
