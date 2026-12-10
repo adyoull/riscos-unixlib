@@ -89,6 +89,13 @@ execve (const char *execname, char *const argv[], char *const envp[])
   if (!execname)
     return __set_errno (EINVAL);
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P98): an exec replaces core 0's program: not from a thread on
+     another core (MWC).  */
+  if (__ul_mwc_on && __ul_mwc_aux_self ())
+    return __set_errno (ENOSYS);
+#endif
+
   char *null_list = NULL;
   if (!argv)
     argv = &null_list;

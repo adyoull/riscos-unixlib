@@ -12,7 +12,8 @@
    nothing.  A child that can't
    exec ends with status 127 (the pid is still returned), or with
    RISC OS's own status for a command that isn't found.  Scheduling
-   attributes are accepted and ignored (RISC OS has none to set).  */
+   attributes are accepted and ignored (RISC OS has none to set).
+   (P98) From a thread on another core (MWC): ENOSYS, nothing done.  */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -23,6 +24,9 @@
 #include <unistd.h>
 
 #include <internal/unix.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/mwc.h>
+#endif
 
 struct __spawn_action
 {
@@ -369,6 +373,12 @@ spawn (pid_t *pid, const char *path,
     return EINVAL;
   if (attr != NULL && (attr->__flags & ~SPAWN_KNOWN_FLAGS))
     return EINVAL;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P98): vfork and exec are core 0's alone; refused on a thread
+     on another core (MWC) before any file action is done.  */
+  if (__ul_mwc_on && __ul_mwc_aux_self ())
+    return ENOSYS;
+#endif
 
   int save = errno;
   struct fa_saved *sv;

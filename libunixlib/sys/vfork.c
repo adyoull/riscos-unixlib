@@ -85,6 +85,16 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid, void *sp)
   struct ul_global *gbl = &__ul_global;
   struct __sul_process *sulproc = gbl->sulproc;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P98): not from a thread on another core (MWC).  The child
+     would run there, on core 0's process: SharedUnixLibrary's fork, the
+     exec and the switch back are core 0's alone (the OpenJDK port's
+     ProcessBuilder on a worker died, 10 Dec).  Refused before anything
+     is done: no atfork handlers, nothing parked.  */
+  if (__ul_mwc_on && __ul_mwc_aux_self ())
+    return __set_errno (ENOSYS);
+#endif
+
   /* Reset redirection variables.  They are set in exec(), when it is called,
      and consuled at __fork_post() time.  */
   gbl->rewindpipeoffset = -1;
