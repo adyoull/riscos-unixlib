@@ -78,6 +78,12 @@ static unsigned int exc_regs[17];	/* r0-r15, cpsr */
 static unsigned int exc_addr;
 static int exc_code;
 static int exc_signo;			/* the signal they are for, or 0 */
+/* 2026 (P89): how many handlers may run at once, the first and the
+   nested ones (__ul_global.executing_signalhandler counts them).  */
+#define SIG_NEST_MAX 16
+/* 2026 (P89): set by __unixlib_raise_signal for a fault delivered while
+   a handler runs (nested); post_signal takes it.  */
+static int post_nested;
 
 /* The value of register N for an address: the pc reads 8 ahead.  */
 static inline unsigned int
@@ -252,7 +258,7 @@ extract_name (const unsigned int *pc,
    Return 0 on sucess, 1 on fail.  */
 static int
 sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
-	  int signo, int flags)
+	  int signo, int flags, siginfo_t *si, struct sigcontext *uc)
 {
   struct ul_memory *mem = &__ul_memory;
 
@@ -317,7 +323,7 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
       debug_printf ("-- sigsetup: will execute signal off a normal stack\n");
 #endif
       /* For one argument signals, the last two arguments will be ignored.  */
-      __unixlib_exec_sig (handler, signo, &ss->siginfo, &ss->ucontext);
+      __unixlib_exec_sig (handler, signo, si, uc);
 #ifdef DEBUG
       debug_printf ("-- sigsetup: signal handler successfully executed\n");
 #endif
@@ -821,8 +827,10 @@ post_signal:
       act = term;
     }
 
-  /* Handle a blocked signal.  */
-  if ((sigismember (&ss->blocked, signo) && act != ignore)
+  /* Handle a blocked signal.  2026 (P89): not a fault delivered nested
+     (__unixlib_raise_signal): the process mask holds it only because its
+     own handler is running.  */
+  if ((sigismember (&ss->blocked, signo) && act != ignore && !post_nested)
       || (signo != SIGKILL && __u->stopped))
     {
       sigaddset (&ss->pending, signo);
@@ -965,13 +973,22 @@ death:
 	    sigemptyset (&ss->actions[signo].sa_mask);
 	  }
 
-	memset (&ss->ucontext, 0, sizeof (struct sigcontext));
+	/* 2026 (P89, the OpenJDK port): this delivery's context and
+	   siginfo are its own, on this stack, not ss->ucontext and
+	   ss->siginfo: a fault in the handler is delivered again (nested,
+	   __unixlib_raise_signal), and must not overwrite them; nor may a
+	   siglongjmp out of the nested handler leave them overwritten.  */
+	struct sigcontext uc_own;
+	siginfo_t si_own;
+	const int nested = post_nested;
+	post_nested = 0;
+	memset (&uc_own, 0, sizeof (struct sigcontext));
 	int have_regs = 0, code = 0;
 	if (exc_signo == signo)
 	  {
 	    /* (P87) A hardware exception RISC OS reported as an error.  */
-	    memcpy (&ss->ucontext.arm_r0, exc_regs, 4 * 17);
-	    ss->ucontext.fault_address = exc_addr;
+	    memcpy (&uc_own.arm_r0, exc_regs, 4 * 17);
+	    uc_own.fault_address = exc_addr;
 	    code = exc_code;
 	    exc_signo = 0;
 	    have_regs = 1;
@@ -980,12 +997,12 @@ death:
 	  {
 	    /* For those signals that support it, copy the registers from the save
 	       block.  */
-	    memcpy (&ss->ucontext.arm_r0, __ul_global.pthread_callevery_rma->callback_regs, 4 * 17); /* r0-r15 + cpsr */
+	    memcpy (&uc_own.arm_r0, __ul_global.pthread_callevery_rma->callback_regs, 4 * 17); /* r0-r15 + cpsr */
 	    /* 2026 (P87): for an undefined instruction the handler saved the
 	       address after it (lr in UND mode): the instruction's own
 	       address, as Linux gives it.  */
 	    if (signo == SIGILL)
-	      ss->ucontext.arm_pc -= (ss->ucontext.arm_cpsr & 0x20) ? 2 : 4;
+	      uc_own.arm_pc -= (uc_own.arm_cpsr & 0x20) ? 2 : 4;
 	    /* Likewise an abort: the prefetch abort handler saved the
 	       address 4 after the instruction, the data abort handler (which
 	       marks its signal number with &10000) 8 after it, and the data
@@ -993,28 +1010,28 @@ death:
 	    int data_abort = signo == SIGSEGV
 	      && (__ul_global.pthread_callevery_rma->callback_a1 & 0x10000);
 	    if (signo == SIGSEGV)
-	      ss->ucontext.arm_pc -= data_abort ? 8 : 4;
-	    ss->ucontext.fault_address = ss->ucontext.arm_pc;
-	    if (data_abort && !(ss->ucontext.arm_cpsr & 0x20))
-	      ss->ucontext.fault_address
-		= exc_data_address ((const unsigned int *) &ss->ucontext.arm_r0,
-				    *(const unsigned int *) ss->ucontext.arm_pc);
+	      uc_own.arm_pc -= data_abort ? 8 : 4;
+	    uc_own.fault_address = uc_own.arm_pc;
+	    if (data_abort && !(uc_own.arm_cpsr & 0x20))
+	      uc_own.fault_address
+		= exc_data_address ((const unsigned int *) &uc_own.arm_r0,
+				    *(const unsigned int *) uc_own.arm_pc);
 	    code = signo == SIGILL ? ILL_ILLOPC
 		   : signo == SIGSEGV ? SEGV_MAPERR : 0;
 	    have_regs = 1;
 	  }
-	const unsigned long orig_pc = ss->ucontext.arm_pc;
+	const unsigned long orig_pc = uc_own.arm_pc;
 
 	/* Set up the siginfo structure.  */
-	memset (&ss->siginfo, 0, sizeof (siginfo_t));
-	ss->siginfo.si_signo = signo;
-	ss->siginfo.si_code = code;
-	ss->siginfo.si_pid = sulproc->pid;
-	ss->siginfo.si_addr = (void *)ss->ucontext.fault_address;
+	memset (&si_own, 0, sizeof (siginfo_t));
+	si_own.si_signo = signo;
+	si_own.si_code = code;
+	si_own.si_pid = sulproc->pid;
+	si_own.si_addr = (void *)uc_own.fault_address;
 
 	/* Call the function to set the thread up to run the signal
 	   handler, and preserve its old context.  */
-	if (sigsetup (ss, handler, signo, flags))
+	if (sigsetup (ss, handler, signo, flags, &si_own, &uc_own))
 	  {
 	    /* We got a fault setting up the stack frame for the handler.
 	       Nothing to do but die.  */
@@ -1030,16 +1047,25 @@ death:
 
 	/* If the signal handler changed the PC of the saved registers, then
 	   restore all registers and pass control to the new location. */
-	if (have_regs && ss->ucontext.arm_pc != orig_pc)
+	if (have_regs && uc_own.arm_pc != orig_pc)
 	  {
 	    /* 2026 (P87): no longer handling a signal either: the next one
 	       (a JVM's next null check) would only have been marked
-	       pending.  */
-	    ss->currently_handling = 0;
-	    gbl->executing_signalhandler = 0;
+	       pending.  2026 (P89): unless this was a fault in a handler,
+	       delivered nested: then it carries on in the outer handler,
+	       which is still running; undo just this level (the error
+	       handler's __setup_signalhandler_stack and
+	       __pthread_disable_ints).  */
+	    if (nested)
+	      gbl->executing_signalhandler--;
+	    else
+	      {
+		ss->currently_handling = 0;
+		gbl->executing_signalhandler = 0;
+	      }
 	    if (gbl->pthread_system_running)
 	      __pthread_enable_ints();
-	    __signal_restart (&ss->ucontext);
+	    __signal_restart (&uc_own);
 	  }
 	break;
       }
@@ -1133,6 +1159,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
       /* Post the signal if we are not already handling a signal.  */
       ss->currently_handling = 1;
       post_signal (ss, signo);
+    }
+  else if (signo != 0 && signo == exc_signo
+	   && __pthread_running_thread != NULL
+	   && !sigismember (&__pthread_running_thread->blocked, signo)
+	   && ss->actions[signo].sa_handler != SIG_DFL
+	   && ss->actions[signo].sa_handler != SIG_IGN
+	   && ss->actions[signo].sa_handler != SIG_ERR
+	   && __ul_global.executing_signalhandler <= SIG_NEST_MAX)
+    {
+      /* 2026 (P89, the OpenJDK port): a fault (SIGSEGV, SIGILL) in a
+	 handler, with a handler for it that isn't blocked, is delivered
+	 now, nested, as POSIX does: a JVM's error reporter and SafeFetch
+	 read memory that may fault from its SIGSEGV handler, and carry on
+	 by moving the pc.  The outer handler's context is its own (on its
+	 stack), and resuming undoes one level.  Not with SIG_DFL (the
+	 recursion check below stays), nor beyond SIG_NEST_MAX levels (a
+	 handler that faults on every try), nor when the thread blocked it
+	 with pthread_sigmask.  The process mask isn't asked: it holds the
+	 signal while its handler runs (post_signal adds it), and HotSpot
+	 unblocks it with pthread_sigmask; a fault can't be left pending
+	 anyway (its instruction can't carry on), so the other choice is
+	 to end the program, as Linux does for a blocked one.  */
+      post_nested = 1;
+      post_signal (ss, signo);
+      post_nested = 0;	/* if it wasn't handled after all */
     }
   else
     {

@@ -89,6 +89,11 @@
                udf and a jump into the page, 10,000 times each: the
                handler's arm_pc/si_addr are right and moving arm_pc
                carries on, flags kept; signal () still resets.
+     faultnest (P89) a fault in the SIGSEGV handler is delivered again,
+               nested, 2, 3 and 16 levels deep, and by SafeFetch's way
+               (siglongjmp from the inner handler): each level carries on
+               with its own context.  faultnestmax: 17 levels must end
+               the program ("recursion of signal SIGSEGV").
      todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
                microsecond: many values, never backwards, near time ().
      hiddensfx (P85) ".h" is a hidden file (RISC OS /h), not a suffix.
@@ -2998,6 +3003,151 @@ faultresume_mode (void)
   return bad;
 }
 
+/* (P89) A fault in a SIGSEGV handler is delivered again, nested, as a
+   JVM's error reporter and SafeFetch need.  Each level faults on its own
+   address (page + 64 * level + 8); after the nested one has carried on,
+   the outer handler's siginfo and context must be as they were.  "nest
+   N": levels 1 to N.  Then SafeFetch's way: the inner handler
+   siglongjmps back into the outer one.  faultnestmax: 17 levels, one
+   more than allowed, must end the program.  */
+#include <setjmp.h>
+static volatile int fn_depth, fn_want, fn_bad, fn_mode, fn_calls, fn_verbose;
+static sigjmp_buf fn_jb;
+
+static int
+fn_check (int depth, siginfo_t *si, struct sigcontext *uc, const char *when)
+{
+  unsigned long base = (unsigned long) fr_page + 64 * (depth - 1);
+  if (uc->arm_pc != (unsigned long) fr_ldr_insn
+      || (unsigned long) si->si_addr != base + 8 || uc->arm_r1 != base
+      || si->si_signo != SIGSEGV)
+    {
+      if (fn_bad++ < 5)
+	printf ("WRONG: level %d %s: pc %lx (want %lx) addr %p (want %lx)"
+		" r1 %lx\n", depth, when, uc->arm_pc,
+		(unsigned long) fr_ldr_insn, si->si_addr, base + 8,
+		uc->arm_r1);
+      return 1;
+    }
+  return 0;
+}
+
+static void
+fn_handler (int sig, siginfo_t *si, void *ctx)
+{
+  struct sigcontext *uc = ctx;
+  int depth = ++fn_depth;
+  fn_calls++;
+  (void) sig;
+  if (fn_verbose)
+    printf ("faultnest: level %d: in the handler (pc %lx, addr %p, sp %lx)\n",
+	    depth, uc->arm_pc, si->si_addr, uc->arm_sp);
+  fn_check (depth, si, uc, "on entry");
+  if (fn_mode == 0)
+    {
+      if (depth < fn_want)
+	{
+	  int v = fr_load (fr_page + 64 * depth);
+	  if (fn_verbose)
+	    printf ("faultnest: level %d: the nested fault carried on, r0 %d\n",
+		    depth, v);
+	  if (v != 100 + depth + 1 && fn_bad++ < 5)
+	    printf ("WRONG: level %d: the nested load gave %d\n", depth, v);
+	  fn_check (depth, si, uc, "after the nested fault");
+	}
+    }
+  else if (depth == 1)
+    {
+      if (sigsetjmp (fn_jb, 1) == 0)
+	{
+	  fr_load (fr_page + 64);
+	  if (fn_bad++ < 5)
+	    printf ("WRONG: the inner handler didn't siglongjmp\n");
+	}
+      fn_check (depth, si, uc, "after siglongjmp");
+    }
+  else
+    {
+      fn_depth--;
+      siglongjmp (fn_jb, 1);
+    }
+  uc->arm_r0 = 100 + depth;
+  uc->arm_pc += 4;
+  fn_depth--;
+}
+
+static int
+faultnest_mode (int max)
+{
+  int bad = 0;
+  struct sigaction sa;
+  memset (&sa, 0, sizeof sa);
+  sa.sa_sigaction = fn_handler;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction (SIGSEGV, &sa, NULL);
+  setvbuf (stdout, NULL, _IONBF, 0);
+  fr_page = mmap (NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (fr_page == MAP_FAILED)
+    {
+      printf ("WRONG: no page\nFAIL\n");
+      return 1;
+    }
+  /* The first time with a trace, so a failure shows where.  */
+  fn_mode = 0, fn_want = 3, fn_verbose = 1;
+  {
+    int v = fr_load (fr_page);
+    printf ("faultnest: traced: 3 levels gave %d (want 101)\n", v);
+  }
+  fn_verbose = 0;
+  if (max)
+    {
+      /* One level more than UnixLib allows: it must end here.  */
+      fn_mode = 0, fn_want = 17;
+      printf ("faultnestmax: 17 levels; the program should end now with"
+	      " \"recursion of signal SIGSEGV\"\n");
+      fflush (stdout);
+      fr_load (fr_page);
+      printf ("WRONG: carried on after 17 levels (%d handler calls)\nFAIL\n",
+	      fn_calls);
+      return 1;
+    }
+  static const int wants[] = { 2, 3, 16 };
+  static const int times[] = { 1000, 1000, 100 };
+  for (int k = 0; k < 3; k++)
+    {
+      int ok = 0, calls0 = fn_calls;
+      fn_mode = 0, fn_want = wants[k];
+      long long t0 = now_ns ();
+      for (int i = 0; i < times[k]; i++)
+	ok += fr_load (fr_page) == 101 && fn_depth == 0;
+      long long t1 = now_ns ();
+      printf ("faultnest: %2d levels: %d of %d carried on right, %d handler"
+	      " calls (want %d), %lld us each\n", wants[k], ok, times[k],
+	      fn_calls - calls0, times[k] * wants[k],
+	      (t1 - t0) / times[k] / 1000);
+      if (ok != times[k] || fn_calls - calls0 != times[k] * wants[k])
+	bad++;
+    }
+  int ok = 0, calls0 = fn_calls;
+  fn_mode = 1;
+  for (int i = 0; i < 1000; i++)
+    ok += fr_load (fr_page) == 101 && fn_depth == 0;
+  printf ("faultnest: siglongjmp from the inner handler: %d of 1000 carried"
+	  " on right, %d handler calls (want 2000)\n", ok, fn_calls - calls0);
+  if (ok != 1000 || fn_calls - calls0 != 2000)
+    bad++;
+  /* An ordinary fault afterwards: still one level, nothing left over.  */
+  fn_mode = 0, fn_want = 1, calls0 = fn_calls;
+  if (fr_load (fr_page) != 101 || fn_calls - calls0 != 1)
+    printf ("WRONG: a fault afterwards\n"), bad++;
+  printf ("faultnest: %d wrong\n", fn_bad);
+  bad += fn_bad != 0;
+  munmap (fr_page, 4096);
+  signal (SIGSEGV, SIG_DFL);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -3044,6 +3194,10 @@ main (int argc, char **argv)
     return todfine_mode ();
   if (strcmp (mode, "faultresume") == 0)
     return faultresume_mode ();
+  if (strcmp (mode, "faultnest") == 0)
+    return faultnest_mode (0);
+  if (strcmp (mode, "faultnestmax") == 0)
+    return faultnest_mode (1);
   if (strcmp (mode, "hiddensfx") == 0)
     return hiddensfx_mode ();
   if (strcmp (mode, "closename") == 0 && argc > 2)
