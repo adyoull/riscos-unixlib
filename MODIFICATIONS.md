@@ -2741,6 +2741,23 @@ Our test didn't show Strada's 10–18% on rc43; P63 removes the extra work that 
 
 **Verification.** `mwcruntest popenfork` (new, Pi, MWC 0.44, twice): a prepare handler that joins an aux thread, and a parent handler that starts a new one, around 3 read-mode `popen ("Echo hello")`. Each reads "hello". Then three write-mode pipes are closed in the order 2, 1, 3; all three commands run and `pclose` succeeds. The same test built with rc48 aborts as in Octave's report. Also as before: `mwcruntest system`, `stdio` and the full `mwcruntest`.
 
+### P80. After a child's failed command, the closed handle is replaced where it was used (`sys/vfork.c`, `sys/exec.c`) - commit `7b19372`
+
+**Problem.** Octave's gap 24 (10 Dec, Pi 4, MWC 0.44). Octave ran with its output redirected by UnixLib (`… > run.b.out 2>&1`). Once a command run through `popen` failed (`tar`, which RISC OS doesn't have), everything Octave wrote afterwards was lost. The file also stayed open after Octave exited ("This file is already open").
+
+**Cause.** When a RISC OS command run under redirection fails, the kernel closes the redirection handles. `__fork_post` already allowed for that: if the output redirection came back as 0, it reopened the file by name (`ul_out_pathname`, from the child's `exec`) and put the new handle under the parent's **fd 1**. That handle was the one the child's `exec` redirected to: the **child's** fd 1. For `system ()` that's the parent's fd 1 too, so it worked. For `popen (cmd, "r")` it's the pipe. So the parent's fd 1 was pointed at the pipe file, its output went there, and its own file's handle was never closed. `fork` + `exec` of a command that fails (Octave's builds 47/48) did the same.
+
+**Change.**
+- `exec` keeps the handle it gave `OS_ChangeRedirection` for output (`__ul_exec_out_handle`, beside `ul_out_pathname`).
+- After the reopen, every descriptor of the parent on that handle (file or pipe) gets the new one, and no other. Dup'd descriptors share their handle record, so `2>&1` is covered.
+- Nothing changes when the handle wasn't closed (a command that succeeds) or there was no redirection.
+- **Not changed:** input redirection. A failed command's closed input handle (`pclose` of a write-mode pipe) isn't reopened, as before, because there's no position to reopen it at.
+
+**Verification.** `mwcruntest popenfail > file 2>&1` (new, Pi, MWC 0.44): `popen` and `system` of commands that don't exist, one that does, and another that doesn't. The Obey file then Types the file.
+- **rc51:** the file holds lines a to f, and nothing is left open (`mwcruntest closename` finds no handle on it).
+- **rc50:** the file stops after "a", and its handle (239) is still open after the program has ended. That is the report exactly.
+- Also as before: `popenfork`, `system` and `stdio`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
