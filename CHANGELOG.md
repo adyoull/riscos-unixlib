@@ -7,7 +7,7 @@ How to release: docs/MAINTAINING.md.
 
 ## 5.0.3.13-rc59 (2026-12-10, pre-release, tag v5.0.3.13-rc59)
 
-5.0.3.13-rc58 plus P92 and P93. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44a.
+5.0.3.13-rc58 plus P92 and P93. libtool `-version-info` 18:0:13 (functions added). Tested on the owner's Pi 4 with MWC 0.44a.
 
 - **`statvfs`, `fstatvfs` and `fdopendir` are new; `statfs` and `fstatfs` now work** (P93, for the OpenJDK port). Free and total space come from the file system holding the file.
 - **A fault on another core can be handled on that thread** (P92), with MWC level 14 and `UnixLib$MWCFaults` set to `1`. Off by default: MWC 0.45 can still lock a native Pi under many such faults.

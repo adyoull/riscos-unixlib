@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..b8b7eea 100644
+index e887b17..d18b868 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,6 +622,7 @@ netlib_src = \
@@ -164,7 +164,15 @@ index e887b17..b8b7eea 100644
  endif
  time_src += \
  	time/asctime_r.c \
-@@ -1202,6 +1238,27 @@ unix_src = \
+@@ -1183,6 +1219,7 @@ unix_src = \
+ 	unix/dev.c \
+ 	unix/dirent.c \
+ 	unix/dirfd.c \
++	unix/fdopendir.c \
+ 	unix/dup.c \
+ 	unix/dup2.c \
+ 	unix/eventfd.c \
+@@ -1202,6 +1239,27 @@ unix_src = \
  	unix/ul_isatty.c \
  	unix/ispipe.c \
  	unix/ul_lseek.c \
@@ -192,15 +200,17 @@ index e887b17..b8b7eea 100644
  	unix/lstat.c \
  	unix/mkdir.c \
  	unix/nice.c \
-@@ -1220,6 +1277,7 @@ unix_src = \
+@@ -1220,7 +1278,8 @@ unix_src = \
  	unix/ul_select.c \
  	unix/ul_setenv.c \
  	unix/stat.c \
+-	unix/statfs.c \
 +	unix/stat64.c \
- 	unix/statfs.c \
++	unix/statvfs.c \
  	unix/sync.c \
  	unix/sysconf.c \
-@@ -1327,6 +1385,7 @@ libc_headers = \
+ 	unix/syslog.c \
+@@ -1327,6 +1386,7 @@ libc_headers = \
  	bits/nan.h \
  	bits/netdb.h \
  	bits/posix_opt.h \
@@ -208,7 +218,7 @@ index e887b17..b8b7eea 100644
  	bits/resource.h \
  	bits/sched.h \
  	bits/signum.h \
-@@ -1414,6 +1473,7 @@ libc_headers = \
+@@ -1414,13 +1474,16 @@ libc_headers = \
  	sys/param.h \
  	sys/poll.h \
  	sys/queue.h \
@@ -216,15 +226,16 @@ index e887b17..b8b7eea 100644
  	sys/resource.h \
  	sys/select.h \
  	sys/signal.h \
-@@ -1421,6 +1481,7 @@ libc_headers = \
+ 	sys/socket.h \
  	sys/soundcard.h \
  	sys/statfs.h \
++	sys/statvfs.h \
  	sys/stat.h \
 +	sys/sysinfo.h \
  	sys/syslog.h \
  	sys/sysmacros.h \
  	sys/termios.h \
-@@ -1460,6 +1521,7 @@ nobase_noinst_HEADERS = \
+@@ -1460,6 +1523,7 @@ nobase_noinst_HEADERS = \
  	incl-local/internal/defines.h \
  	incl-local/internal/dev.h \
  	incl-local/internal/elf-macros.s \
@@ -232,7 +243,7 @@ index e887b17..b8b7eea 100644
  	incl-local/internal/fd.h \
  	incl-local/internal/local.h \
  	incl-local/internal/machine-gmon.h \
-@@ -1469,6 +1531,7 @@ nobase_noinst_HEADERS = \
+@@ -1469,6 +1533,7 @@ nobase_noinst_HEADERS = \
  	incl-local/internal/sigstate.h \
  	incl-local/internal/swiparams.h \
  	incl-local/internal/symlinks.h \
@@ -240,7 +251,7 @@ index e887b17..b8b7eea 100644
  	incl-local/internal/tty.h \
  	incl-local/internal/unix.h \
  	incl-local/locale.h \
-@@ -1499,7 +1562,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
+@@ -1499,7 +1564,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
  	$(stdio_src) $(stdlib_src) $(string_src) $(sys_src) \
  	$(termios_src) $(time_src) $(unistd_src) $(unix_src) $(wchar_src)
  
@@ -258,11 +269,11 @@ index e887b17..b8b7eea 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 17:0:12 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 18:0:13 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
-@@ -1553,7 +1629,7 @@ gcrt0.o: crt/gcrt0.s
+@@ -1553,7 +1631,7 @@ gcrt0.o: crt/gcrt0.s
  # SUL module ----------------
  
  # Build the SharedUnixLibrary module
@@ -271,7 +282,7 @@ index e887b17..b8b7eea 100644
  
  sul.o: module/sul.s
  	$(CCASCOMPILE) -o sul.o -c `test -f 'module/sul.s' || echo '$(srcdir)/'`module/sul.s
-@@ -1564,6 +1640,14 @@ sul.o: module/sul.s
+@@ -1564,6 +1642,14 @@ sul.o: module/sul.s
  sul$(EXEEXT): sul.o
  	$(STRIP) -O binary -o sul$(EXEEXT) sul.o
  
@@ -1111,10 +1122,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..15e3adc
+index 0000000..2a5451f
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,208 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -1277,6 +1288,8 @@ index 0000000..15e3adc
 +/* 2026 (P91): signal/post.c; raise SIGNO for an aux thread's fault.  */
 +extern void __ul_exception_from_worker (int signo, unsigned int pc,
 +					unsigned int far, int kind);
++/* 2026 (P92): MWC level 14's fault entry (pthread/mwcrun.c).  */
++extern void __ul_mwc_fault_entry (void) __attribute__ ((visibility ("hidden")));
 +/* 2026 (P77): let go of the big lock around a forwarded SWI when the
 +   caller's own __pthread_disable_ints is the only hold (1 if let go);
 +   and take it back.  */
@@ -2126,10 +2139,10 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..7dd16f7 100644
+index eed3e61..cd11492 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-@@ -102,16 +102,108 @@ struct __pthread_thread
+@@ -102,16 +102,119 @@ struct __pthread_thread
    /* Is the thread suspended.  */
    unsigned int suspended : 1;
  
@@ -2198,6 +2211,17 @@ index eed3e61..7dd16f7 100644
 +     (stdlib/alloc.c), or NULL.  Only the thread itself uses it; given
 +     back to the heap when the thread's node is freed.  At the end.  */
 +  struct __ul_tcache *mwc_tcache;
++
++  /* 2026 (P92): a fault of this aux thread handed back to it by MWC
++     (level 14): how many of its signal handlers for faults are running
++     on it (nested), and, when it ends because of one, the fault
++     (MWC's kind, FSR, FAR, pc) for core 0's report (mwc_fault_rec set
++     last).  At the end: nothing in assembler refers to them.  */
++  int mwc_fault_depth;
++  unsigned int *mwc_fault_blk[16];	/* the live blocks, outermost first */
++  int mwc_fault_kind;
++  unsigned int mwc_fault_fsr, mwc_fault_far, mwc_fault_pc;
++  volatile int mwc_fault_rec;
  };
  
  extern pthread_t __pthread_running_thread; /* Currently running thread */
@@ -2238,7 +2262,7 @@ index eed3e61..7dd16f7 100644
  /* Print lots of general debugging info */
  /*#define PTHREAD_DEBUG*/
  /* Print debug info for the context switcher */
-@@ -180,10 +272,55 @@ struct __pthread_callevery_block
+@@ -180,10 +283,55 @@ struct __pthread_callevery_block
    volatile int pthread_callback_semaphore; /* Prevent a callback being set
      whilst servicing another callback.  */
    char filter_name[20];
@@ -2294,7 +2318,7 @@ index eed3e61..7dd16f7 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -199,6 +336,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
+@@ -199,6 +347,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
  extern int __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype, const int trylock);
  extern int __pthread_lock_unlock (pthread_mutex_t *mutex, const int yield);
  
@@ -2320,7 +2344,7 @@ index eed3e61..7dd16f7 100644
  /* Call all cleanup handlers registered for the current thread */
  extern void __pthread_cleanup_callhandlers (void);
  
-@@ -215,6 +371,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -215,6 +382,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
  
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
@@ -2874,6 +2898,23 @@ index 448b0ca..fea13d7 100644
  # ifndef _Mlong_double_
  #  define _Mlong_double_	long double
  # endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/dirent.h b/gcc4/recipe/files/gcc/libunixlib/include/dirent.h
+index a2cd098..d157753 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/dirent.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/dirent.h
+@@ -76,6 +76,12 @@ typedef struct __dir_stream DIR;
+    This is a cancellation point.  */
+ extern DIR *opendir (const char *__name) __nonnull ((1)) __wur;
+ 
++#if defined __USE_XOPEN2K8 || defined __USE_GNU
++/* 2026 (P93): a directory stream on the directory FD is open on; the
++   stream owns FD from then on (closedir closes it).  */
++extern DIR *fdopendir (int __fd) __wur;
++#endif
++
+ /* Read a directory entry from dirp.
+    Return a pointer to a struct dirent describing the entry,
+    or NULL for EOF or error.  The storage returned may be overwritten
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/errno.h b/gcc4/recipe/files/gcc/libunixlib/include/errno.h
 index c4ad90d..db8bed4 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/errno.h
@@ -3873,6 +3914,104 @@ index 95184b4..1b5bccb 100644
  #if defined __USE_BSD || defined __USE_XOPEN_EXTENDED
  /* Set file access permissions of the file fd is open on to mode.  */
  extern int fchmod (int __fd, __mode_t __mode) __THROW;
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/sys/statvfs.h b/gcc4/recipe/files/gcc/libunixlib/include/sys/statvfs.h
+new file mode 100644
+index 0000000..3238ae5
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/include/sys/statvfs.h
+@@ -0,0 +1,92 @@
++/*
++ * statvfs, fstatvfs: information about a file system (POSIX).
++ * 2026 (P93): new in riscos-unixlib, for the OpenJDK port (java.nio
++ * FileStore, File.getFreeSpace).  The layout is glibc's.
++ */
++
++#ifndef __SYS_STATVFS_H
++#define __SYS_STATVFS_H 1
++
++#ifndef __UNIXLIB_FEATURES_H
++#include <features.h>
++#endif
++
++#include <sys/types.h>
++
++__BEGIN_DECLS
++
++struct statvfs
++{
++  unsigned long int f_bsize;	/* file system block size */
++  unsigned long int f_frsize;	/* fragment size: the unit of the counts */
++#ifndef __USE_FILE_OFFSET64
++  __fsblkcnt_t f_blocks;	/* size, in f_frsize units */
++  __fsblkcnt_t f_bfree;		/* free blocks */
++  __fsblkcnt_t f_bavail;	/* free blocks for unprivileged users */
++  __fsfilcnt_t f_files;		/* inodes (0: not known) */
++  __fsfilcnt_t f_ffree;
++  __fsfilcnt_t f_favail;
++#else
++  __fsblkcnt64_t f_blocks;
++  __fsblkcnt64_t f_bfree;
++  __fsblkcnt64_t f_bavail;
++  __fsfilcnt64_t f_files;
++  __fsfilcnt64_t f_ffree;
++  __fsfilcnt64_t f_favail;
++#endif
++  unsigned long int f_fsid;	/* file system ID */
++  unsigned long int f_flag;	/* ST_ flags */
++  unsigned long int f_namemax;	/* longest file name */
++  int __f_spare[6];
++};
++
++#ifdef __USE_LARGEFILE64
++struct statvfs64
++{
++  unsigned long int f_bsize;
++  unsigned long int f_frsize;
++  __fsblkcnt64_t f_blocks;
++  __fsblkcnt64_t f_bfree;
++  __fsblkcnt64_t f_bavail;
++  __fsfilcnt64_t f_files;
++  __fsfilcnt64_t f_ffree;
++  __fsfilcnt64_t f_favail;
++  unsigned long int f_fsid;
++  unsigned long int f_flag;
++  unsigned long int f_namemax;
++  int __f_spare[6];
++};
++#endif
++
++/* Bits in f_flag.  */
++#define ST_RDONLY	1	/* mounted read-only */
++#define ST_NOSUID	2	/* setuid/setgid bits ignored */
++
++#ifndef __USE_FILE_OFFSET64
++/* Information about the file system holding FILE.  */
++extern int statvfs (const char *__restrict __file,
++		    struct statvfs *__restrict __buf) __THROW;
++/* Information about the file system holding the file FD refers to.  */
++extern int fstatvfs (int __fd, struct statvfs *__buf) __THROW;
++#else
++# ifdef __REDIRECT_NTH
++extern int __REDIRECT_NTH (statvfs,
++			   (const char *__restrict __file,
++			    struct statvfs *__restrict __buf), statvfs64);
++extern int __REDIRECT_NTH (fstatvfs, (int __fd, struct statvfs *__buf),
++			   fstatvfs64);
++# else
++#  define statvfs statvfs64
++#  define fstatvfs fstatvfs64
++# endif
++#endif
++
++#ifdef __USE_LARGEFILE64
++extern int statvfs64 (const char *__restrict __file,
++		      struct statvfs64 *__restrict __buf) __THROW;
++extern int fstatvfs64 (int __fd, struct statvfs64 *__buf) __THROW;
++#endif
++
++__END_DECLS
++
++#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/sys/sysinfo.h b/gcc4/recipe/files/gcc/libunixlib/include/sys/sysinfo.h
 new file mode 100644
 index 0000000..ab0443e
@@ -7518,10 +7657,10 @@ index 0000000..f5b1692
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..aa6bbb1
+index 0000000..616310e
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2225 @@
+@@ -0,0 +1,2398 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -7575,6 +7714,7 @@ index 0000000..aa6bbb1
 +#include <internal/local.h>
 +#include <kernel.h>
 +#include <internal/identity.h>
++#include <ucontext.h>
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +
@@ -7598,6 +7738,8 @@ index 0000000..aa6bbb1
 +#define MWC_Core0Wait    21	/* level 5 */
 +#define MWC_ThreadSuspend 22	/* level 6 */
 +#define MWC_ThreadResume 23	/* level 6 */
++#define MWC_SetFaultEntry 26	/* level 14 */
++#define MWC_ResumeContext 27	/* level 14, on the worker */
 +
 +#define FUTEX_WOKEN    0
 +#define FUTEX_DIFFERED 1
@@ -7626,6 +7768,7 @@ index 0000000..aa6bbb1
 +static struct
 +{
 +  int failed;			/* activation failed: no aux threads */
++  int fault_entry;		/* (P92) MWC_SetFaultEntry set */
 +  pthread_t idle;		/* the core-0 idle thread */
 +  uint32_t cnt0_lo, cnt0_hi;	/* the counter ... */
 +  uint64_t mono0;		/* ... and __ul_monotonic_ns at the same time */
@@ -9075,6 +9218,9 @@ index 0000000..aa6bbb1
 +	}
 +    }
 +  __atomic_thread_fence (__ATOMIC_ACQUIRE);
++  /* (P92) It ended after a fault handed to it: as a fault.  */
++  if (__atomic_load_n (&tojoin->mwc_fault_rec, __ATOMIC_ACQUIRE))
++    v = 5;
 +  trace ("join: ended", (unsigned) tojoin, v);
 +  if (status != NULL)
 +    *status = v == 3 ? tojoin->ret : (v == 4 ? PTHREAD_CANCELED : NULL);
@@ -9184,6 +9330,149 @@ index 0000000..aa6bbb1
 +    }
 +}
 +
++
++/* 2026 (P92, the OpenJDK port): MWC 0.45 (level 14) hands a fault of an
++   aux thread to the thread itself: it writes a fault block below the
++   thread's sp (+0 kind 1 undefined, 3 prefetch abort, 4 data abort; +4
++   FSR; +8 FAR; +12 pc; +16 r0-r15; +80 CPSR; +84 FPSCR; +88 D0-D31) and
++   goes on at __ul_mwc_fault_entry with r0 the block, r1 the handle, sp
++   the block.  The program's SIGSEGV (aborts) or SIGILL handler then runs
++   on that thread with the block as its context, as on core 0 (P87); if
++   it moved arm_pc, MWC_ResumeContext carries on there with the
++   registers it left.  Otherwise (no handler, SIG_IGN, blocked with
++   pthread_sigmask, more than 16 nested, or the pc not moved) the thread
++   records the fault and ends, and core 0 reports it and raises the
++   signal as before (handle_faults, P91).  A fault in the handler comes
++   back here with a new block below (nested).  */
++__asm__ (
++"	.text\n"
++"	.arm\n"
++"	.align	2\n"
++"	.global	__ul_mwc_fault_entry\n"
++"	.hidden	__ul_mwc_fault_entry\n"
++"	.type	__ul_mwc_fault_entry, %function\n"
++"__ul_mwc_fault_entry:\n"
++"	ldr	r9, [r0, #52]\n"	/* the thread's own r9 and sl */
++"	ldr	sl, [r0, #56]\n"
++"	mov	fp, #0\n"
++"	mov	lr, #0\n"
++"	bl	__ul_mwc_worker_fault\n"
++"0:	b	0b\n"
++"	.size	__ul_mwc_fault_entry, . - __ul_mwc_fault_entry\n");
++
++#define FAULT_NEST_MAX 16
++
++static inline void
++mwc_resume_context (unsigned int *blk)
++{
++  register unsigned int *r0 __asm__ ("r0") = blk;
++  register int r12 __asm__ ("ip") = MWC_NUM (MWC_ResumeContext);
++  __asm__ volatile ("msr APSR_nzcvq, #0\n\tsvc 0x20071"
++		    : "+r" (r0), "+r" (r12)
++		    :
++		    : "r1", "r2", "r3", "cc", "memory", "lr");
++}
++
++/* (P92) Only when asked: UnixLib$MWCFaults "1".  Multicore (10 Dec): MWC
++   0.45's level 14 can still hard-lock a Pi 4 under many resumed faults,
++   so it isn't used by default.  */
++static int
++fault_entry_wanted (void)
++{
++  char buf[8];
++  int len = 0;
++  if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$MWCFaults", buf,
++	     sizeof (buf) - 1, 0, 3, &len) != NULL
++      || len < 0 || len >= (int) sizeof (buf))
++    return 0;
++  buf[len] = '\0';
++  return strcmp (buf, "1") == 0;
++}
++
++static void __attribute__ ((noreturn))
++worker_fault_end (pthread_t self, const unsigned int *blk, int handle)
++{
++  /* (review) The forwarded SWI first: once the fault is published core 0
++     may act on it and end the task, and this thread mustn't then still
++     be waiting on core 0.  */
++  forward_nudge ();
++  if (self)
++    {
++      self->mwc_fault_kind = blk[0];
++      self->mwc_fault_fsr = blk[1];
++      self->mwc_fault_far = blk[2];
++      self->mwc_fault_pc = blk[3];
++      __atomic_store_n (&self->mwc_fault_rec, 1, __ATOMIC_RELEASE);
++      if (bkl.owner == (unsigned int) self)
++	bkl_release ();
++    }
++  fault_word = self ? self->mwc_handle : handle;
++  core0_signal ();
++  mwc_thread_exit ();
++}
++
++extern int __pmp_mmap_holds (const void *addr, size_t len);
++
++void __attribute__ ((used, noreturn))
++__ul_mwc_worker_fault (unsigned int *blk, int handle)
++{
++  pthread_t self = aux_self ();
++  int kind = blk[0];
++  int signo = kind == 1 ? SIGILL : SIGSEGV;
++  unsigned int pc = blk[3];
++  unsigned int addr = kind == 4 ? blk[2] : pc;
++  struct sigaction *act = &__u->sigstate.actions[signo];
++  __sighandler_t h = act->sa_handler;
++  /* (review) The handlers running on this thread: those whose blocks are
++     above this one.  One left by a siglongjmp out of its handler (no
++     resume) is at or below this block: forgotten.  */
++  if (self != NULL)
++    while (self->mwc_fault_depth > 0
++	   && self->mwc_fault_blk[self->mwc_fault_depth - 1] <= blk)
++      self->mwc_fault_depth--;
++  if (self != NULL && self->mwc_fault_depth < FAULT_NEST_MAX
++      && h != SIG_DFL && h != SIG_IGN && h != SIG_ERR
++      && !sigismember (&self->blocked, signo))
++    {
++      if (act->sa_flags & SA_RESETHAND)
++	{
++	  act->sa_handler = SIG_DFL;
++	  act->sa_flags = SA_RESTART;
++	  sigemptyset (&act->sa_mask);
++	}
++      struct sigcontext uc;
++      siginfo_t si;
++      memset (&uc, 0, sizeof (uc));
++      memset (&si, 0, sizeof (si));
++      memcpy (&uc.arm_r0, blk + 4, 16 * 4);
++      uc.arm_cpsr = blk[20];
++      uc.fault_address = addr;
++      si.si_signo = signo;
++      si.si_code = signo == SIGILL ? ILL_ILLOPC
++		   : __pmp_mmap_holds ((const void *) addr, 1) ? SEGV_ACCERR
++		   : SEGV_MAPERR;
++      si.si_pid = __ul_global.sulproc->pid;
++      si.si_addr = (void *) addr;
++      self->mwc_fault_blk[self->mwc_fault_depth++] = blk;
++      ((void (*) (int, siginfo_t *, void *)) h) (signo, &si, &uc);
++      self->mwc_fault_depth--;
++      if (uc.arm_pc != pc)
++	{
++	  /* A new pc with bit 0 set is Thumb code (as on Linux).  */
++	  if (uc.arm_pc & 1)
++	    {
++	      uc.arm_pc &= ~1ul;
++	      uc.arm_cpsr |= 0x20;
++	    }
++	  memcpy (blk + 4, &uc.arm_r0, 16 * 4);
++	  blk[20] = uc.arm_cpsr;
++	  mwc_resume_context (blk);
++	  /* Only if MWC couldn't: end as before.  */
++	}
++    }
++  worker_fault_end (self, blk, handle);
++}
++
 +/* Faulted aux threads: say which, then raise the signal for the first on
 +   this (core-0) thread; by default that ends the program.  */
 +static void
@@ -9198,10 +9487,18 @@ index 0000000..aa6bbb1
 +  for (pthread_t t = aux_list; t; t = t->mwc_next)
 +    {
 +      int state, kind, fsr, far, pc;
-+      if (t->mwc_handle == 0 || t->mwc_exited == 2
-+	  || _swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0) | _OUTR(2,5),
-+		    t->mwc_handle, &state, &kind, &fsr, &far, &pc) != NULL
-+	  || state != 5)
++      if (t->mwc_handle == 0 || t->mwc_exited == 2)
++	continue;
++      if (__atomic_load_n (&t->mwc_fault_rec, __ATOMIC_ACQUIRE))
++	{
++	  /* (P92) It had its fault handed to it, and is ending: its own
++	     record (it may not have ended yet).  */
++	  kind = t->mwc_fault_kind, fsr = t->mwc_fault_fsr;
++	  far = t->mwc_fault_far, pc = t->mwc_fault_pc;
++	}
++      else if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0) | _OUTR(2,5),
++		      t->mwc_handle, &state, &kind, &fsr, &far, &pc) != NULL
++	       || state != 5)
 +	continue;
 +      t->mwc_exited = 2;	/* reported once */
 +      if (t->joined != NULL && !t->joined->mwc_aux)
@@ -9420,6 +9717,15 @@ index 0000000..aa6bbb1
 +
 +  trace ("idle made; SetFaultWord", (unsigned) rt.idle, (unsigned) &fault_word);
 +  (void) _swix (MWC_SWI (MWC_SetFaultWord), _IN(0), &fault_word);
++  /* 2026 (P92): MWC 0.45 (level 14) hands an aux thread's fault to the
++     thread itself (__ul_mwc_fault_entry), so its signal handler can run
++     there and carry on.  */
++  if (__ul_mwc.level >= 14 && fault_entry_wanted ())
++    {
++      if (_swix (MWC_SWI (MWC_SetFaultEntry), _IN(0),
++		 (unsigned int) __ul_mwc_fault_entry) == NULL)
++	rt.fault_entry = 1;
++    }
 +
 +  /* No heap trimming while aux threads exist (agreed with MWC).  */
 +  __pthread_disable_ints ();
@@ -9448,6 +9754,12 @@ index 0000000..aa6bbb1
 +  if (!__ul_mwc_on || rt.parked || aux_self ())
 +    return;
 +  trace ("TaskExit", (unsigned) aux_list, bkl.owner);
++  /* (P92) No fault entry into an image about to go (exit, or exec).  */
++  if (rt.fault_entry)
++    {
++      (void) _swix (MWC_SWI (MWC_SetFaultEntry), _IN(0), 0);
++      rt.fault_entry = 0;
++    }
 +  (void) _swix (MWC_SWI (MWC_TaskExit), 0);
 +  trace ("TaskExit done", 0, 0);
 +  /* Their records are gone: anything still holding a pthread_t sees a
@@ -9748,10 +10060,10 @@ index 0000000..aa6bbb1
 +	 && !__ul_mwc_on;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-index 37f75aa..5301dfb 100644
+index 37f75aa..a9b7016 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-@@ -69,13 +69,34 @@ __pthread_new_node (pthread_t node)
+@@ -69,13 +69,39 @@ __pthread_new_node (pthread_t node)
    node->next = NULL;
    node->stack = NULL;
    node->keys = NULL;
@@ -9771,6 +10083,11 @@ index 37f75aa..5301dfb 100644
 +  node->upcall_until = 0;
 +  node->mwc_ctx = NULL;
 +  node->mwc_tcache = NULL;
++  /* 2026 (P92).  */
++  node->mwc_fault_depth = 0;	/* (and mwc_fault_blk: unused at 0) */
++  node->mwc_fault_kind = 0;
++  node->mwc_fault_fsr = node->mwc_fault_far = node->mwc_fault_pc = 0;
++  node->mwc_fault_rec = 0;
    node->cleanupfns = NULL;
    node->state = STATE_RUNNING;
 +  /* 2026: these were left uninitialised, so pthread_getschedparam
@@ -12286,7 +12603,7 @@ index 2109ed1..5756172 100644
  @ The fp at the time when __h_cback_common is executed.  This value
  @ will be used during write_backtrace() to know when we can dump the CPSR
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/post.c b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
-index cb0fc62..77abc99 100644
+index cb0fc62..a02825c 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 @@ -18,6 +18,9 @@
@@ -12317,7 +12634,7 @@ index cb0fc62..77abc99 100644
  };
  #endif
  
-@@ -55,6 +60,184 @@ __signal_have_saved_regs (int signo)
+@@ -55,6 +60,190 @@ __signal_have_saved_regs (int signo)
    return signo == SIGSEGV || signo == SIGBUS || signo == SIGILL;
  }
  
@@ -12461,9 +12778,15 @@ index cb0fc62..77abc99 100644
 +	exc_code = SEGV_ACCERR;
 +#endif
 +    }
++  /* (P92) A fault in the handler of an aux thread's fault (P91, on this
++     core) is this core's own: nested as P89, carried on from.  */
++  const int was_worker = exc_worker;
++  const int was_signo = exc_signo;
++  exc_worker = 0;
 +  exc_signo = signo;
 +  __unixlib_raise_signal (0, signo);
-+  exc_signo = 0;
++  exc_signo = was_signo;
++  exc_worker = was_worker;
 +}
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
@@ -12502,7 +12825,7 @@ index cb0fc62..77abc99 100644
  /* Given an address to the approximate start of a function, try
     to obtain an embedded function name.  */
  static const char *
-@@ -111,7 +294,7 @@ extract_name (const unsigned int *pc,
+@@ -111,7 +300,7 @@ extract_name (const unsigned int *pc,
     Return 0 on sucess, 1 on fail.  */
  static int
  sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
@@ -12511,7 +12834,7 @@ index cb0fc62..77abc99 100644
  {
    struct ul_memory *mem = &__ul_memory;
  
-@@ -122,21 +305,17 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
+@@ -122,21 +311,17 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
    /* Perform an address validation on the user supplied handler address.
       We select a reasonable range of 16 instructions.  */
  
@@ -12542,7 +12865,7 @@ index cb0fc62..77abc99 100644
      {
  #ifdef DEBUG
        debug_printf ("-- sigsetup: handler %08x points to an invalid address\n",
-@@ -180,7 +359,7 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
+@@ -180,7 +365,7 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
        debug_printf ("-- sigsetup: will execute signal off a normal stack\n");
  #endif
        /* For one argument signals, the last two arguments will be ignored.  */
@@ -12551,7 +12874,7 @@ index cb0fc62..77abc99 100644
  #ifdef DEBUG
        debug_printf ("-- sigsetup: signal handler successfully executed\n");
  #endif
-@@ -310,16 +489,16 @@ __write_backtrace_thread (const unsigned int *fp)
+@@ -310,16 +495,16 @@ __write_backtrace_thread (const unsigned int *fp)
        const unsigned int * const lr = (unsigned int *)fp[LR_OFFSET];
        fprintf (stderr, "  (%8x) lr: %8x",
  	       (unsigned int)fp, (unsigned int)lr);
@@ -12572,7 +12895,7 @@ index cb0fc62..77abc99 100644
  	fputc('\n', stderr);
  #else
        /* Retrieve PC counter.
-@@ -458,6 +637,27 @@ __write_backtrace (int signo)
+@@ -458,6 +643,27 @@ __write_backtrace (int signo)
  	  fprintf(stderr, abort_msg[0], abort_error_code);
        }
    }
@@ -12600,7 +12923,7 @@ index cb0fc62..77abc99 100644
  #endif
  
  #ifndef __SOFTFP__
-@@ -524,9 +724,16 @@ __write_backtrace (int signo)
+@@ -524,9 +730,16 @@ __write_backtrace (int signo)
  static void __attribute__ ((noreturn))
  __signal_restart (struct sigcontext *ctx)
  {
@@ -12619,7 +12942,7 @@ index cb0fc62..77abc99 100644
    abort (); /* Never reached.  */
  }
  
-@@ -656,8 +863,10 @@ post_signal:
+@@ -656,8 +869,10 @@ post_signal:
        act = term;
      }
  
@@ -12632,7 +12955,7 @@ index cb0fc62..77abc99 100644
        || (signo != SIGKILL && __u->stopped))
      {
        sigaddset (&ss->pending, signo);
-@@ -706,11 +915,56 @@ death:
+@@ -706,11 +921,56 @@ death:
  	    __os_swi (Wimp_CommandWindow, regs);
  	  }
  
@@ -12690,7 +13013,7 @@ index cb0fc62..77abc99 100644
  	if (act == term)
  	  write_termination (signo);
  	else if (act == core)
-@@ -723,7 +977,7 @@ death:
+@@ -723,7 +983,7 @@ death:
  	  }
  
  	/* Die, returning information about how we died.  */
@@ -12699,7 +13022,7 @@ index cb0fc62..77abc99 100644
  	/* Never reached.  */
  	break;
        }
-@@ -744,29 +998,77 @@ death:
+@@ -744,29 +1004,77 @@ death:
  	int flags = ss->actions[signo].sa_flags;
  	/* Re-instate the default signal handler.  We do this before executing
  	   the signal handler because a new handler might be setup whilst
@@ -12790,7 +13113,7 @@ index cb0fc62..77abc99 100644
  	  {
  	    /* We got a fault setting up the stack frame for the handler.
  	       Nothing to do but die.  */
-@@ -782,13 +1084,25 @@ death:
+@@ -782,13 +1090,25 @@ death:
  
  	/* If the signal handler changed the PC of the saved registers, then
  	   restore all registers and pass control to the new location. */
@@ -12820,7 +13143,7 @@ index cb0fc62..77abc99 100644
  	  }
  	break;
        }
-@@ -827,6 +1141,13 @@ post_pending:
+@@ -827,6 +1147,13 @@ post_pending:
  void
  __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
  {
@@ -12834,7 +13157,7 @@ index cb0fc62..77abc99 100644
    PTHREAD_UNSAFE
  
  #ifdef DEBUG
-@@ -876,6 +1197,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -876,6 +1203,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
        ss->currently_handling = 1;
        post_signal (ss, signo);
      }
@@ -12866,7 +13189,7 @@ index cb0fc62..77abc99 100644
    else
      {
        /* We could be looping on a segfault.  Something bad may have
-@@ -903,5 +1249,5 @@ error:
+@@ -903,5 +1255,5 @@ error:
    __os_print (err);
    __os_print ("  Exiting.");
    __os_nl ();
@@ -22648,6 +22971,58 @@ index 0000000..c1d8f1f
 +  return mmap (addr, len, prot, flags, fd, (__off_t) offset);
 +#endif
 +}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/sigsetjmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/sigsetjmp.c
+index 115b7f2..49fa3e4 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/sys/sigsetjmp.c
++++ b/gcc4/recipe/files/gcc/libunixlib/sys/sigsetjmp.c
+@@ -7,12 +7,35 @@
+ #include <internal/sigstate.h>
+ #include <internal/unix.h>
+ #include <pthread.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  include <internal/mwc.h>
++#endif
++
++/* 2026 (P92, review): on a thread on another core (MWC), the mask saved
++   and restored is the thread's own (pthread_sigmask), and the process's
++   signal state (core 0's: its mask, whether a handler is running there)
++   is left alone; a siglongjmp out of a fault handler there (P92) mustn't
++   put back core 0's state as it was some time ago.  */
++static int
++on_aux (void)
++{
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  return __ul_mwc_on && __ul_mwc_aux_self ();
++#else
++  return 0;
++#endif
++}
+ 
+ void __sigsetjmp_helper (sigjmp_buf state, int savesigs)
+ {
+   PTHREAD_UNSAFE
+ 
+-  if (savesigs)
++  if (savesigs && on_aux ())
++    {
++      state->__mask_was_saved = 2;
++      state->saved_mask = __pthread_running_thread->blocked;
++    }
++  else if (savesigs)
+     {
+       state->__mask_was_saved = 1;
+       state->saved_mask = __u->sigstate.blocked;
+@@ -28,7 +51,9 @@ void __siglongjmp_helper (const sigjmp_buf state, int value)
+ 
+   value = value;
+ 
+-  if (state->__mask_was_saved)
++  if (state->__mask_was_saved == 2)
++    __pthread_running_thread->blocked = state->saved_mask;
++  else if (state->__mask_was_saved)
+     {
+       __u->sigstate.blocked = state->saved_mask;
+       __u->sigstate.currently_handling = state->saved_currently_handling;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/stackalloc.c b/gcc4/recipe/files/gcc/libunixlib/sys/stackalloc.c
 index 26b930c..3c885b0 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/stackalloc.c
@@ -24715,6 +25090,51 @@ index be529e9..233612c 100644
 -    }
 -}
 -#endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/fdopendir.c b/gcc4/recipe/files/gcc/libunixlib/unix/fdopendir.c
+new file mode 100644
+index 0000000..5a0a5e5
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/fdopendir.c
+@@ -0,0 +1,39 @@
++/* fdopendir.
++   2026 (P93): new, for the OpenJDK port (Files.walk with
++   SecureDirectoryStream).  A directory stream on the directory FD was
++   opened on (open (dir, O_RDONLY)); the stream owns FD from then on:
++   dirfd () gives it back and closedir () closes it.  */
++
++#include <dirent.h>
++#include <errno.h>
++
++#include <internal/dev.h>
++#include <internal/fd.h>
++#include <internal/unix.h>
++#include <unixlib/local.h>
++#include <pthread.h>
++
++DIR *
++fdopendir (int fd)
++{
++  PTHREAD_UNSAFE
++
++  if (BADF (fd))
++    {
++      (void) __set_errno (EBADF);
++      return NULL;
++    }
++  const struct __unixlib_fd *file_desc = getfd (fd);
++  if (file_desc->devicehandle->type != DEV_RISCOS
++      || !(file_desc->dflag & FILE_ISDIR))
++    {
++      (void) __set_errno (ENOTDIR);
++      return NULL;
++    }
++  /* The directory's RISC OS name, as open () kept it.  */
++  const DIR *d = (const DIR *) file_desc->devicehandle->handle;
++  DIR *stream = opendir (d->dd_name_can);
++  if (stream != NULL)
++    stream->fd = fd;
++  return stream;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/fstat.c b/gcc4/recipe/files/gcc/libunixlib/unix/fstat.c
 index ec4e833..701e4b6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/fstat.c
@@ -25393,6 +25813,212 @@ index 0000000..f7d038f
 +    return -1;
 +  __stat_to_stat64 (&st, buf);
 +  return 0;
++}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/statfs.c b/gcc4/recipe/files/gcc/libunixlib/unix/statfs.c
+deleted file mode 100644
+index d865039..0000000
+--- a/gcc4/recipe/files/gcc/libunixlib/unix/statfs.c
++++ /dev/null
+@@ -1,18 +0,0 @@
+-
+-/* UnixLib statfs()/fstatfs() implementation.
+-   Copyright (c) 2008 UnixLib Developers.  */
+-
+-#include <errno.h>
+-#include <sys/statfs.h>
+-
+-int
+-statfs (const char *file, struct statfs *buf)
+-{
+-  return __set_errno (ENOSYS);
+-}
+-
+-int
+-fstatfs (int fd, struct statfs *buf)
+-{
+-  return __set_errno (ENOSYS);
+-}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/statvfs.c b/gcc4/recipe/files/gcc/libunixlib/unix/statvfs.c
+new file mode 100644
+index 0000000..707252b
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/statvfs.c
+@@ -0,0 +1,176 @@
++/* statvfs, fstatvfs (and their 64-bit forms), statfs, fstatfs.
++   2026 (P93): new, for the OpenJDK port (java.nio FileStore,
++   File.getFreeSpace / getTotalSpace / getUsableSpace).  statfs and
++   fstatfs used to fail with ENOSYS.
++
++   The sizes come from the file system holding the object:
++   OS_FSControl 55 (64-bit free space and disc size), or 49 (32-bit) on
++   file systems without 55.  Counts are in units of 4 KB; RISC OS has no
++   inode counts (0), and names are up to 255 characters.  */
++
++#define _LARGEFILE64_SOURCE 1
++
++#include <dirent.h>
++#include <errno.h>
++#include <limits.h>
++#include <stdlib.h>
++#include <string.h>
++#include <swis.h>
++#include <sys/stat.h>
++#include <sys/statfs.h>
++#include <sys/statvfs.h>
++#include <unixlib/local.h>
++
++#include <internal/dev.h>
++#include <internal/fd.h>
++#include <internal/local.h>
++#include <internal/os.h>
++#include <internal/unix.h>
++#include <pthread.h>
++
++#define UNIT 4096u
++
++/* Fill BUF for the RISC OS object NAME.  */
++static int
++from_riscos_name (const char *name, struct statvfs64 *buf)
++{
++  unsigned int free_lo, free_hi, size_lo, size_hi, big;
++  unsigned long long free_bytes, size_bytes;
++  if (_swix (OS_FSControl, _INR (0, 1) | _OUTR (0, 4), 55, name,
++	     &free_lo, &free_hi, &big, &size_lo, &size_hi) == NULL)
++    {
++      free_bytes = ((unsigned long long) free_hi << 32) | free_lo;
++      size_bytes = ((unsigned long long) size_hi << 32) | size_lo;
++    }
++  else
++    {
++      const _kernel_oserror *err;
++      err = _swix (OS_FSControl, _INR (0, 1) | _OUTR (0, 2), 49, name,
++		   &free_lo, &big, &size_lo);
++      if (err != NULL)
++	return __ul_seterr (err, ENOSYS);
++      free_bytes = free_lo;
++      size_bytes = size_lo;
++    }
++  memset (buf, 0, sizeof (*buf));
++  buf->f_bsize = UNIT;
++  buf->f_frsize = UNIT;
++  buf->f_blocks = size_bytes / UNIT;
++  buf->f_bfree = free_bytes / UNIT;
++  buf->f_bavail = free_bytes / UNIT;
++  buf->f_namemax = 255;
++  return 0;
++}
++
++int
++statvfs64 (const char *file, struct statvfs64 *buf)
++{
++  PTHREAD_UNSAFE
++
++  if (file == NULL || buf == NULL)
++    return __set_errno (EFAULT);
++  /* That it exists, and is a file or directory (not a device).  */
++  struct stat st;
++  if (stat (file, &st) != 0)
++    return -1;
++  if (st.st_dev != DEV_RISCOS)
++    return __set_errno (ENOSYS);
++  char name[_POSIX_PATH_MAX];
++  if (__riscosify_std (file, 0, name, sizeof (name), NULL) == NULL)
++    return __set_errno (ENAMETOOLONG);
++  return from_riscos_name (name, buf);
++}
++
++int
++fstatvfs64 (int fd, struct statvfs64 *buf)
++{
++  PTHREAD_UNSAFE
++
++  if (buf == NULL)
++    return __set_errno (EFAULT);
++  if (BADF (fd))
++    return __set_errno (EBADF);
++  const struct __unixlib_fd *file_desc = getfd (fd);
++  if (file_desc->devicehandle->type != DEV_RISCOS)
++    return __set_errno (ENOSYS);
++  char *name;
++  if (file_desc->dflag & FILE_ISDIR)
++    name = strdup (((DIR *) file_desc->devicehandle->handle)->dd_name_can);
++  else
++    name = __canonicalise_handle ((int) file_desc->devicehandle->handle);
++  if (name == NULL)
++    return __set_errno (EBADF);
++  int r = from_riscos_name (name, buf);
++  free (name);
++  return r;
++}
++
++/* The 32-bit forms: EOVERFLOW if a count doesn't fit (16 TB).  */
++static int
++to32 (const struct statvfs64 *b, struct statvfs *buf)
++{
++  if (b->f_blocks > 0xFFFFFFFFull)
++    return __set_errno (EOVERFLOW);
++  memset (buf, 0, sizeof (*buf));
++  buf->f_bsize = b->f_bsize;
++  buf->f_frsize = b->f_frsize;
++  buf->f_blocks = b->f_blocks;
++  buf->f_bfree = b->f_bfree;
++  buf->f_bavail = b->f_bavail;
++  buf->f_namemax = b->f_namemax;
++  return 0;
++}
++
++int
++statvfs (const char *file, struct statvfs *buf)
++{
++  struct statvfs64 b;
++  if (statvfs64 (file, &b) != 0)
++    return -1;
++  return to32 (&b, buf);
++}
++
++int
++fstatvfs (int fd, struct statvfs *buf)
++{
++  struct statvfs64 b;
++  if (fstatvfs64 (fd, &b) != 0)
++    return -1;
++  return to32 (&b, buf);
++}
++
++static int
++to_statfs (const struct statvfs64 *b, struct statfs *buf)
++{
++  if (b->f_blocks > 0xFFFFFFFFull)
++    return __set_errno (EOVERFLOW);
++  memset (buf, 0, sizeof (*buf));
++  buf->f_bsize = b->f_bsize;
++  buf->f_blocks = b->f_blocks;
++  buf->f_bfree = b->f_bfree;
++  buf->f_bavail = b->f_bavail;
++  buf->f_namelen = b->f_namemax;
++  return 0;
++}
++
++int
++statfs (const char *file, struct statfs *buf)
++{
++  struct statvfs64 b;
++  if (buf == NULL)
++    return __set_errno (EFAULT);
++  if (statvfs64 (file, &b) != 0)
++    return -1;
++  return to_statfs (&b, buf);
++}
++
++int
++fstatfs (int fd, struct statfs *buf)
++{
++  struct statvfs64 b;
++  if (buf == NULL)
++    return __set_errno (EFAULT);
++  if (fstatvfs64 (fd, &b) != 0)
++    return -1;
++  return to_statfs (&b, buf);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/symlinkat.c b/gcc4/recipe/files/gcc/libunixlib/unix/symlinkat.c
 new file mode 100644
