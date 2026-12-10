@@ -108,6 +108,14 @@
                file action; a failing file action is posix_spawn's error.
      ifaddrs   (P97) getifaddrs: each IPv4 interface address, with its
                netmask, broadcast address and flags.
+     workerfork (P98) posix_spawn, execve, vfork and system on an aux
+               thread: refused (ENOSYS, -1); posix_spawn from core 0 after.
+     fionread  (P99) ioctl FIONREAD on a pipe as it's written and read.
+     ifindex   (P101) if_nameindex, if_nametoindex, if_indextoname.
+     guard     (P100) __unixlib_mmap_stacks: thread stacks in UnixLib's
+               mmap area; getattr, MAP_FIXED and mprotect of HotSpot's
+               zones; 100 overflows into the zone on core 0 (SIGSEGV,
+               siglongjmp); 200 threads with zones come and go.
      todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
                microsecond: many values, never backwards, near time ().
      hiddensfx (P85) ".h" is a hidden file (RISC OS /h), not a suffix.
@@ -3619,6 +3627,294 @@ workerresume_mode (int one)
   return bad;
 }
 
+
+/* ---- P98-P101 (rc62) ------------------------------------------------ */
+#include <net/if.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+
+/* (P98) vfork, posix_spawn, execve and system on an aux thread: refused
+   (ENOSYS), nothing run.  */
+static int wf_res[5];
+
+static void *
+worker_forks (void *arg)
+{
+  (void) arg;
+  wf_res[0] = __ul_mwc_aux_self ();
+  char *argv[] = { (char *) sp_self, (char *) "spawnchild", NULL };
+  pid_t pid = 0;
+  int r = posix_spawn (&pid, sp_self, NULL, NULL, argv, NULL);
+  wf_res[1] = r;
+  errno = 0;
+  r = execve (sp_self, argv, environ);
+  wf_res[2] = r == -1 ? errno : 0;
+  errno = 0;
+  pid = vfork ();
+  if (pid == 0)
+    _exit (99);			/* (not reached if refused) */
+  wf_res[3] = pid == -1 ? errno : 0;
+  wf_res[4] = system ("Echo WRONG: system ran on an aux thread");
+  return NULL;
+}
+
+static int
+workerfork_mode (void)
+{
+  if (!mwc)
+    {
+      printf ("workerfork: needs MWC\nSKIP\n");
+      return 0;
+    }
+  pthread_t t;
+  CHECK (make (&t, worker_forks, NULL) == 0 && pthread_join (t, NULL) == 0,
+	 "aux thread made and joined");
+  printf ("workerfork: aux %d; posix_spawn %d, execve errno %d, vfork errno %d,"
+	  " system %d\n", wf_res[0], wf_res[1], wf_res[2], wf_res[3], wf_res[4]);
+  CHECK (wf_res[0] == 1, "ran on an aux thread");
+  CHECK (wf_res[1] == ENOSYS, "posix_spawn: ENOSYS");
+  CHECK (wf_res[2] == ENOSYS, "execve: ENOSYS");
+  CHECK (wf_res[3] == ENOSYS, "vfork: ENOSYS");
+  CHECK (wf_res[4] == -1, "system: -1");
+  /* Still fine from this core.  */
+  pid_t pid;
+  char *argv[] = { (char *) sp_self, (char *) "spawnchild", NULL };
+  int r = posix_spawn (&pid, sp_self, NULL, NULL, argv, NULL);
+  int st = -1;
+  if (r == 0)
+    waitpid (pid, &st, 0);
+  CHECK (r == 0 && WIFEXITED (st) && WEXITSTATUS (st) == 42,
+	 "posix_spawn from core 0 afterwards: %d, status %d", r, st);
+  printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+  return fails != 0;
+}
+
+/* (P99) FIONREAD on a pipe.  */
+static int
+fionread_mode (void)
+{
+  int fd[2], n = -1;
+  CHECK (pipe (fd) == 0, "pipe");
+  CHECK (ioctl (fd[0], FIONREAD, &n) == 0 && n == 0, "empty: %d", n);
+  CHECK (write (fd[1], "hello", 5) == 5, "write 5");
+  CHECK (ioctl (fd[0], FIONREAD, &n) == 0 && n == 5, "after write: %d", n);
+  char b[8];
+  CHECK (read (fd[0], b, 2) == 2, "read 2");
+  CHECK (ioctl (fd[0], FIONREAD, &n) == 0 && n == 3, "after read: %d", n);
+  CHECK (write (fd[1], "abcdefg", 7) == 7, "write 7");
+  CHECK (ioctl (fd[0], FIONREAD, &n) == 0 && n == 10, "after 2nd write: %d", n);
+  CHECK (read (fd[0], b, 8) == 8, "read 8");
+  CHECK (ioctl (fd[0], FIONREAD, &n) == 0 && n == 2, "left: %d", n);
+  errno = 0;
+  CHECK (lseek (fd[0], 0, SEEK_CUR) == -1 && errno == ESPIPE,
+	 "lseek on a pipe: ESPIPE");
+  close (fd[0]);
+  close (fd[1]);
+  printf ("fionread: %d checks, %d wrong\n%s\n", checks, fails,
+	  fails ? "FAIL" : "PASS");
+  return fails != 0;
+}
+
+/* (P101) if_nameindex, if_nametoindex, if_indextoname.  */
+static int
+ifindex_mode (void)
+{
+  struct if_nameindex *ix = if_nameindex ();
+  CHECK (ix != NULL, "if_nameindex");
+  int n = 0;
+  for (struct if_nameindex *i = ix; i && i->if_index; i++, n++)
+    {
+      char name[IF_NAMESIZE];
+      unsigned k = if_nametoindex (i->if_name);
+      char *back = if_indextoname (i->if_index, name);
+      printf ("ifindex: %u %s (nametoindex %u, indextoname %s)\n",
+	      i->if_index, i->if_name, k, back ? back : "NULL");
+      CHECK (k == i->if_index, "%s: nametoindex", i->if_name);
+      CHECK (back && strcmp (back, i->if_name) == 0, "%u: indextoname",
+	     i->if_index);
+    }
+  if_freenameindex (ix);
+  CHECK (n >= 1, "%d interfaces", n);
+  errno = 0;
+  CHECK (if_nametoindex ("nosuch9") == 0, "unknown name: 0");
+  char name[IF_NAMESIZE];
+  CHECK (if_indextoname (999, name) == NULL && errno == ENXIO,
+	 "unknown index: ENXIO");
+  printf ("ifindex: %d checks, %d wrong\n%s\n", checks, fails,
+	  fails ? "FAIL" : "PASS");
+  return fails != 0;
+}
+
+/* (P100) Thread stacks in UnixLib's mmap area, and HotSpot's guard
+   zones: getattr reports the stack the thread is on, MAP_FIXED over its
+   lowest pages and mprotect work, and (on this core) running into a
+   PROT_NONE zone gives SIGSEGV at that address, handled and left with
+   siglongjmp, 100 times; then the thread ends and its stack goes back.  */
+int __unixlib_mmap_stacks;
+
+#define GZ 0x3000		/* HotSpot's red + yellow pages on ARM32 */
+
+struct gst
+{
+  int core;			/* run into the zone (core 0 only) */
+  size_t want_guard;
+  int ok_attr, ok_sp, ok_fixed, ok_prot, overflows, ok_unprot;
+  size_t guard, size;
+  char *bottom;
+};
+
+static sigjmp_buf gs_jmp;
+static char *volatile gs_zone;
+static volatile int gs_hits, gs_bad;
+
+static void
+gs_handler (int sig, siginfo_t *si, void *uc)
+{
+  (void) sig; (void) uc;
+  char *a = (char *) si->si_addr;
+  if (gs_zone && a >= gs_zone && a < gs_zone + GZ)
+    {
+      gs_hits++;
+      mprotect (gs_zone, GZ, PROT_READ | PROT_WRITE);
+      siglongjmp (gs_jmp, 1);
+    }
+  gs_bad++;
+  signal (SIGSEGV, SIG_DFL);
+}
+
+static int
+gs_recurse (int depth)
+{
+  volatile char frame[1024];
+  frame[0] = (char) depth;
+  frame[1023] = (char) depth;
+  return gs_recurse (depth + 1) + frame[0] + frame[1023];
+}
+
+static void *
+guard_thread (void *arg)
+{
+  struct gst *g = arg;
+  pthread_attr_t a;
+  void *addr;
+  size_t size, guard;
+  char here;
+  if (pthread_getattr_np (pthread_self (), &a) == 0
+      && pthread_attr_getstack (&a, &addr, &size) == 0
+      && pthread_attr_getguardsize (&a, &guard) == 0)
+    {
+      g->ok_attr = 1;
+      g->guard = guard;
+      g->size = size;
+      char *bottom = (char *) addr + guard;
+      g->bottom = bottom;
+      g->ok_sp = &here > bottom && &here < (char *) addr + size;
+      if (guard != g->want_guard)
+	g->ok_attr = 0;
+      /* HotSpot: commit, then protect, the zone above the guard.  */
+      void *m = mmap (bottom, GZ, PROT_READ | PROT_WRITE,
+		      MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
+      g->ok_fixed = m == bottom;
+      g->ok_prot = mprotect (bottom, GZ, PROT_NONE) == 0;
+      if (g->core && g->ok_fixed && g->ok_prot)
+	{
+	  gs_zone = bottom;
+	  for (int i = 0; i < 100; i++)
+	    {
+	      if (sigsetjmp (gs_jmp, 1) == 0)
+		gs_recurse (0);
+	      g->overflows++;
+	      if (mprotect (bottom, GZ, PROT_NONE) != 0)
+		break;
+	    }
+	  gs_zone = NULL;
+	}
+      g->ok_unprot = mprotect (bottom, GZ, PROT_READ | PROT_WRITE) == 0;
+      pthread_attr_destroy (&a);
+    }
+  return NULL;
+}
+
+static int
+guard_one (const char *what, int aux, size_t want_guard, int set_guard,
+	   int core)
+{
+  struct gst g;
+  memset (&g, 0, sizeof (g));
+  g.core = core;
+  g.want_guard = want_guard;
+  pthread_attr_t a;
+  pthread_attr_init (&a);
+  pthread_attr_setmwc_np (&a, aux);
+  pthread_attr_setstacksize (&a, 320 * 1024);
+  if (set_guard)
+    pthread_attr_setguardsize (&a, want_guard);
+  pthread_t t;
+  int r = pthread_create (&t, set_guard ? &a : (aux ? &aux_attr : NULL),
+			  guard_thread, &g);
+  if (r == 0)
+    pthread_join (t, NULL);
+  pthread_attr_destroy (&a);
+  printf ("guard: %s: create %d; attr %d (guard %u, size %u), sp in range %d,"
+	  " MAP_FIXED %d, PROT_NONE %d, overflows %d, RW again %d\n",
+	  what, r, g.ok_attr, (unsigned) g.guard, (unsigned) g.size, g.ok_sp,
+	  g.ok_fixed, g.ok_prot, g.overflows, g.ok_unprot);
+  if (want_guard != (size_t) -1)
+    CHECK (r == 0 && g.ok_attr && g.ok_sp && g.ok_fixed && g.ok_prot
+	   && g.ok_unprot, "%s", what);
+  if (core)
+    CHECK (g.overflows == 100, "%s: 100 overflows (%d)", what, g.overflows);
+  return 0;
+}
+
+static int
+guard_mode (void)
+{
+  struct sigaction sa;
+  memset (&sa, 0, sizeof (sa));
+  sa.sa_sigaction = gs_handler;
+  sa.sa_flags = SA_SIGINFO;
+  sigemptyset (&sa.sa_mask);
+  sigaction (SIGSEGV, &sa, NULL);
+
+  __unixlib_mmap_stacks = 1;
+  guard_one ("core 0, guard 0", 0, 0, 1, 1);
+  guard_one ("core 0, guard 4096", 0, 4096, 1, 1);
+  if (mwc)
+    {
+      /* (No fault on a worker: that needs UnixLib$MWCFaults, level 14.)  */
+      guard_one ("aux, guard 0", 1, 0, 1, 0);
+      guard_one ("aux, default attr", 1, 0, 0, 0);
+    }
+  /* Stacks given back: 200 more threads come and go.  */
+  int made = 0;
+  for (int i = 0; i < 200; i++)
+    {
+      struct gst g;
+      memset (&g, 0, sizeof (g));
+      pthread_attr_t a;
+      pthread_attr_init (&a);
+      pthread_attr_setmwc_np (&a, mwc && (i & 1));
+      pthread_attr_setstacksize (&a, 320 * 1024);
+      pthread_attr_setguardsize (&a, 0);
+      pthread_t t;
+      if (pthread_create (&t, &a, guard_thread, &g) == 0
+	  && pthread_join (t, NULL) == 0 && g.ok_fixed && g.ok_prot)
+	made++;
+      pthread_attr_destroy (&a);
+    }
+  printf ("guard: 200 threads with zones: %d fine\n", made);
+  CHECK (made == 200, "200 threads (%d)", made);
+  __unixlib_mmap_stacks = 0;
+  /* (Shown only: MAP_FIXED fails on an ARMEABISupport stack.)  */
+  guard_one ("ordinary stack (not asked)", 0, (size_t) -1, 0, 0);
+  signal (SIGSEGV, SIG_DFL);
+  CHECK (gs_bad == 0, "no stray SIGSEGV (%d)", gs_bad);
+  printf ("guard: %d checks, %d wrong\n%s\n", checks, fails,
+	  fails ? "FAIL" : "PASS");
+  return fails != 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -3658,6 +3954,37 @@ main (int argc, char **argv)
     return popenfork_mode ();
   if (strcmp (mode, "popenfail") == 0)
     return popenfail_mode ();
+  if (strcmp (mode, "workerfork") == 0)
+    return workerfork_mode ();
+  if (strcmp (mode, "workerfork0") == 0)
+    {
+      /* (The aux thread's part only.)  */
+      pthread_t t;
+      make (&t, worker_forks, NULL);
+      pthread_join (t, NULL);
+      printf ("workerfork0: aux %d; posix_spawn %d, execve %d, vfork %d,"
+	      " system %d\n", wf_res[0], wf_res[1], wf_res[2], wf_res[3],
+	      wf_res[4]);
+      return 0;
+    }
+  if (strcmp (mode, "spawnplain") == 0)
+    {
+      /* (A spawn with no file actions only.)  */
+      pid_t pid;
+      int st = -1;
+      char *argv[] = { (char *) sp_self, (char *) "spawnchild", NULL };
+      int r = posix_spawn (&pid, sp_self, NULL, NULL, argv, NULL);
+      if (r == 0)
+	waitpid (pid, &st, 0);
+      printf ("spawnplain: %d, status %d\n", r, st);
+      return 0;
+    }
+  if (strcmp (mode, "fionread") == 0)
+    return fionread_mode ();
+  if (strcmp (mode, "ifindex") == 0)
+    return ifindex_mode ();
+  if (strcmp (mode, "guard") == 0)
+    return guard_mode ();
   if (strcmp (mode, "popenfail2") == 0)
     return popenfail2_mode ();
   if (strcmp (mode, "cputime") == 0)
