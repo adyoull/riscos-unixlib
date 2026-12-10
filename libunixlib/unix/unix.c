@@ -47,7 +47,7 @@ static const char *find_redirection_type (const char *command_line,
 static void convert_command_line (struct proc *process, const char *cli,
 				  int cli_size);
 
-static void __badr (void) __attribute__ ((__noreturn__));
+static void __badr (unsigned int fd) __attribute__ ((__noreturn__));
 
 /* 2026 (P24, P27): the process whose __exit_status has begun (a vfork
    child's exit has its own process block), and whether that exit has
@@ -139,10 +139,18 @@ struct proc *__u = &___u;	/* current process */
 
 char *program_invocation_name, *program_invocation_short_name;
 
+/* 2026: the command line being parsed, for __badr's message.  */
+static const char *redir_cli;
+
 static void
-__badr (void)
+__badr (unsigned int fd)
 {
-  __unixlib_fatal ("Bad redirection");
+  char msg[320];
+  snprintf (msg, sizeof (msg),
+	    "Bad redirection (descriptor %u, limit %u) in: %.240s", fd,
+	    (unsigned int) __ul_global.sulproc->maxfd,
+	    redir_cli ? redir_cli : "?");
+  __unixlib_fatal (msg);
 }
 
 /* strtoul to avoid pulling in global verion for small executables.
@@ -379,7 +387,14 @@ __unixinit (void)
   if (SWI_DDEUtils_GetCLSize (&arg_size) != NULL)
     arg_size = 0;
 
-  size_t com_size = strlen (gbl->cli);
+  /* 2026: the command line ends at its first control character, as the
+     PRM has it for OS_GetEnv (CR or LF as well as NUL).  strlen ran on
+     to a NUL: after a vfork child's exec, the next program run with a
+     shorter command line than an earlier one saw that one's tail after
+     its CR, and parsed it as redirection ("Bad redirection").  */
+  size_t com_size = 0;
+  while ((unsigned char) gbl->cli[com_size] >= ' ')
+    com_size++;
   size_t cli_size = com_size + arg_size;
   char *cli = malloc (cli_size + 2);
   if (cli != NULL)
@@ -412,7 +427,9 @@ __unixinit (void)
   debug_printf ("-- __unixinit: create argv: cli_size=%d\n", cli_size);
 #endif
   /* Parse the command line, looking for I/O redirection.  */
+  redir_cli = cli;
   get_io_redir (cli);
+  redir_cli = NULL;
   /* Convert the command line to a argv block.  */
   convert_command_line (__u, cli, cli_size);
   free (cli);
@@ -897,7 +914,7 @@ check_fd_redirection (const char *filename, unsigned int fd_to_replace)
       unsigned int dup_fd = __decstrtoui (filename, NULL);
 
       if (dup_fd >= __ul_global.sulproc->maxfd)
-	__badr ();
+	__badr (dup_fd);
 
       if (dup_fd != fd_to_replace)
 	{
@@ -906,7 +923,7 @@ check_fd_redirection (const char *filename, unsigned int fd_to_replace)
 	}
     }
   else
-    __badr ();
+    __badr ((unsigned int) -1);
 }
 
 /* Translate the file descriptor part of [fd]>filename into a number.  */
@@ -930,7 +947,7 @@ get_fd_redirection (const char *redir)
       redir--;
     }
   if (fd >= __ul_global.sulproc->maxfd)
-    __badr ();
+    __badr (fd);
 
   return fd;
 }
@@ -1027,6 +1044,12 @@ get_io_redir (const char *cli)
       /* A redirector `<>' means read/write.  */
       int mode = (p[1] == '>') ? O_RDWR : O_RDONLY;
       p = check_io_redir (p, STDIN_FILENO, mode);
+      /* 2026: a filename at the end of the line leaves p on the NUL; the
+	 ++p would step past it and look for redirections in whatever is
+	 in memory after the command line ("Bad redirection" at random,
+	 from what an earlier program left in application space).  */
+      if (*p == '\0')
+	break;
     }
   
   /* By default, we redirect file descriptor 1 (stdout).  */
@@ -1050,6 +1073,8 @@ get_io_redir (const char *cli)
 	    p = check_io_redir (++p, STDOUT_FILENO, mode);
 	  else if (p[0] == '>')
 	    p = check_io_redir (p, STDOUT_FILENO, mode | O_TRUNC);
+	  if (*p == '\0')
+	    break;		/* (2026: as above) */
 	}
     }
 }
