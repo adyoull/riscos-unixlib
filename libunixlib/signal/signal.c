@@ -26,7 +26,9 @@ signal (int sig, sighandler_t handler)
   if (sigemptyset (&act.sa_mask) < 0)
     return SIG_ERR;
 
-  act.sa_flags = 0;		/* sigismember (&_sigintr, sig) ? 0 : SA_RESTART; */
+  /* 2026 (P88): the handler is reset when the signal comes, as it
+     always was here (sigaction now keeps it unless asked).  */
+  act.sa_flags = SA_RESETHAND;	/* sigismember (&_sigintr, sig) ? 0 : SA_RESTART; */
   if (sigaction (sig, &act, &oact) < 0)
     return SIG_ERR;
 

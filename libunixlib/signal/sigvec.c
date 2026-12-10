@@ -71,7 +71,7 @@ sigvec (int sig, const struct sigvec *vec, struct sigvec *ovec)
 	  n->sa_handler = vec->sv_handler;
 	  if (convert_mask (&n->sa_mask, vec->sv_mask) < 0)
 	    return -1;
-	  n->sa_flags = 0;
+	  n->sa_flags = SA_RESETHAND;	/* 2026 (P88): as before */
 
 	  if (vec->sv_flags & SV_ONSTACK)
 	    {
@@ -89,6 +89,8 @@ sigvec (int sig, const struct sigvec *vec, struct sigvec *ovec)
       struct sigaction wrapper;
 
       wrapper.sa_handler = wrapper_handler;
+      wrapper.sa_flags = SA_RESETHAND;	/* 2026 (P88): was not set */
+      sigemptyset (&wrapper.sa_mask);
       wrapped_handlers[sig] = vec->sv_handler;
       if (convert_mask (&wrapped_masks[sig], vec->sv_mask) < 0)
 	return -1;
