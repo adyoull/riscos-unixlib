@@ -44,9 +44,14 @@ pthread_spin_lock (pthread_spinlock_t *lock)
     {
       if (__atomic_exchange_n (lock, 1, __ATOMIC_ACQUIRE) == 0)
 	return 0;
+      /* 2026 (P95): with a yield hint while waiting (a hint to the core
+	 and to a hypervisor; a no-op otherwise), as in the big lock.  */
       for (int i = 0; i < 64; i++)
-	if (__atomic_load_n (lock, __ATOMIC_RELAXED) == 0)
-	  break;
+	{
+	  if (__atomic_load_n (lock, __ATOMIC_RELAXED) == 0)
+	    break;
+	  __asm__ volatile ("yield" ::: "memory");
+	}
       if (__atomic_load_n (lock, __ATOMIC_RELAXED) != 0)
 	pthread_yield ();
     }
