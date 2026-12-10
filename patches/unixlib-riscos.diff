@@ -3321,7 +3321,7 @@ index 74baee8..0fe3db6 100644
  __END_DECLS
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/signal.h b/gcc4/recipe/files/gcc/libunixlib/include/signal.h
-index b936eae..29c3161 100644
+index b936eae..867ca1e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/signal.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/signal.h
 @@ -19,8 +19,11 @@
@@ -3338,6 +3338,26 @@ index b936eae..29c3161 100644
  #endif
  
  __BEGIN_DECLS
+@@ -141,6 +144,19 @@ struct sigaction
+ #define	SA_NOCLDSTOP	0x8
+ /* Signal handler takes 3 arguments not one.  */
+ #define	SA_SIGINFO	0x10
++/* 2026: reset the handler to SIG_DFL when the signal is delivered
++   (signal () and sigvec () set it; a handler set by sigaction without it
++   stays, as POSIX says).  */
++#define	SA_RESETHAND	0x80000000
++
++/* 2026: si_code values for SIGSEGV and SIGILL.  */
++#ifndef SEGV_MAPERR
++#  define SEGV_MAPERR	1	/* address not mapped */
++#  define SEGV_ACCERR	2	/* no access to a mapped address */
++#endif
++#ifndef ILL_ILLOPC
++#  define ILL_ILLOPC	1	/* illegal opcode */
++#endif
+ 
+ /* Values for the HOW argument to `sigprocmask'.  */
+ 
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/stdint.h b/gcc4/recipe/files/gcc/libunixlib/include/stdint.h
 index c2174c5..aa9fb46 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/stdint.h
@@ -11746,7 +11766,7 @@ index 0000000..09a1e5a
 +  return 0;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
-index 2109ed1..2d40986 100644
+index 2109ed1..5756172 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 @@ -13,6 +13,78 @@
@@ -11922,7 +11942,13 @@ index 2109ed1..2d40986 100644
  
  	B	__h_cback_common
  .L4:
-@@ -265,16 +358,15 @@ __h_sigsegv1:
+@@ -260,21 +353,21 @@ __h_sigsegv1:
+ 	MOV	lr, r8
+ 
+ 	MOV	r8, #SIGSEGV
++	ORR	r8, r8, #0x10000	@ 2026 (P87): a data abort (post.c)
+ 	STR	r8, [lr, #PTHREAD_CALLEVERY_CALLBACK_A1]
+ 
  	LDMFD	sp!, {r7, r8}
  
  	STMIA	lr!, {a1-ip}		@ store non-banked registers
@@ -11942,7 +11968,7 @@ index 2109ed1..2d40986 100644
  
  	B	__h_cback_common
  .L5:
-@@ -349,7 +441,10 @@ __h_error:
+@@ -349,7 +442,10 @@ __h_error:
  	BLNE	__pthread_disable_ints
  
  	BL	__setup_signalhandler_stack
@@ -11954,7 +11980,28 @@ index 2109ed1..2d40986 100644
  
  #ifdef __ARM_EABI__
  	STMFD	sp!, {v1, v3}
-@@ -631,15 +726,17 @@ __h_sigsys:
+@@ -411,6 +507,20 @@ __h_error:
+ unrecoverable_error:
+ 	@ Bit 31-was set, therefore it was a hardware error.
+ 
++	@ 2026 (P87, the OpenJDK port): an undefined instruction, prefetch
++	@ abort or data abort (&80000000-&80000002) is SIGILL or SIGSEGV
++	@ with the registers at the exception (signal/post.c); the handler
++	@ may carry on elsewhere.  Back here only if it didn't.
++	LDR	a1, [v1, #__PTHREAD_ERRBUF_OFFSET]
++	BIC	a2, a1, #0x80000000
++	CMP	a2, #2
++	BHI	.Lnot_machine_exc
++	BL	__ul_exception_from_error
++	MOV	a1, #EXIT_FAILURE
++	B	exit
++.Lnot_machine_exc:
++	LDR	a3, [v1, #__PTHREAD_ERRBUF_OFFSET]
++
+ #if !defined(__SOFTFP__)
+ 	@ Test the type of hardware error.  We currently aren't doing
+ 	@ much other than saying it was a Floating Point Exception
+@@ -631,15 +741,17 @@ __h_sigsys:
  	MOV	lr, ip			@ lr = callback register block
  
  	STMIA	lr!, {a1-ip}		@ store non-banked registers
@@ -11973,7 +12020,7 @@ index 2109ed1..2d40986 100644
  	DECLARE_FUNCTION __h_sigsys
  
  @-----------------------------------------------------------------------
-@@ -692,9 +789,18 @@ __h_cback:
+@@ -692,9 +804,18 @@ __h_cback:
  
  	@ When using shared libraries, the PC can be higher than the
  	@ application limit.
@@ -11995,7 +12042,7 @@ index 2109ed1..2d40986 100644
  
  	LDR	a1, [ip, #PTHREAD_CALLEVERY_CALLBACK_FLAG]
  	TST	a1, #3			@ Check escape and internet flags
-@@ -708,6 +814,26 @@ __h_cback:
+@@ -708,6 +829,26 @@ __h_cback:
  	B	__h_cback_common
  
  return_quickly:
@@ -12022,7 +12069,7 @@ index 2109ed1..2d40986 100644
  	MOV	lr, ip
  	LDR	a1, [lr, #16*4]
  	MSR	SPSR_cxsf, a1
-@@ -715,10 +841,23 @@ return_quickly:
+@@ -715,10 +856,23 @@ return_quickly:
  	MOV	a1, a1
  	LDR	lr, [lr, #15*4]
  	MOVS	pc, lr
@@ -12046,7 +12093,7 @@ index 2109ed1..2d40986 100644
  
  	@ This is the common entry point for many of the RISC OS exception
  	@ handlers.  On entry, assume that all registers are corrupted.
-@@ -735,7 +874,8 @@ __h_cback_common:
+@@ -735,7 +889,8 @@ __h_cback_common:
  	BL	__setup_signalhandler_stack
  
  	@ Back to USR mode now we have a stack, but with IRQs disabled.
@@ -12056,7 +12103,15 @@ index 2109ed1..2d40986 100644
  
  	@ The USR mode registers r0-r15 and CPSR are extracted from the
  	@ callback register block while IRQs are disabled. The registers
-@@ -807,11 +947,22 @@ __h_cback_common:
+@@ -778,6 +933,7 @@ __h_cback_common:
+ 
+ 	MOV	a1, #0
+ 	LDR	a2, [ip, #PTHREAD_CALLEVERY_CALLBACK_A1]
++	BIC	a2, a2, #0x10000	@ 2026 (P87): the data abort mark
+ 	@ Raise the signal in USR mode with IRQs enabled
+ 	SWI	XOS_IntOn
+ 	BL	__unixlib_raise_signal
+@@ -807,11 +963,22 @@ __h_cback_common:
  				@ another callback
  	MOV	lr, a1
  	LDR	a1, [lr], #4	@ Get user PSR
@@ -12079,7 +12134,7 @@ index 2109ed1..2d40986 100644
  	DECLARE_FUNCTION __h_cback
  
  
-@@ -840,6 +991,9 @@ __setup_signalhandler_stack:
+@@ -840,6 +1007,9 @@ __setup_signalhandler_stack:
  	MOVNE	pc, lr
  
  	ADD	a1, a3, #GBL_SIGNALHANDLER_SP
@@ -12089,7 +12144,7 @@ index 2109ed1..2d40986 100644
  	TEQ	pc, pc
  	MOVNE	a2, pc
  	MRSEQ	a2, CPSR
-@@ -848,6 +1002,34 @@ __setup_signalhandler_stack:
+@@ -848,6 +1018,34 @@ __setup_signalhandler_stack:
  	LDMIANE	a1, {sp}^	@ Not USR mode, set USR sp
  	LDREQ	sp, [a1, #0]	@ USR mode
  	MOV	pc, lr
@@ -12124,7 +12179,7 @@ index 2109ed1..2d40986 100644
  .L11:
  	WORD	__ul_global
  	DECLARE_FUNCTION __setup_signalhandler_stack
-@@ -863,10 +1045,25 @@ __h_exit:
+@@ -863,10 +1061,25 @@ __h_exit:
  	@ can not be trusted as we come here when OS_Exit is called
  	@ and this can be from anywhere (including the <Alt><Break>
  	@ TaskManager implementation).
@@ -12154,7 +12209,7 @@ index 2109ed1..2d40986 100644
  	DECLARE_FUNCTION __h_exit
  
  @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-@@ -908,8 +1105,7 @@ __h_sigalrm:
+@@ -908,8 +1121,7 @@ __h_sigalrm:
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
  	@ Calculate delay in csecs between successive calls
@@ -12164,7 +12219,7 @@ index 2109ed1..2d40986 100644
  	ADD	a1, a1, #1
  	@ Function to call
  	ADR	a2, __h_sigalrm_init
-@@ -939,6 +1135,7 @@ __h_sigalrm_init:
+@@ -939,6 +1151,7 @@ __h_sigalrm_init:
  
  #if PIC
  	.data
@@ -12172,7 +12227,7 @@ index 2109ed1..2d40986 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -977,8 +1174,7 @@ __h_sigvtalrm:
+@@ -977,8 +1190,7 @@ __h_sigvtalrm:
  	TEQEQ	a2, #0
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
@@ -12182,7 +12237,7 @@ index 2109ed1..2d40986 100644
  	ADD	a1, a1, #1
  	ADR	a2, __h_sigvtalrm_init
  	MOV	a3, ip
-@@ -1006,6 +1202,7 @@ __h_sigvtalrm_init:
+@@ -1006,6 +1218,7 @@ __h_sigvtalrm_init:
  
  #if PIC
  	.data
@@ -12190,7 +12245,7 @@ index 2109ed1..2d40986 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -1045,8 +1242,7 @@ __h_sigprof:
+@@ -1045,8 +1258,7 @@ __h_sigprof:
  	TEQEQ	a2, #0
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
@@ -12200,7 +12255,7 @@ index 2109ed1..2d40986 100644
  	ADD	a1, a1, #1
  	ADR	a2, __h_sigprof_init
  	MOV	a3, ip
-@@ -1074,6 +1270,7 @@ __h_sigprof_init:
+@@ -1074,6 +1286,7 @@ __h_sigprof_init:
  
  #if PIC
  	.data
@@ -12208,7 +12263,7 @@ index 2109ed1..2d40986 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -1083,6 +1280,7 @@ __h_sigprof_sema:
+@@ -1083,6 +1296,7 @@ __h_sigprof_sema:
  	DECLARE_OBJECT __h_sigprof_sema
  
  	.data
@@ -12217,7 +12272,7 @@ index 2109ed1..2d40986 100644
  @ The fp at the time when __h_cback_common is executed.  This value
  @ will be used during write_backtrace() to know when we can dump the CPSR
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/post.c b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
-index cb0fc62..96311cd 100644
+index cb0fc62..72c73d7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 @@ -18,6 +18,9 @@
@@ -12248,7 +12303,150 @@ index cb0fc62..96311cd 100644
  };
  #endif
  
-@@ -122,21 +127,17 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
+@@ -55,6 +60,142 @@ __signal_have_saved_regs (int signo)
+   return signo == SIGSEGV || signo == SIGBUS || signo == SIGILL;
+ }
+ 
++/* 2026 (P87, the OpenJDK port, 10 Dec): an undefined instruction, a
++   prefetch abort or a data abort that RISC OS reports as an error
++   (&80000000, &80000001, &80000002: ARMEABISupport passes on the aborts
++   it doesn't handle itself) is SIGILL or SIGSEGV, with the registers at
++   the exception (RISC OS's exception dump, OS_ChangeEnvironment 13) as
++   its context, the faulting instruction's address as arm_pc, and, for a
++   data abort, the data address as si_addr (decoded from the
++   instruction).  A handler that changes arm_pc carries on there with the
++   context's registers (__signal_restart).  It was SIGEMT with no context,
++   and the program ended if the handler returned: a JIT (HotSpot's null
++   checks and safepoint polls are faulting loads) or a garbage collector
++   with mprotect write barriers couldn't work.  Set by
++   __ul_exception_from_error, used by post_signal; core 0 only, with the
++   switcher held off (__h_error).  */
++static unsigned int exc_regs[17];	/* r0-r15, cpsr */
++static unsigned int exc_addr;
++static int exc_code;
++static int exc_signo;			/* the signal they are for, or 0 */
++
++/* The value of register N for an address: the pc reads 8 ahead.  */
++static inline unsigned int
++exc_reg (const unsigned int *r, unsigned int n)
++{
++  return n == 15 ? r[15] + 8 : r[n];
++}
++
++/* The data address of the ARM load or store INSN at R[15], with R the
++   registers before it; R[15] itself if it isn't one we know.  The
++   lowest address of a multiple transfer.  */
++static unsigned int
++exc_data_address (const unsigned int *r, unsigned int insn)
++{
++  unsigned int rn = exc_reg (r, (insn >> 16) & 15);
++  int p = (insn >> 24) & 1, u = (insn >> 23) & 1;
++  if ((insn >> 28) == 15)
++    return r[15];				/* unconditional space */
++  if (((insn >> 26) & 3) == 1)
++    {
++      /* LDR/STR/LDRB/STRB: an immediate or a shifted register offset.  */
++      unsigned int off;
++      if (insn & (1u << 25))
++	{
++	  unsigned int rm = exc_reg (r, insn & 15);
++	  unsigned int sh = (insn >> 7) & 31, type = (insn >> 5) & 3;
++	  switch (type)
++	    {
++	    case 0: off = rm << sh; break;
++	    case 1: off = sh ? rm >> sh : 0; break;
++	    case 2: off = sh ? (unsigned int) ((int) rm >> sh)
++			     : (unsigned int) ((int) rm >> 31); break;
++	    default: off = sh ? (rm >> sh) | (rm << (32 - sh))
++			      : ((r[16] & 0x20000000u) << 2) | (rm >> 1); break;
++	    }
++	}
++      else
++	off = insn & 0xfff;
++      return p ? (u ? rn + off : rn - off) : rn;
++    }
++  if (((insn >> 25) & 7) == 0 && (insn & 0x90) == 0x90)
++    {
++      if ((insn & 0x60) == 0)
++	return rn;			/* SWP, LDREX/STREX and the like */
++      /* LDRH/STRH/LDRSB/LDRSH/LDRD/STRD.  */
++      unsigned int off = (insn & (1u << 22))
++			 ? ((insn >> 4) & 0xf0) | (insn & 15)
++			 : exc_reg (r, insn & 15);
++      return p ? (u ? rn + off : rn - off) : rn;
++    }
++  if (((insn >> 25) & 7) == 4)
++    {
++      /* LDM/STM: the lowest word transferred.  */
++      unsigned int n = __builtin_popcount (insn & 0xffff);
++      if (u)
++	return p ? rn + 4 : rn;
++      return p ? rn - 4 * n : rn - 4 * n + 4;
++    }
++  if (((insn >> 25) & 7) == 6 && ((insn >> 9) & 7) == 5)
++    {
++      /* VLDR/VSTR, VLDM/VSTM (VPUSH/VPOP).  */
++      unsigned int off = (insn & 0xff) * 4;
++      if (((insn >> 24) & 0xf) == 0xd && !(insn & (1u << 21)))
++	return u ? rn + off : rn - off;		/* VLDR/VSTR */
++      return (p && !u) ? rn - off : rn;		/* DB : IA */
++    }
++  return r[15];
++}
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++extern int __pmp_mmap_holds (const void *addr, size_t len);
++#endif
++
++/* From __h_error (_signal.s) for errors &80000000-&80000002, in USR mode
++   on the signal handler stack.  Returns if the signal's handler returned
++   without moving the pc, or ignored it (the caller then exits, as
++   before).  */
++void
++__ul_exception_from_error (unsigned int errnum)
++{
++  unsigned int kind = errnum & 0xff;	/* 0 undefined, 1 prefetch, 2 data */
++  int signo = kind == 0 ? SIGILL : SIGSEGV;
++  int regs[10] = { 13, 0, 0, 0 };
++  if (__os_swi (OS_ChangeEnvironment, regs) || !regs[1])
++    {
++      __unixlib_raise_signal (0, signo);
++      return;
++    }
++  const unsigned int *d = (const unsigned int *) regs[1];
++  memcpy (exc_regs, d, 16 * 4);
++  /* A 32-bit dump has the CPSR after r15 (USR mode); otherwise
++     user mode with no flags.  */
++  exc_regs[16] = (d[16] & 0x1f) == 0x10 ? d[16] : 0x10;
++  /* The dump's pc is 8 past the instruction for a data abort and for a
++     prefetch abort (checked on a Pi 4: a data abort's error says "at"
++     pc - 8, and a jump into a PROT_NONE page gave the page + 8), and 4
++     past an undefined instruction.  */
++  exc_regs[15] = d[15] - (kind == 0 ? 4 : 8);
++  exc_addr = exc_regs[15];
++  if (kind == 2 && !(exc_regs[16] & 0x20)
++      && __valid_address ((void *) exc_regs[15], (void *) (exc_regs[15] + 4)))
++    exc_addr = exc_data_address (exc_regs,
++				 *(const unsigned int *) exc_regs[15]);
++  if (signo == SIGILL)
++    exc_code = ILL_ILLOPC;
++  else
++    {
++      exc_code = SEGV_MAPERR;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      if (__pmp_mmap_holds ((const void *) exc_addr, 1))
++	exc_code = SEGV_ACCERR;
++#endif
++    }
++  exc_signo = signo;
++  __unixlib_raise_signal (0, signo);
++  exc_signo = 0;
++}
++
+ /* Given an address to the approximate start of a function, try
+    to obtain an embedded function name.  */
+ static const char *
+@@ -122,21 +263,17 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
    /* Perform an address validation on the user supplied handler address.
       We select a reasonable range of 16 instructions.  */
  
@@ -12279,7 +12477,7 @@ index cb0fc62..96311cd 100644
      {
  #ifdef DEBUG
        debug_printf ("-- sigsetup: handler %08x points to an invalid address\n",
-@@ -310,16 +311,16 @@ __write_backtrace_thread (const unsigned int *fp)
+@@ -310,16 +447,16 @@ __write_backtrace_thread (const unsigned int *fp)
        const unsigned int * const lr = (unsigned int *)fp[LR_OFFSET];
        fprintf (stderr, "  (%8x) lr: %8x",
  	       (unsigned int)fp, (unsigned int)lr);
@@ -12300,7 +12498,7 @@ index cb0fc62..96311cd 100644
  	fputc('\n', stderr);
  #else
        /* Retrieve PC counter.
-@@ -458,6 +459,24 @@ __write_backtrace (int signo)
+@@ -458,6 +595,27 @@ __write_backtrace (int signo)
  	  fprintf(stderr, abort_msg[0], abort_error_code);
        }
    }
@@ -12315,6 +12513,9 @@ index cb0fc62..96311cd 100644
 +      && __ul_global.pthread_callevery_rma != NULL)
 +    {
 +      const int *r = __ul_global.pthread_callevery_rma->callback_regs;
++      /* (P87) A fault RISC OS reported as an error: its own registers.  */
++      if (exc_signo == signo)
++	r = (const int *) exc_regs;
 +      fputs ("Registers saved at the fault (not meaningful if the program "
 +	     "raised the signal itself):\n", stderr);
 +      for (int reg = 0; reg < 16; reg++)
@@ -12325,7 +12526,26 @@ index cb0fc62..96311cd 100644
  #endif
  
  #ifndef __SOFTFP__
-@@ -706,11 +725,53 @@ death:
+@@ -524,9 +682,16 @@ __write_backtrace (int signo)
+ static void __attribute__ ((noreturn))
+ __signal_restart (struct sigcontext *ctx)
+ {
+-  __asm__ volatile ("LDMIA %[base], {r0-r15}\n\t"
++  /* 2026 (P87): the condition flags from arm_cpsr too, and a Thumb pc
++     marked as such (an LDM to pc changes state on bit 0).  */
++  if (ctx->arm_cpsr & 0x20)
++    ctx->arm_pc |= 1;
++  register struct sigcontext *base __asm__ ("r1") = ctx;
++  __asm__ volatile ("LDR r0, [r1, #64]\n\t"
++		    "MSR APSR_nzcvq, r0\n\t"
++		    "LDMIA r1, {r0-r15}\n\t"
+ 		    : /* No Outputs */
+-		    : [base] "r" (ctx));
++		    : "r" (base));
+   abort (); /* Never reached.  */
+ }
+ 
+@@ -706,11 +871,56 @@ death:
  	    __os_swi (Wimp_CommandWindow, regs);
  	  }
  
@@ -12333,7 +12553,9 @@ index cb0fc62..96311cd 100644
 +	/* 2026 (O2, from riscos-unixlib-web W13): SIGEMT (a serious RISC OS error: a hardware exception
 +	   such as an abort RISC OS reported as an error) and SIGFPE say
 +	   which error too; its text gives the faulting address.  */
-+	if ((signo == SIGOSERROR || signo == SIGEMT || signo == SIGFPE)
++	if ((signo == SIGOSERROR || signo == SIGEMT || signo == SIGFPE
++	     || ((signo == SIGSEGV || signo == SIGILL)	/* (P87) */
++		 && (__ul_errbuf.errnum & 0x80000000u)))
 +	    && __pthread_running_thread->errbuf_valid)
  	  fprintf(stderr, "\nError 0x%x: %s\n  pc: %x\n",
  			  __ul_errbuf.errnum, __ul_errbuf.errmess,
@@ -12343,7 +12565,8 @@ index cb0fc62..96311cd 100644
 +	   error (an abort, an undefined instruction...), the registers at
 +	   the exception, from RISC OS's exception dump area
 +	   (OS_ChangeEnvironment 13, PRM 1-317).  */
-+	if (signo == SIGEMT && __pthread_running_thread->errbuf_valid
++	if ((signo == SIGEMT || signo == SIGSEGV || signo == SIGILL)
++	    && __pthread_running_thread->errbuf_valid
 +	    && (__ul_errbuf.errnum & 0x80000000u))
 +	  {
 +	    int regs[10] = { 13, 0, 0, 0 };
@@ -12380,7 +12603,7 @@ index cb0fc62..96311cd 100644
  	if (act == term)
  	  write_termination (signo);
  	else if (act == core)
-@@ -723,7 +784,7 @@ death:
+@@ -723,7 +933,7 @@ death:
  	  }
  
  	/* Die, returning information about how we died.  */
@@ -12389,7 +12612,89 @@ index cb0fc62..96311cd 100644
  	/* Never reached.  */
  	break;
        }
-@@ -827,6 +888,13 @@ post_pending:
+@@ -744,23 +954,61 @@ death:
+ 	int flags = ss->actions[signo].sa_flags;
+ 	/* Re-instate the default signal handler.  We do this before executing
+ 	   the signal handler because a new handler might be setup whilst
+-	   executing the signal handler.  */
+-	ss->actions[signo].sa_handler = SIG_DFL;
+-	ss->actions[signo].sa_flags = SA_RESTART;
+-	sigemptyset (&ss->actions[signo].sa_mask);
++	   executing the signal handler.  2026 (P88, the OpenJDK port): only
++	   with SA_RESETHAND (signal () and sigvec () ask for it, so they
++	   behave as before), as POSIX says; a handler set with sigaction
++	   stays.  A JVM takes thousands of SIGSEGVs a run.  */
++	if (flags & SA_RESETHAND)
++	  {
++	    ss->actions[signo].sa_handler = SIG_DFL;
++	    ss->actions[signo].sa_flags = SA_RESTART;
++	    sigemptyset (&ss->actions[signo].sa_mask);
++	  }
+ 
+ 	memset (&ss->ucontext, 0, sizeof (struct sigcontext));
+-	if (__signal_have_saved_regs (signo))
++	int have_regs = 0, code = 0;
++	if (exc_signo == signo)
++	  {
++	    /* (P87) A hardware exception RISC OS reported as an error.  */
++	    memcpy (&ss->ucontext.arm_r0, exc_regs, 4 * 17);
++	    ss->ucontext.fault_address = exc_addr;
++	    code = exc_code;
++	    exc_signo = 0;
++	    have_regs = 1;
++	  }
++	else if (__signal_have_saved_regs (signo))
+ 	  {
+ 	    /* For those signals that support it, copy the registers from the save
+ 	       block.  */
+ 	    memcpy (&ss->ucontext.arm_r0, __ul_global.pthread_callevery_rma->callback_regs, 4 * 17); /* r0-r15 + cpsr */
++	    /* 2026 (P87): for an undefined instruction the handler saved the
++	       address after it (lr in UND mode): the instruction's own
++	       address, as Linux gives it.  */
++	    if (signo == SIGILL)
++	      ss->ucontext.arm_pc -= (ss->ucontext.arm_cpsr & 0x20) ? 2 : 4;
++	    /* Likewise an abort: the prefetch abort handler saved the
++	       address 4 after the instruction, the data abort handler (which
++	       marks its signal number with &10000) 8 after it, and the data
++	       address is decoded from the instruction.  */
++	    int data_abort = signo == SIGSEGV
++	      && (__ul_global.pthread_callevery_rma->callback_a1 & 0x10000);
++	    if (signo == SIGSEGV)
++	      ss->ucontext.arm_pc -= data_abort ? 8 : 4;
+ 	    ss->ucontext.fault_address = ss->ucontext.arm_pc;
++	    if (data_abort && !(ss->ucontext.arm_cpsr & 0x20))
++	      ss->ucontext.fault_address
++		= exc_data_address ((const unsigned int *) &ss->ucontext.arm_r0,
++				    *(const unsigned int *) ss->ucontext.arm_pc);
++	    code = signo == SIGILL ? ILL_ILLOPC
++		   : signo == SIGSEGV ? SEGV_MAPERR : 0;
++	    have_regs = 1;
+ 	  }
++	const unsigned long orig_pc = ss->ucontext.arm_pc;
+ 
+ 	/* Set up the siginfo structure.  */
+ 	memset (&ss->siginfo, 0, sizeof (siginfo_t));
+ 	ss->siginfo.si_signo = signo;
++	ss->siginfo.si_code = code;
+ 	ss->siginfo.si_pid = sulproc->pid;
+ 	ss->siginfo.si_addr = (void *)ss->ucontext.fault_address;
+ 
+@@ -782,9 +1030,12 @@ death:
+ 
+ 	/* If the signal handler changed the PC of the saved registers, then
+ 	   restore all registers and pass control to the new location. */
+-	if (__signal_have_saved_regs (signo) &&
+-	    ss->ucontext.arm_pc != ss->ucontext.fault_address)
++	if (have_regs && ss->ucontext.arm_pc != orig_pc)
+ 	  {
++	    /* 2026 (P87): no longer handling a signal either: the next one
++	       (a JVM's next null check) would only have been marked
++	       pending.  */
++	    ss->currently_handling = 0;
+ 	    gbl->executing_signalhandler = 0;
+ 	    if (gbl->pthread_system_running)
+ 	      __pthread_enable_ints();
+@@ -827,6 +1078,13 @@ post_pending:
  void
  __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
  {
@@ -12403,13 +12708,50 @@ index cb0fc62..96311cd 100644
    PTHREAD_UNSAFE
  
  #ifdef DEBUG
-@@ -903,5 +971,5 @@ error:
+@@ -903,5 +1161,5 @@ error:
    __os_print (err);
    __os_print ("  Exiting.");
    __os_nl ();
 -  _exit (W_EXITCODE (0, signo));
 +  __exit_status (W_EXITCODE (0, signo));	/* 2026: was _exit */
  }
+diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/signal.c b/gcc4/recipe/files/gcc/libunixlib/signal/signal.c
+index edc8126..f2983cf 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/signal/signal.c
++++ b/gcc4/recipe/files/gcc/libunixlib/signal/signal.c
+@@ -26,7 +26,9 @@ signal (int sig, sighandler_t handler)
+   if (sigemptyset (&act.sa_mask) < 0)
+     return SIG_ERR;
+ 
+-  act.sa_flags = 0;		/* sigismember (&_sigintr, sig) ? 0 : SA_RESTART; */
++  /* 2026 (P88): the handler is reset when the signal comes, as it
++     always was here (sigaction now keeps it unless asked).  */
++  act.sa_flags = SA_RESETHAND;	/* sigismember (&_sigintr, sig) ? 0 : SA_RESTART; */
+   if (sigaction (sig, &act, &oact) < 0)
+     return SIG_ERR;
+ 
+diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/sigvec.c b/gcc4/recipe/files/gcc/libunixlib/signal/sigvec.c
+index 55e2963..82e1084 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/signal/sigvec.c
++++ b/gcc4/recipe/files/gcc/libunixlib/signal/sigvec.c
+@@ -71,7 +71,7 @@ sigvec (int sig, const struct sigvec *vec, struct sigvec *ovec)
+ 	  n->sa_handler = vec->sv_handler;
+ 	  if (convert_mask (&n->sa_mask, vec->sv_mask) < 0)
+ 	    return -1;
+-	  n->sa_flags = 0;
++	  n->sa_flags = SA_RESETHAND;	/* 2026 (P88): as before */
+ 
+ 	  if (vec->sv_flags & SV_ONSTACK)
+ 	    {
+@@ -89,6 +89,8 @@ sigvec (int sig, const struct sigvec *vec, struct sigvec *ovec)
+       struct sigaction wrapper;
+ 
+       wrapper.sa_handler = wrapper_handler;
++      wrapper.sa_flags = SA_RESETHAND;	/* 2026 (P88): was not set */
++      sigemptyset (&wrapper.sa_mask);
+       wrapped_handlers[sig] = vec->sv_handler;
+       if (convert_mask (&wrapped_masks[sig], vec->sv_mask) < 0)
+ 	return -1;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/sleep.c b/gcc4/recipe/files/gcc/libunixlib/signal/sleep.c
 index d9221ef..6c80c06 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/sleep.c
