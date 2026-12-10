@@ -103,6 +103,9 @@
                and carried on there; faultnest's nesting and siglongjmp too.
      statvfs   (P93) statvfs/fstatvfs/statfs of a scrap directory, and
                fdopendir on it (it then owns the fd).
+     spawn     (P96) posix_spawn of this program ("spawnchild": a line
+               to stdout, exit 42) with its stdout opened on a file by a
+               file action; posix_spawnp of a missing program (127).
      todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
                microsecond: many values, never backwards, near time ().
      hiddensfx (P85) ".h" is a hidden file (RISC OS /h), not a suffix.
@@ -2912,6 +2915,87 @@ statvfs_mode (void)
   return bad;
 }
 
+
+/* (P96) posix_spawn: this program spawns itself as "spawnchild", which
+   writes a line to its stdout and ends with 42; a file action opens a
+   scrap file as the child's stdout.  Then a program that doesn't exist
+   (status 127), and the attribute/file-action calls.  */
+#include <spawn.h>
+static const char *sp_self;
+
+static int
+spawnchild_mode (void)
+{
+  printf ("spawn child: hello from pid %d\n", (int) getpid ());
+  fflush (stdout);
+  return 42;
+}
+
+static int
+spawn_mode (void)
+{
+  int bad = 0;
+  const char *out = "/<Wimp$ScrapDir>/ulspawn";
+  remove (out);
+  posix_spawn_file_actions_t fa;
+  posix_spawnattr_t at;
+  posix_spawn_file_actions_init (&fa);
+  posix_spawnattr_init (&at);
+  if (posix_spawn_file_actions_addopen (&fa, 1, out,
+					O_WRONLY | O_CREAT | O_TRUNC, 0644)
+      || posix_spawn_file_actions_addclose (&fa, 99)
+      || posix_spawn_file_actions_adddup2 (&fa, -1, 2) != EBADF)
+    printf ("WRONG: file actions\n"), bad++;
+  sigset_t s;
+  sigemptyset (&s);
+  sigaddset (&s, SIGUSR1);
+  posix_spawnattr_setsigdefault (&at, &s);
+  short fl;
+  if (posix_spawnattr_setflags (&at, POSIX_SPAWN_SETSIGDEF)
+      || posix_spawnattr_getflags (&at, &fl) || fl != POSIX_SPAWN_SETSIGDEF
+      || posix_spawnattr_setflags (&at, 0x4000) != EINVAL)
+    printf ("WRONG: attribute flags\n"), bad++;
+
+  char *argv[] = { (char *) sp_self, (char *) "spawnchild", NULL };
+  pid_t pid = -1;
+  int r = posix_spawn (&pid, sp_self, &fa, &at, argv, NULL);
+  int st = -1;
+  pid_t w = r == 0 ? waitpid (pid, &st, 0) : -1;
+  printf ("spawn: posix_spawn %d, pid %d, waitpid %d, status %d (exit %d)\n",
+	  r, (int) pid, (int) w, st, WIFEXITED (st) ? WEXITSTATUS (st) : -1);
+  if (r != 0 || w != pid || !WIFEXITED (st) || WEXITSTATUS (st) != 42)
+    printf ("WRONG: the child\n"), bad++;
+  char line[80] = "";
+  FILE *f = fopen (out, "r");
+  if (f)
+    {
+      if (fgets (line, sizeof line, f) == NULL)
+	line[0] = 0;
+      fclose (f);
+    }
+  line[strcspn (line, "\n")] = 0;
+  printf ("spawn: the child's stdout went to the file: \"%s\"\n", line);
+  if (strncmp (line, "spawn child: hello", 18) != 0)
+    printf ("WRONG: the file action\n"), bad++;
+  /* This program's own stdout is still where it was.  */
+  printf ("spawn: this line is on the parent's stdout\n");
+
+  char *argv2[] = { (char *) "ulnosuchprog", NULL };
+  st = -1;
+  r = posix_spawnp (&pid, "ulnosuchprog", NULL, NULL, argv2, NULL);
+  w = r == 0 ? waitpid (pid, &st, 0) : -1;
+  printf ("spawn: a missing program: posix_spawnp %d, exit %d\n", r,
+	  r == 0 && WIFEXITED (st) ? WEXITSTATUS (st) : -1);
+  if (r == 0 && (!WIFEXITED (st) || WEXITSTATUS (st) != 127))
+    printf ("WRONG: a missing program\n"), bad++;
+
+  posix_spawn_file_actions_destroy (&fa);
+  posix_spawnattr_destroy (&at);
+  remove (out);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 static int
 hiddensfx_mode (void)
 {
@@ -3491,6 +3575,9 @@ int
 main (int argc, char **argv)
 {
   const char *mode = argc > 1 ? argv[1] : "";
+  sp_self = argv[0];
+  if (strcmp (mode, "spawnchild") == 0)
+    return spawnchild_mode ();
   if (mode[0] >= '0' && mode[0] <= '9')
     last_stage = atoi (mode);
   setvbuf (stdout, NULL, _IOLBF, 0);
@@ -3541,6 +3628,8 @@ main (int argc, char **argv)
     return workerfault_mode ();
   if (strcmp (mode, "statvfs") == 0)
     return statvfs_mode ();
+  if (strcmp (mode, "spawn") == 0)
+    return spawn_mode ();
   if (strcmp (mode, "workerresume") == 0)
     return workerresume_mode (0);
   if (strcmp (mode, "workerresume1") == 0)

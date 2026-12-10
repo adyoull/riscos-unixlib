@@ -1279,6 +1279,7 @@ unix_src = \
 	unix/ul_setenv.c \
 	unix/stat.c \
 	unix/stat64.c \
+	unix/spawn.c \
 	unix/statvfs.c \
 	unix/sync.c \
 	unix/sysconf.c \
@@ -1447,6 +1448,7 @@ libc_headers = \
 	setjmp.h \
 	sgtty.h \
 	signal.h \
+	spawn.h \
 	stdint.h \
 	stdio_ext.h \
 	stdio.h \
