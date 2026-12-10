@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc55 (2026-12-10, pre-release, tag v5.0.3.13-rc55)
+
+5.0.3.13-rc54 plus P86. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.
+
+- **A Unix folder named like a suffix (`c`, `h`, …) can be listed** (P86, Octave's gap 17). `readdir`/`opendir` of it gave nothing, and its parent listed its files as `x.txt.c`. A folder of C sources (`c.foo`) is listed as before.
+
 ## 5.0.3.13-rc54 (2026-12-10, pre-release, tag v5.0.3.13-rc54)
 
 5.0.3.13-rc53 plus P84 and P85. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.

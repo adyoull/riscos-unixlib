@@ -2838,6 +2838,26 @@ Worker threads already read it to the microsecond (P47).
 - **Host:** `tests/host/riscosify`, 4 new checks: `.h` gives `/h`, `dir/.c` gives `dir./c`, `x.h` gives `h.x`, and `.octaverc`. The old code fails the first two.
 - **Pi, `mwcruntest hiddensfx`** (new): `.h` is written and read back (it's the RISC OS `/h`), no `h` appears, and a file `h` can be made after it. rc53 fails all five checks.
 
+### P86. A directory called like a suffix is listed as itself unless it holds suffix files (`unix/dirent.c`) - commit `f1a6d50`
+
+**Problem.** Octave's gap 17, the part P83 left (10 Dec, build 58). Files could be written into a folder `c`, but `readdir ("c")`, `dir ("c")` and `glob ("c/*")` gave nothing, and listing the parent showed `x.txt.c` and `y.c` instead of `c`.
+- **The cause is UnixLib's suffix directories:** `foo.c` is `c.foo` on disc, so a directory named after a suffix is not a Unix directory. `opendir` of one always gave `ENOENT`, and `readdir` of its parent lists its files with the suffix added.
+- **The effect:** `unzip`/`untar` of an archive with a `c` folder wrote the files but couldn't list them, and `dir`/`ls`/`pkg` didn't see the folder.
+
+**Change.** `is_suffix_dir`: a directory named after a suffix is treated as a suffix directory only if it holds what one does: at least one entry, and only files whose names have no `/` (the Unix `.`; `foo.c` is `c.foo`, never `c.foo/x`). Otherwise it is an ordinary directory:
+- its parent lists it as `c`;
+- `opendir ("c")` opens it, and its entries are listed as usual (`x/txt` is `x.txt`).
+
+A folder of C sources (`c.foo`, `c.bar`) is listed exactly as before. It costs one directory enumeration of each suffix-named directory met while listing, and in `opendir` of one.
+
+**Still not the same as Unix:** a folder `c` that holds only files without a dot, such as `y` and `z`, is taken as a suffix directory (`y.c`, `z.c`), as before.
+
+**Verification.** `mwcruntest sfixdir` (Pi, twice):
+- `readdir ("run")` lists `c`, and `readdir ("run/c")` lists `partC.m`.
+- `src/foo.c` (on disc `src.c.foo`) still lists as `foo.c`.
+- rc54 lists `partC.m.c`, and nothing for `run/c`.
+- `hiddensfx` and `mwcruntest` pass as before.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
