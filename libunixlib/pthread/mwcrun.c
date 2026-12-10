@@ -51,6 +51,7 @@
 #include <internal/local.h>
 #include <kernel.h>
 #include <internal/identity.h>
+#include <ucontext.h>
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 
@@ -74,6 +75,8 @@
 #define MWC_Core0Wait    21	/* level 5 */
 #define MWC_ThreadSuspend 22	/* level 6 */
 #define MWC_ThreadResume 23	/* level 6 */
+#define MWC_SetFaultEntry 26	/* level 14 */
+#define MWC_ResumeContext 27	/* level 14, on the worker */
 
 #define FUTEX_WOKEN    0
 #define FUTEX_DIFFERED 1
@@ -1551,6 +1554,9 @@ __ul_mwc_join (pthread_t tojoin, void **status)
 	}
     }
   __atomic_thread_fence (__ATOMIC_ACQUIRE);
+  /* (P92) It ended after a fault handed to it: as a fault.  */
+  if (__atomic_load_n (&tojoin->mwc_fault_rec, __ATOMIC_ACQUIRE))
+    v = 5;
   trace ("join: ended", (unsigned) tojoin, v);
   if (status != NULL)
     *status = v == 3 ? tojoin->ret : (v == 4 ? PTHREAD_CANCELED : NULL);
@@ -1660,6 +1666,116 @@ fault_name (int kind)
     }
 }
 
+
+/* 2026 (P92, the OpenJDK port): MWC 0.45 (level 14) hands a fault of an
+   aux thread to the thread itself: it writes a fault block below the
+   thread's sp (+0 kind 1 undefined, 3 prefetch abort, 4 data abort; +4
+   FSR; +8 FAR; +12 pc; +16 r0-r15; +80 CPSR; +84 FPSCR; +88 D0-D31) and
+   goes on at __ul_mwc_fault_entry with r0 the block, r1 the handle, sp
+   the block.  The program's SIGSEGV (aborts) or SIGILL handler then runs
+   on that thread with the block as its context, as on core 0 (P87); if
+   it moved arm_pc, MWC_ResumeContext carries on there with the
+   registers it left.  Otherwise (no handler, SIG_IGN, blocked with
+   pthread_sigmask, more than 16 nested, or the pc not moved) the thread
+   records the fault and ends, and core 0 reports it and raises the
+   signal as before (handle_faults, P91).  A fault in the handler comes
+   back here with a new block below (nested).  */
+__asm__ (
+"	.text\n"
+"	.arm\n"
+"	.align	2\n"
+"	.global	__ul_mwc_fault_entry\n"
+"	.hidden	__ul_mwc_fault_entry\n"
+"	.type	__ul_mwc_fault_entry, %function\n"
+"__ul_mwc_fault_entry:\n"
+"	mov	fp, #0\n"
+"	mov	lr, #0\n"
+"	bl	__ul_mwc_worker_fault\n"
+"0:	b	0b\n"
+"	.size	__ul_mwc_fault_entry, . - __ul_mwc_fault_entry\n");
+
+#define FAULT_NEST_MAX 16
+
+static inline void
+mwc_resume_context (unsigned int *blk)
+{
+  register unsigned int *r0 __asm__ ("r0") = blk;
+  register int r12 __asm__ ("ip") = MWC_NUM (MWC_ResumeContext);
+  __asm__ volatile ("msr APSR_nzcvq, #0\n\tsvc 0x20071"
+		    : "+r" (r0), "+r" (r12)
+		    :
+		    : "r1", "r2", "r3", "cc", "memory", "lr");
+}
+
+static void __attribute__ ((noreturn))
+worker_fault_end (pthread_t self, const unsigned int *blk)
+{
+  if (self)
+    {
+      self->mwc_fault_kind = blk[0];
+      self->mwc_fault_fsr = blk[1];
+      self->mwc_fault_far = blk[2];
+      self->mwc_fault_pc = blk[3];
+      __atomic_store_n (&self->mwc_fault_rec, 1, __ATOMIC_RELEASE);
+      if (bkl.owner == (unsigned int) self)
+	bkl_release ();
+    }
+  fault_word = self ? self->mwc_handle : 1;
+  core0_signal ();
+  forward_nudge ();
+  mwc_thread_exit ();
+}
+
+extern int __pmp_mmap_holds (const void *addr, size_t len);
+
+void __attribute__ ((used, noreturn))
+__ul_mwc_worker_fault (unsigned int *blk, int handle)
+{
+  pthread_t self = aux_self ();
+  (void) handle;
+  int kind = blk[0];
+  int signo = kind == 1 ? SIGILL : SIGSEGV;
+  unsigned int pc = blk[3];
+  unsigned int addr = kind == 4 ? blk[2] : pc;
+  struct sigaction *act = &__u->sigstate.actions[signo];
+  __sighandler_t h = act->sa_handler;
+  if (self != NULL && self->mwc_fault_depth < FAULT_NEST_MAX
+      && h != SIG_DFL && h != SIG_IGN && h != SIG_ERR
+      && !sigismember (&self->blocked, signo))
+    {
+      if (act->sa_flags & SA_RESETHAND)
+	{
+	  act->sa_handler = SIG_DFL;
+	  act->sa_flags = SA_RESTART;
+	  sigemptyset (&act->sa_mask);
+	}
+      struct sigcontext uc;
+      siginfo_t si;
+      memset (&uc, 0, sizeof (uc));
+      memset (&si, 0, sizeof (si));
+      memcpy (&uc.arm_r0, blk + 4, 16 * 4);
+      uc.arm_cpsr = blk[20];
+      uc.fault_address = addr;
+      si.si_signo = signo;
+      si.si_code = signo == SIGILL ? ILL_ILLOPC
+		   : __pmp_mmap_holds ((const void *) addr, 1) ? SEGV_ACCERR
+		   : SEGV_MAPERR;
+      si.si_pid = __ul_global.sulproc->pid;
+      si.si_addr = (void *) addr;
+      self->mwc_fault_depth++;
+      ((void (*) (int, siginfo_t *, void *)) h) (signo, &si, &uc);
+      self->mwc_fault_depth--;
+      if (uc.arm_pc != pc)
+	{
+	  memcpy (blk + 4, &uc.arm_r0, 16 * 4);
+	  blk[20] = uc.arm_cpsr;
+	  mwc_resume_context (blk);
+	  /* Only if MWC couldn't: end as before.  */
+	}
+    }
+  worker_fault_end (self, blk);
+}
+
 /* Faulted aux threads: say which, then raise the signal for the first on
    this (core-0) thread; by default that ends the program.  */
 static void
@@ -1674,10 +1790,18 @@ handle_faults (void)
   for (pthread_t t = aux_list; t; t = t->mwc_next)
     {
       int state, kind, fsr, far, pc;
-      if (t->mwc_handle == 0 || t->mwc_exited == 2
-	  || _swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0) | _OUTR(2,5),
-		    t->mwc_handle, &state, &kind, &fsr, &far, &pc) != NULL
-	  || state != 5)
+      if (t->mwc_handle == 0 || t->mwc_exited == 2)
+	continue;
+      if (__atomic_load_n (&t->mwc_fault_rec, __ATOMIC_ACQUIRE))
+	{
+	  /* (P92) It had its fault handed to it, and is ending: its own
+	     record (it may not have ended yet).  */
+	  kind = t->mwc_fault_kind, fsr = t->mwc_fault_fsr;
+	  far = t->mwc_fault_far, pc = t->mwc_fault_pc;
+	}
+      else if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0) | _OUTR(2,5),
+		      t->mwc_handle, &state, &kind, &fsr, &far, &pc) != NULL
+	       || state != 5)
 	continue;
       t->mwc_exited = 2;	/* reported once */
       if (t->joined != NULL && !t->joined->mwc_aux)
@@ -1896,6 +2020,12 @@ __ul_mwc_activate (void)
 
   trace ("idle made; SetFaultWord", (unsigned) rt.idle, (unsigned) &fault_word);
   (void) _swix (MWC_SWI (MWC_SetFaultWord), _IN(0), &fault_word);
+  /* 2026 (P92): MWC 0.45 (level 14) hands an aux thread's fault to the
+     thread itself (__ul_mwc_fault_entry), so its signal handler can run
+     there and carry on.  */
+  if (__ul_mwc.level >= 14)
+    (void) _swix (MWC_SWI (MWC_SetFaultEntry), _IN(0),
+		  (unsigned int) __ul_mwc_fault_entry);
 
   /* No heap trimming while aux threads exist (agreed with MWC).  */
   __pthread_disable_ints ();

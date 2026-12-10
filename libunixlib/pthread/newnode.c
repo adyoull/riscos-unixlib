@@ -85,6 +85,11 @@ __pthread_new_node (pthread_t node)
   node->upcall_until = 0;
   node->mwc_ctx = NULL;
   node->mwc_tcache = NULL;
+  /* 2026 (P92).  */
+  node->mwc_fault_depth = 0;
+  node->mwc_fault_kind = 0;
+  node->mwc_fault_fsr = node->mwc_fault_far = node->mwc_fault_pc = 0;
+  node->mwc_fault_rec = 0;
   node->cleanupfns = NULL;
   node->state = STATE_RUNNING;
   /* 2026: these were left uninitialised, so pthread_getschedparam

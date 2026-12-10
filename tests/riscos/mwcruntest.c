@@ -97,6 +97,9 @@
      workerfault (P90, P91) uname on an aux thread; a udf and a PROT_NONE
                load on aux threads: core 0's handler gets their pc, address
                and si_code (the threads end; moving arm_pc does nothing).
+     workerresume (P92) with MWC level 14: faultresume's faults (and a
+               load from &FFFFFFFC) on an aux thread, 10,000 each, handled
+               and carried on there; faultnest's nesting and siglongjmp too.
      todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
                microsecond: many values, never backwards, near time ().
      hiddensfx (P85) ".h" is a hidden file (RISC OS /h), not a suffix.
@@ -3270,6 +3273,103 @@ workerfault_mode (void)
   return bad;
 }
 
+/* (P92) MWC 0.45 (level 14): an aux thread's fault is handed to the
+   thread, its handler runs there and it carries on.  OpenJDK's test:
+   faultresume's loads (a PROT_NONE page, &FFFFFFFC as the JVM's null
+   check), udf and a jump into the page, 10,000 each, on an aux thread;
+   then faultnest's nesting (3 levels) and siglongjmp out of the inner
+   handler, there too.  Needs MWC level 14 (else it says so and
+   passes).  */
+extern int __ul_mwc_aux_self (void);
+static volatile int wr_ok[6], wr_core;
+
+static void *
+wr_thread (void *arg)
+{
+  (void) arg;
+  int ok = 0;
+  fr_want_pc = (unsigned long) fr_ldr_insn;
+  fr_want_addr = (unsigned long) fr_page + 8;
+  for (int i = 0; i < 10000; i++)
+    ok += fr_load (fr_page) == 42;
+  wr_ok[0] = ok, ok = 0;
+  fr_want_addr = 0xFFFFFFFC;
+  for (int i = 0; i < 10000; i++)
+    ok += fr_load ((void *) 0xFFFFFFF4) == 42;
+  wr_ok[1] = ok, ok = 0;
+  fr_want_pc = (unsigned long) fr_udf_insn;
+  for (int i = 0; i < 10000; i++)
+    ok += fr_udf () == 7;
+  wr_ok[2] = ok, ok = 0;
+  int (*jump) (void) = (int (*) (void)) fr_page;
+  for (int i = 0; i < 10000; i++)
+    ok += jump () == 5;
+  wr_ok[3] = ok, ok = 0;
+  /* faultnest's handler: 3 levels, then siglongjmp.  */
+  struct sigaction sa;
+  memset (&sa, 0, sizeof sa);
+  sa.sa_sigaction = fn_handler;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction (SIGSEGV, &sa, NULL);
+  fn_mode = 0, fn_want = 3;
+  for (int i = 0; i < 1000; i++)
+    ok += fr_load (fr_page) == 101 && fn_depth == 0;
+  wr_ok[4] = ok, ok = 0;
+  fn_mode = 1;
+  for (int i = 0; i < 1000; i++)
+    ok += fr_load (fr_page) == 101 && fn_depth == 0;
+  wr_ok[5] = ok;
+  wr_core = __ul_mwc_aux_self ();
+  return NULL;
+}
+
+static int
+workerresume_mode (void)
+{
+  int bad = 0;
+  if (!mwc || __ul_mwc.level < 14)
+    {
+      printf ("workerresume: needs MWC level 14 (this is %u)\nPASS\n",
+	      mwc ? __ul_mwc.level : 0);
+      return 0;
+    }
+  struct sigaction sa;
+  memset (&sa, 0, sizeof sa);
+  sa.sa_sigaction = fr_handler;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction (SIGSEGV, &sa, NULL);
+  sigaction (SIGILL, &sa, NULL);
+  fr_page = mmap (NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  pthread_t t;
+  long long t0 = now_ns ();
+  make (&t, wr_thread, NULL);
+  void *r;
+  pthread_join (t, &r);
+  long long t1 = now_ns ();
+  static const char *const what[6] = {
+    "PROT_NONE load", "load from &FFFFFFFC", "udf", "jump into the page",
+    "3 levels nested (x1000)", "siglongjmp from the inner handler (x1000)" };
+  for (int i = 0; i < 6; i++)
+    {
+      int want = i < 4 ? 10000 : 1000;
+      printf ("workerresume: %s: %d of %d carried on right\n", what[i],
+	      wr_ok[i], want);
+      if (wr_ok[i] != want)
+	bad++;
+    }
+  printf ("workerresume: on an aux thread %s; %d handler calls (faultresume's"
+	  " %d, faultnest's %d), %d and %d wrong; %lld ms in all\n",
+	  wr_core ? "yes" : "NO", fr_count + fn_calls, fr_count, fn_calls,
+	  fr_bad, fn_bad, (t1 - t0) / 1000000);
+  if (!wr_core || fr_bad || fn_bad || fr_count != 40000 || fn_calls != 5000)
+    bad++;
+  munmap (fr_page, 4096);
+  signal (SIGSEGV, SIG_DFL);
+  signal (SIGILL, SIG_DFL);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -3322,6 +3422,8 @@ main (int argc, char **argv)
     return faultnest_mode (1);
   if (strcmp (mode, "workerfault") == 0)
     return workerfault_mode ();
+  if (strcmp (mode, "workerresume") == 0)
+    return workerresume_mode ();
   if (strcmp (mode, "hiddensfx") == 0)
     return hiddensfx_mode ();
   if (strcmp (mode, "closename") == 0 && argc > 2)

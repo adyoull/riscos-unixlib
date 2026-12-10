@@ -200,9 +200,15 @@ __ul_exception_from_error (unsigned int errnum)
 	exc_code = SEGV_ACCERR;
 #endif
     }
+  /* (P92) A fault in the handler of an aux thread's fault (P91, on this
+     core) is this core's own: nested as P89, carried on from.  */
+  const int was_worker = exc_worker;
+  const int was_signo = exc_signo;
+  exc_worker = 0;
   exc_signo = signo;
   __unixlib_raise_signal (0, signo);
-  exc_signo = 0;
+  exc_signo = was_signo;
+  exc_worker = was_worker;
 }
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)

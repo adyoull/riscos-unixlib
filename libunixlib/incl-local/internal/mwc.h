@@ -160,6 +160,8 @@ extern int __ul_mwc_aux_self (void);
 /* 2026 (P91): signal/post.c; raise SIGNO for an aux thread's fault.  */
 extern void __ul_exception_from_worker (int signo, unsigned int pc,
 					unsigned int far, int kind);
+/* 2026 (P92): MWC level 14's fault entry (pthread/mwcrun.c).  */
+extern void __ul_mwc_fault_entry (void) __attribute__ ((visibility ("hidden")));
 /* 2026 (P77): let go of the big lock around a forwarded SWI when the
    caller's own __pthread_disable_ints is the only hold (1 if let go);
    and take it back.  */

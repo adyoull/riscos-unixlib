@@ -167,6 +167,16 @@ struct __pthread_thread
      (stdlib/alloc.c), or NULL.  Only the thread itself uses it; given
      back to the heap when the thread's node is freed.  At the end.  */
   struct __ul_tcache *mwc_tcache;
+
+  /* 2026 (P92): a fault of this aux thread handed back to it by MWC
+     (level 14): how many of its signal handlers for faults are running
+     on it (nested), and, when it ends because of one, the fault
+     (MWC's kind, FSR, FAR, pc) for core 0's report (mwc_fault_rec set
+     last).  At the end: nothing in assembler refers to them.  */
+  int mwc_fault_depth;
+  int mwc_fault_kind;
+  unsigned int mwc_fault_fsr, mwc_fault_far, mwc_fault_pc;
+  volatile int mwc_fault_rec;
 };
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */
