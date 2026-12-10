@@ -627,7 +627,7 @@ netlib_src += \
 	netlib/connect.c \
 	netlib/getpeernam.c \
 	netlib/getsocknam.c \
-	netlib/getifaddrs.c \
+	netlib/getifaddrs.c netlib/if_index.c \
 	netlib/getsockopt.c \
 	netlib/get_ro_socket.c \
 	netlib/h_errno.c \
@@ -1581,7 +1581,7 @@ unixlib_asm_deps = $(top_srcdir)/incl-local/internal/asm_dec.s \
 unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 $(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 
-libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 19:0:14 -Wl,--version-script -Wl,$(top_srcdir)/vscript
+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 20:0:15 -Wl,--version-script -Wl,$(top_srcdir)/vscript
 
 libm_la_SOURCES = libm-support/libm.c
 

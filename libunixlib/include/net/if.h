@@ -194,7 +194,8 @@ struct ifconf
 
 __BEGIN_DECLS
 
-#if 0
+/* 2026 (P101): in UnixLib now.  An index is the interface's place (1,
+   2, ...) in the Internet module's list.  */
 /* Convert an interface name to an index, and vice versa.  */
 extern unsigned int if_nametoindex (__const char *__ifname) __THROW;
 extern char *if_indextoname (unsigned int __ifindex, char *__ifname) __THROW;
@@ -204,7 +205,6 @@ extern struct if_nameindex *if_nameindex (void) __THROW;
 
 /* Free the data returned from if_nameindex.  */
 extern void if_freenameindex (struct if_nameindex *__ptr) __THROW;
-#endif
 
 __END_DECLS
 
