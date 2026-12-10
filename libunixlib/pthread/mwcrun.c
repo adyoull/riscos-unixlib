@@ -1688,6 +1688,8 @@ __asm__ (
 "	.hidden	__ul_mwc_fault_entry\n"
 "	.type	__ul_mwc_fault_entry, %function\n"
 "__ul_mwc_fault_entry:\n"
+"	ldr	r9, [r0, #52]\n"	/* the thread's own r9 and sl */
+"	ldr	sl, [r0, #56]\n"
 "	mov	fp, #0\n"
 "	mov	lr, #0\n"
 "	bl	__ul_mwc_worker_fault\n"

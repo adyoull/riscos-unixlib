@@ -3281,7 +3281,8 @@ workerfault_mode (void)
    handler, there too.  Needs MWC level 14 (else it says so and
    passes).  */
 extern int __ul_mwc_aux_self (void);
-static volatile int wr_ok[6], wr_core;
+static volatile int wr_ok[6], wr_core, wr_n = 10000, wr_one, wr_phase;
+#define WR(k) (wr_phase == 0 || wr_phase == (k))
 
 static void *
 wr_thread (void *arg)
@@ -3290,19 +3291,26 @@ wr_thread (void *arg)
   int ok = 0;
   fr_want_pc = (unsigned long) fr_ldr_insn;
   fr_want_addr = (unsigned long) fr_page + 8;
-  for (int i = 0; i < 10000; i++)
+  if (wr_one)
+    {
+      /* One fault only, for finding where it stops.  */
+      wr_ok[0] = fr_load (fr_page);
+      wr_core = __ul_mwc_aux_self ();
+      return NULL;
+    }
+  for (int i = 0; WR (1) && i < 10000; i++)
     ok += fr_load (fr_page) == 42;
   wr_ok[0] = ok, ok = 0;
   fr_want_addr = 0xFFFFFFFC;
-  for (int i = 0; i < 10000; i++)
+  for (int i = 0; WR (2) && i < 10000; i++)
     ok += fr_load ((void *) 0xFFFFFFF4) == 42;
   wr_ok[1] = ok, ok = 0;
   fr_want_pc = (unsigned long) fr_udf_insn;
-  for (int i = 0; i < 10000; i++)
+  for (int i = 0; WR (3) && i < 10000; i++)
     ok += fr_udf () == 7;
   wr_ok[2] = ok, ok = 0;
   int (*jump) (void) = (int (*) (void)) fr_page;
-  for (int i = 0; i < 10000; i++)
+  for (int i = 0; WR (4) && i < 10000; i++)
     ok += jump () == 5;
   wr_ok[3] = ok, ok = 0;
   /* faultnest's handler: 3 levels, then siglongjmp.  */
@@ -3312,11 +3320,11 @@ wr_thread (void *arg)
   sa.sa_flags = SA_SIGINFO;
   sigaction (SIGSEGV, &sa, NULL);
   fn_mode = 0, fn_want = 3;
-  for (int i = 0; i < 1000; i++)
+  for (int i = 0; WR (5) && i < 1000; i++)
     ok += fr_load (fr_page) == 101 && fn_depth == 0;
   wr_ok[4] = ok, ok = 0;
   fn_mode = 1;
-  for (int i = 0; i < 1000; i++)
+  for (int i = 0; WR (6) && i < 1000; i++)
     ok += fr_load (fr_page) == 101 && fn_depth == 0;
   wr_ok[5] = ok;
   wr_core = __ul_mwc_aux_self ();
@@ -3324,9 +3332,11 @@ wr_thread (void *arg)
 }
 
 static int
-workerresume_mode (void)
+workerresume_mode (int one)
 {
   int bad = 0;
+  wr_one = one;
+  setvbuf (stdout, NULL, _IONBF, 0);
   if (!mwc || __ul_mwc.level < 14)
     {
       printf ("workerresume: needs MWC level 14 (this is %u)\nPASS\n",
@@ -3341,16 +3351,29 @@ workerresume_mode (void)
   sigaction (SIGILL, &sa, NULL);
   fr_page = mmap (NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
   pthread_t t;
+  if (one)
+    printf ("workerresume1: one PROT_NONE load on an aux thread...\n");
   long long t0 = now_ns ();
   make (&t, wr_thread, NULL);
   void *r;
   pthread_join (t, &r);
   long long t1 = now_ns ();
+  if (one)
+    {
+      printf ("workerresume1: the load gave %d (want 42), on an aux thread %s,"
+	      " %d handler calls, %d wrong\n%s\n", wr_ok[0],
+	      wr_core ? "yes" : "NO", fr_count, fr_bad,
+	      wr_ok[0] == 42 && wr_core && fr_count == 1 && !fr_bad
+	      ? "PASS" : "FAIL");
+      return wr_ok[0] != 42;
+    }
   static const char *const what[6] = {
     "PROT_NONE load", "load from &FFFFFFFC", "udf", "jump into the page",
     "3 levels nested (x1000)", "siglongjmp from the inner handler (x1000)" };
   for (int i = 0; i < 6; i++)
     {
+      if (!WR (i + 1))
+	continue;
       int want = i < 4 ? 10000 : 1000;
       printf ("workerresume: %s: %d of %d carried on right\n", what[i],
 	      wr_ok[i], want);
@@ -3361,7 +3384,8 @@ workerresume_mode (void)
 	  " %d, faultnest's %d), %d and %d wrong; %lld ms in all\n",
 	  wr_core ? "yes" : "NO", fr_count + fn_calls, fr_count, fn_calls,
 	  fr_bad, fn_bad, (t1 - t0) / 1000000);
-  if (!wr_core || fr_bad || fn_bad || fr_count != 40000 || fn_calls != 5000)
+  if (!wr_core || fr_bad || fn_bad
+      || (wr_phase == 0 && (fr_count != 40000 || fn_calls != 5000)))
     bad++;
   munmap (fr_page, 4096);
   signal (SIGSEGV, SIG_DFL);
@@ -3423,7 +3447,15 @@ main (int argc, char **argv)
   if (strcmp (mode, "workerfault") == 0)
     return workerfault_mode ();
   if (strcmp (mode, "workerresume") == 0)
-    return workerresume_mode ();
+    return workerresume_mode (0);
+  if (strcmp (mode, "workerresume1") == 0)
+    return workerresume_mode (1);
+  if (strncmp (mode, "workerresume", 12) == 0 && mode[12] == '-')
+    {
+      /* workerresume-N: phase N (1-6) only.  */
+      wr_phase = atoi (mode + 13);
+      return workerresume_mode (0);
+    }
   if (strcmp (mode, "hiddensfx") == 0)
     return hiddensfx_mode ();
   if (strcmp (mode, "closename") == 0 && argc > 2)
