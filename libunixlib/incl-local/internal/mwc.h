@@ -88,6 +88,13 @@ extern void __ul_mwc_free_stack (pthread_t thread);
    threads mustn't be the first to touch them.  */
 extern int __ul_commit_stack (void *handle);
 
+/* 2026 (P100): a thread stack in UnixLib's own mmap area, if the program
+   asks (sys/mman-pmp.c): 1 made, 0 no memory, -1 not wanted (make the
+   usual one).  GUARD bytes of PROT_NONE below it.  And give it back: 1
+   if it was one.  */
+extern int __ul_own_stack (pthread_t thread, size_t guard);
+extern int __ul_own_stack_free (pthread_t thread);
+
 /* 2026 (P17): gate 5, aux threads running on the worker cores
    (pthread/mwcrun.c).  */
 

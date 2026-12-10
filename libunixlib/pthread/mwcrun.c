@@ -1422,7 +1422,11 @@ int
 __ul_mwc_start_thread (pthread_t thread)
 {
   pthread_t from_aux = aux_self ();
-  int made = __ul_mwc_new_stack (thread);
+  /* (P100) In UnixLib's mmap area if the program asks (the guard size
+     was put in own_stack_guard by pthread_create).  */
+  int made = __ul_own_stack (thread, thread->own_stack_guard);
+  if (made < 0)
+    made = __ul_mwc_new_stack (thread);
   if (made <= 0)
     return (made == 0 || from_aux) ? EAGAIN : -1;
 

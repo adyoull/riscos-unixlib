@@ -50,6 +50,15 @@ pthread_getattr_np(pthread_t thread,
      them (review).  */
   void *mstack = *(void *volatile *) &thread->mmap_stack;
   size_t mlen = *(volatile size_t *) &thread->mmap_len;
+  /* (P100) A stack in UnixLib's mmap area: as glibc reports one, the
+     range from the guard's start and the guard's size.  */
+  if (mstack != NULL && thread->own_stack)
+    {
+      attr->stackaddr = mstack;
+      attr->stacksize = mlen;
+      attr->guardsize = thread->own_stack_guard;
+      return 0;
+    }
   if (mstack != NULL && mlen > 0x1000)
     {
       attr->stackaddr = (char *) mstack + 0x1000;

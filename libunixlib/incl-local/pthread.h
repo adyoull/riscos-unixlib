@@ -188,6 +188,12 @@ struct __pthread_thread
      stores, as core 0 and other cores (MWC) both change it.  At the
      end: nothing in assembler refers to it.  */
   volatile int suspended;
+
+  /* 2026 (P100): mmap_stack is in UnixLib's own mmap area
+     (__unixlib_mmap_stacks), with own_stack_guard bytes of PROT_NONE at
+     its start (perhaps 0).  At the end.  */
+  int own_stack;
+  size_t own_stack_guard;
 };
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */

@@ -1260,3 +1260,64 @@ __pmp_mmap_exit (void)
     _swix (OS_Module, _INR (0, 2), 7, 0, pmp_handler);
   pmp_handler = NULL;
 }
+
+/* 2026 (P100): thread stacks in this area, for a program that asks with
+   `int __unixlib_mmap_stacks = 1;' (the OpenJDK port: HotSpot makes its
+   own guard zones in a thread's stack with mmap (MAP_FIXED) and
+   mprotect, which an ARMEABISupport stack can't take).  Read at every
+   pthread_create, so a program may change it as it goes.
+
+   The stack is the thread's size, rounded up to pages, committed whole
+   (as for a thread on another core: P16), with the guard asked for in
+   the attribute (glibc's default, a page, without one) below it,
+   PROT_NONE.  pthread_getattr_np reports it as glibc does: the range
+   from the guard's start, and the guard's size.
+   1 made; 0 no memory; -1 not asked for, or the area isn't there (the
+   caller makes the stack it would have made).  */
+extern int __unixlib_mmap_stacks __attribute__ ((weak));
+
+int
+__ul_own_stack (pthread_t thread, size_t guard)
+{
+  if (!&__unixlib_mmap_stacks || !__unixlib_mmap_stacks)
+    return -1;
+  size_t size = thread->stack_size;
+  if (size > 0x40000000u || guard > 0x40000000u)
+    return 0;
+  size = (size + PAGE - 1) & ~(size_t) (PAGE - 1);
+  guard = (guard + PAGE - 1) & ~(size_t) (PAGE - 1);
+  size_t len = size + guard;
+  void *p = __pmp_mmap (NULL, len, PROT_READ | PROT_WRITE,
+			MAP_PRIVATE | MAP_ANON);
+  if (p == (void *) -2)
+    return -1;
+  if (p == (void *) -1)
+    return 0;
+  int r;
+  if (guard != 0 && (!__pmp_mprotect (p, guard, PROT_NONE, &r) || r != 0))
+    {
+      (void) __pmp_munmap (p, len, &r);
+      return 0;
+    }
+  thread->mmap_stack = p;
+  thread->mmap_len = len;
+  thread->own_stack_guard = guard;
+  thread->own_stack = 1;
+  return 1;
+}
+
+/* 1 if THREAD's stack was one of these (and it is now given back).  */
+int
+__ul_own_stack_free (pthread_t thread)
+{
+  if (!thread->own_stack)
+    return 0;
+  int r;
+  if (thread->mmap_stack != NULL)
+    (void) __pmp_munmap (thread->mmap_stack, thread->mmap_len, &r);
+  thread->mmap_stack = NULL;
+  thread->mmap_len = 0;
+  thread->own_stack = 0;
+  thread->own_stack_guard = 0;
+  return 1;
+}

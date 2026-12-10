@@ -101,6 +101,8 @@ __pthread_new_node (pthread_t node)
   node->cancelpending = 0;
   node->detachstate = PTHREAD_CREATE_JOINABLE;
   node->suspended = 0;
+  node->own_stack = 0;		/* (P100) */
+  node->own_stack_guard = 0;
   node->fork_gone = 0;
   node->joined = NULL;
   node->ret = NULL;

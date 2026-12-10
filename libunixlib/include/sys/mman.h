@@ -37,6 +37,7 @@ __BEGIN_DECLS
 /* Mapping type (must choose one and only one of these).  */
 #define	MAP_FILE	0x0001	/* Mapped from a file or device.  */
 #define	MAP_ANON	0x0002	/* Allocated from anonymous virtual memory.  */
+#define	MAP_ANONYMOUS	MAP_ANON	/* 2026 (P100): the Linux name.  */
 #define	MAP_TYPE	0x000f	/* Mask for type field.  */
 
 /* Sharing types (must choose one and only one of these).  */

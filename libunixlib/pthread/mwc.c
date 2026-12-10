@@ -154,6 +154,8 @@ __ul_mwc_new_stack (pthread_t thread)
 void
 __ul_mwc_free_stack (pthread_t thread)
 {
+  if (__ul_own_stack_free (thread))	/* (P100) */
+    return;
   if (thread->mmap_stack != NULL)
     {
       (void) _swix (ARMEABISupport_MMapOp, _INR(0,2),

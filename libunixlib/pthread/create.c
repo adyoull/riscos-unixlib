@@ -73,6 +73,7 @@ create_aux (pthread_t *threadin, const pthread_attr_t *attr,
     return EAGAIN;
 
   thread->stack_size = attr ? attr->stacksize : PTHREAD_DEFAULT_MAX_STACK_SIZE;
+  thread->own_stack_guard = attr ? attr->guardsize : 0x1000;	/* (P100) */
   if (attr != NULL)
     thread->detachstate = attr->detachstate & PTHREAD_CREATE_DETACHED;
   thread->start_routine = start_routine;
@@ -176,7 +177,10 @@ create_core0 (pthread_t *threadin, const pthread_attr_t *attr,
      when it's made (mmap), so running out of memory gives EAGAIN here.
      If its guard page can't be made, an ordinary stack, committed below
      (P15).  */
-  int mmap_ok = mwc ? __ul_mwc_new_stack (thread) : -1;
+  /* (P100) Or one in UnixLib's mmap area, if the program asks.  */
+  int mmap_ok = __ul_own_stack (thread, attr ? attr->guardsize : 0x1000);
+  if (mmap_ok < 0 && mwc)
+    mmap_ok = __ul_mwc_new_stack (thread);
   if (mmap_ok < 0)
     thread->stack = __pthread_new_stack (thread);
 #else
