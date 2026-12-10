@@ -469,6 +469,20 @@ extern int __fork_pre (int isfork, void **sul_fork, pid_t *pid, void *sp);
 
 extern unsigned int __get_cpu_arch (void);
 
+/* 2026 (P81): where a forked or vforked child's exec tells its parent
+   which handle it redirected output to (sys/exec.c, sys/vfork.c).  In
+   the RMA: a fork child's writes to application space are lost.  */
+struct __ul_exec_redir
+{
+  int set;			/* 1 once the child's exec has filled it */
+  int handle;			/* the output handle given, -1: none */
+  int saved_in, saved_out;	/* the redirection it replaced */
+  int rewind;			/* gbl->rewindpipeoffset */
+  struct __ul_exec_redir *prev;	/* an outer fork's (a vfork child's fork) */
+  char path[1000];		/* the output file's name, or "" */
+};
+extern struct __ul_exec_redir *__ul_exec_redir;
+
 __END_DECLS
 
 #endif

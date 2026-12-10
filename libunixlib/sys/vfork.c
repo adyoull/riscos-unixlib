@@ -25,6 +25,9 @@
 /* (P80) sys/exec.c.  */
 extern int __ul_exec_out_handle;
 
+/* (P81) An outer fork's block, while a fork made none.  */
+static struct __ul_exec_redir *redir_aside;
+
 static int __saved_pthread_system_running;
 static const char *dde_prefix;
 
@@ -144,6 +147,28 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid, void *sp)
 #endif
 
   __env_riscos ();
+
+  /* 2026 (P81): a block in the RMA for the child's exec to say what it
+     redirected (sys/exec.c); freed in __fork_post's parent half.  If
+     there's no memory for it, the old way (right for vfork only).  */
+  {
+    struct __ul_exec_redir *blk;
+    if (_swix (OS_Module, _IN (0) | _IN (3) | _OUT (2), 6,
+	       sizeof (struct __ul_exec_redir), &blk) == NULL)
+      {
+	blk->set = 0;
+	blk->handle = -1;
+	blk->prev = __ul_exec_redir;
+	__ul_exec_redir = blk;
+      }
+    else
+      {
+	/* No block: none for this child (an outer one is kept aside,
+	   not reused or freed).  */
+	redir_aside = __ul_exec_redir;
+	__ul_exec_redir = NULL;
+      }
+  }
 
   *sul_fork = (void *)sulproc->sul_fork;
   *pid = sulproc->pid;
@@ -297,7 +322,23 @@ __fork_post (pid_t pid, int isfork)
 	 to point where we exec'ed the child so we can read its output.  */
       int prev_fh_in, prev_fh_out;
       const _kernel_oserror *err;
-      if ((err = SWI_OS_ChangeRedirection (gbl->changeredir0, gbl->changeredir1,
+      /* 2026 (P81): what the child's exec recorded.  After a vfork it is
+	 also in this program's variables; after a fork only in the RMA
+	 block (__ul_exec_redir): the child's writes to application space
+	 went when this one's was put back.  So a fork's parent never put
+	 its redirection back or patched the closed handle: the forked
+	 command that failed took the parent's stdout file with it
+	 (Octave's async system, 10 Dec).  */
+      struct __ul_exec_redir *r = __ul_exec_redir;
+      int use_r = r != NULL && r->set;
+      int saved_in = use_r ? r->saved_in : gbl->changeredir0;
+      int saved_out = use_r ? r->saved_out : gbl->changeredir1;
+      int rewind = use_r ? r->rewind : gbl->rewindpipeoffset;
+      const char *out_path = gbl->ul_out_pathname;
+      if (use_r)
+	out_path = r->path[0] ? r->path : NULL;
+      int closed = use_r ? r->handle : __ul_exec_out_handle;
+      if ((err = SWI_OS_ChangeRedirection (saved_in, saved_out,
 					   &prev_fh_in, &prev_fh_out)) == NULL)
 	{
 	  /* The following is a hack for non-RISC OS 6 kernels when we've
@@ -306,50 +347,56 @@ __fork_post (pid_t pid, int isfork)
 	     We're reopening and patching our underlying RISC OS file handle.
              Note we only do this for the out handle as for the in handle we
              don't know where in the stream we should seek.  */
-	  if (gbl->ul_out_pathname != NULL)
+	  if (out_path != NULL && prev_fh_out == 0)
 	    {
-	      if (prev_fh_out == 0)
+	      /* 2026 (P80, Octave's gap 24): the handle that was closed
+		 is the one the child's exec redirected output to: the
+		 child's fd 1.  That is often not the parent's fd 1: for
+		 popen (cmd, "r") it is the pipe.  Patching the parent's
+		 fd 1, as before, sent all its later output into the pipe
+		 file and left its own stdout file open for good (once a
+		 popen'd command failed: the kernel closes the handles on
+		 an error).  So every descriptor of the parent on the
+		 closed handle gets the new one, and no other.  */
+	      (void) SWI_OS_Find_Open (OSFIND_OPENUP, out_path, &prev_fh_out);
+	      if (prev_fh_out != 0)
 		{
-		  /* 2026 (P80, Octave's gap 24): the handle that was closed
-		     is the one the child's exec redirected output to: the
-		     child's fd 1.  That is often not the parent's fd 1: for
-		     popen (cmd, "r") it is the pipe.  Patching the parent's
-		     fd 1, as before, sent all its later output into the pipe
-		     file and left its own stdout file open for good (once a
-		     popen'd command failed: the kernel closes the handles on
-		     an error).  So every descriptor of the parent on the
-		     closed handle gets the new one, and no other.  */
-		  int closed = __ul_exec_out_handle;
-		  (void) SWI_OS_Find_Open (OSFIND_OPENUP, gbl->ul_out_pathname,
-					   &prev_fh_out);
-		  if (prev_fh_out != 0)
+		  struct __sul_process *sp = gbl->sulproc;
+		  for (unsigned int x = 0; x < sp->maxfd; x++)
 		    {
-		      struct __sul_process *sp = gbl->sulproc;
-		      for (unsigned int x = 0; x < sp->maxfd; x++)
-			{
-			  struct __unixlib_fd *fd = getfd (x);
-			  if (fd->devicehandle
-			      && (fd->devicehandle->type == DEV_RISCOS
-				  || fd->devicehandle->type == DEV_PIPE)
-			      && (int) fd->devicehandle->handle == closed)
-			    fd->devicehandle->handle = (void *) prev_fh_out;
-			}
-		      __fs_past_end_forget (prev_fh_out);
-		      __off_t extent;
-		      if (SWI_OS_Args_GetExtent (prev_fh_out, &extent) == NULL)
-			(void) SWI_OS_Args_SetFilePtr (prev_fh_out, extent);
+		      struct __unixlib_fd *fd = getfd (x);
+		      if (fd->devicehandle
+			  && (fd->devicehandle->type == DEV_RISCOS
+			      || fd->devicehandle->type == DEV_PIPE)
+			  && (int) fd->devicehandle->handle == closed)
+			fd->devicehandle->handle = (void *) prev_fh_out;
 		    }
+		  __fs_past_end_forget (prev_fh_out);
+		  __off_t extent;
+		  if (SWI_OS_Args_GetExtent (prev_fh_out, &extent) == NULL)
+		    (void) SWI_OS_Args_SetFilePtr (prev_fh_out, extent);
 		}
-	      free ((void *)gbl->ul_out_pathname);
-	      gbl->ul_out_pathname = NULL;
 	    }
-	  __ul_exec_out_handle = -1;
 
-	  if (gbl->rewindpipeoffset != -1)
-	    {
-	      (void) SWI_OS_Args_SetFilePtr (prev_fh_out, gbl->rewindpipeoffset);
-	      gbl->rewindpipeoffset = -1;
-	    }
+	  if (rewind != -1)
+	    (void) SWI_OS_Args_SetFilePtr (prev_fh_out, rewind);
+	}
+      if (gbl->ul_out_pathname != NULL)
+	{
+	  free ((void *)gbl->ul_out_pathname);
+	  gbl->ul_out_pathname = NULL;
+	}
+      __ul_exec_out_handle = -1;
+      gbl->rewindpipeoffset = -1;
+      if (r != NULL)
+	{
+	  __ul_exec_redir = r->prev;
+	  (void) _swix (OS_Module, _INR (0, 2), 7, 0, r);
+	}
+      else if (redir_aside != NULL)
+	{
+	  __ul_exec_redir = redir_aside;
+	  redir_aside = NULL;
 	}
 
       if (gbl->pthread_system_running)

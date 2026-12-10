@@ -83,6 +83,9 @@
      popenfail (P80) with stdout redirected (> file): popen and system of
                commands that don't exist, and one that does; the file
                must hold lines a to f and be closed afterwards.
+     popenfail2 (P81) as popenfail, with commands that redirect their own
+               output, and fork and vfork + exec of a program that
+               doesn't exist (/bin/sh): lines a to f, file closed.
      popenfork (P79) popen with a pthread_atfork prepare handler that joins
                an aux thread (OpenBLAS): no abort; write-mode pipes
                closed out of order.
@@ -126,6 +129,7 @@
 #include <sys/select.h>
 #include <sys/poll.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 
 /* incl-local/internal/mwc.h (keep in step) */
 struct __ul_mwc
@@ -2534,6 +2538,55 @@ closename_mode (const char *name)
   return 0;
 }
 
+/* (P81) Octave's gap 24, the case left: commands with their own
+   redirection, and fork (not vfork) + exec of a program that doesn't
+   exist (Octave's async system).  Run with stdout redirected; the file
+   must hold the lines a to f and be closed afterwards.  */
+static int
+popenfail2_mode (void)
+{
+  printf ("a\n");
+  fflush (stdout);
+  int st = system ("nosuchcmd96 1>/dev/null 2>&1");
+  printf ("b (system gave %d)\n", st);
+  fflush (stdout);
+  FILE *f = popen ("nosuchcmd95 1>/dev/null 2>&1", "r");
+  if (f)
+    pclose (f);
+  printf ("c\n");
+  fflush (stdout);
+  pid_t pid = vfork ();
+  if (pid == 0)
+    {
+      execl ("/bin/sh", "sh", "-c", "nosuchcmd94", (char *) NULL);
+      _exit (127);
+    }
+  if (pid > 0)
+    waitpid (pid, &st, 0);
+  printf ("d (vfork + exec of /bin/sh)\n");
+  fflush (stdout);
+  pid = fork ();
+  if (pid == 0)
+    {
+      execl ("/bin/sh", "sh", "-c", "nosuchcmd93", (char *) NULL);
+      _exit (127);
+    }
+  if (pid > 0)
+    waitpid (pid, &st, 0);
+  printf ("e (fork + exec of /bin/sh: pid %d)\n", (int) pid);
+  fflush (stdout);
+  pid = fork ();
+  if (pid == 0)
+    {
+      execl ("nosuchprog92", "nosuchprog92", (char *) NULL);
+      _exit (127);
+    }
+  if (pid > 0)
+    waitpid (pid, &st, 0);
+  printf ("f\nPASS if a to f are all here\n");
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2570,6 +2623,8 @@ main (int argc, char **argv)
     return popenfork_mode ();
   if (strcmp (mode, "popenfail") == 0)
     return popenfail_mode ();
+  if (strcmp (mode, "popenfail2") == 0)
+    return popenfail2_mode ();
   if (strcmp (mode, "closename") == 0 && argc > 2)
     return closename_mode (argv[2]);
   if (strcmp (mode, "profile") == 0 || strcmp (mode, "profcheck") == 0)

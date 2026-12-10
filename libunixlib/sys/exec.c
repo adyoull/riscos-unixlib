@@ -71,6 +71,13 @@ set_dde_cli (char *cli)
    read by the parent in __fork_post (sys/vfork.c).  */
 int __ul_exec_out_handle = -1;
 
+/* 2026 (P81): the same, and the file's name, in a block in the RMA that
+   __fork_pre makes for each fork or vfork (NULL otherwise).  A fork
+   child's writes to this program's memory are lost when its parent's
+   application space is put back (P80's variables, ul_out_pathname and
+   its heap block among them); the RMA is the same for both.  */
+struct __ul_exec_redir *__ul_exec_redir;
+
 /* Execute program `execname' and pass command line arguments `argv'
    and give it the environment `envp'.  */
 int
@@ -415,6 +422,24 @@ execve (const char *execname, char *const argv[], char *const envp[])
 	      || (err = SWI_OS_Args_SetFilePtr (handle, extent)) != NULL)
             return __ul_seterr (err, EOPSYS);
         }
+    }
+
+  /* 2026 (P81): what the parent needs after the child, where a fork's
+     parent can read it (the RMA, not this application space).  */
+  if (sulproc->ppid != 1 && __ul_exec_redir)
+    {
+      struct __ul_exec_redir *r = __ul_exec_redir;
+      r->handle = __ul_exec_out_handle;
+      r->saved_in = gbl->changeredir0;
+      r->saved_out = gbl->changeredir1;
+      r->rewind = gbl->rewindpipeoffset;
+      r->path[0] = '\0';
+      if (gbl->ul_out_pathname)
+	{
+	  strncpy (r->path, gbl->ul_out_pathname, sizeof (r->path) - 1);
+	  r->path[sizeof (r->path) - 1] = '\0';
+	}
+      r->set = 1;
     }
 
   /* From this point onwards we cannot return an error */
