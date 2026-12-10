@@ -80,6 +80,9 @@
      pmpmt     (P77) 4 aux threads map, fill, protect, MAP_FIXED over and
                unmap 300 blocks of 64 KB to 1 MB each, checking contents at
                every step (the big lock is let go of for the SWIs).
+     popenfail (P80) with stdout redirected (> file): popen and system of
+               commands that don't exist, and one that does; the file
+               must hold lines a to f and be closed afterwards.
      popenfork (P79) popen with a pthread_atfork prepare handler that joins
                an aux thread (OpenBLAS): no abort; write-mode pipes
                closed out of order.
@@ -2469,6 +2472,68 @@ popenfork_mode (void)
   return bad;
 }
 
+/* (P80) Octave's gap 24: run with stdout redirected by UnixLib
+   (mwcruntest popenfail > file 2>&1).  A popen'd command that fails made
+   the kernel close the pipe's handle; __fork_post then reopened it and
+   put it under the parent's fd 1, so the rest of the output went into
+   the pipe file and the stdout file stayed open after exit.  The file
+   must hold the lines a to f, and be closed (the Obey file Types it).  */
+static int
+popenfail_mode (void)
+{
+  char line[200];
+  printf ("a\n");
+  fflush (stdout);
+  FILE *f = popen ("nosuchcmd99 x", "r");
+  int n = 0;
+  while (f && fgets (line, sizeof (line), f))
+    n++;
+  if (f)
+    pclose (f);
+  printf ("b (the failing command gave %d lines)\n", n);
+  fflush (stdout);
+  f = popen ("Echo c", "r");
+  if (f && fgets (line, sizeof (line), f))
+    printf ("%s", line);
+  else
+    printf ("WRONG: no c\n");
+  if (f)
+    pclose (f);
+  printf ("d\n");
+  fflush (stdout);
+  int st = system ("nosuchcmd98");
+  printf ("e (system gave %d)\n", st);
+  f = popen ("nosuchcmd97", "r");
+  if (f)
+    pclose (f);
+  printf ("f\nPASS if a to f are all here\n");
+  return 0;
+}
+
+/* (P80) closename NAME: close any RISC OS file handle open on a file
+   whose canonical name ends with NAME (to tidy up after a library that
+   left one open).  */
+static int
+closename_mode (const char *name)
+{
+  int closed = 0;
+  for (int h = 1; h < 256; h++)
+    {
+      char buf[256];
+      if (_swix (OS_Args, _INR (0, 2) | _IN (5), 7, h, buf, sizeof (buf)))
+	continue;
+      size_t lb = strlen (buf), ln = strlen (name);
+      if (lb >= ln && !strcmp (buf + lb - ln, name))
+	{
+	  printf ("closename: handle %d is %s: closed\n", h, buf);
+	  _swix (OS_Find, _INR (0, 1), 0, h);
+	  closed++;
+	}
+    }
+  printf ("closename: %d closed\n", closed);
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2503,6 +2568,10 @@ main (int argc, char **argv)
     return pmprace_mode ();
   if (strcmp (mode, "popenfork") == 0)
     return popenfork_mode ();
+  if (strcmp (mode, "popenfail") == 0)
+    return popenfail_mode ();
+  if (strcmp (mode, "closename") == 0 && argc > 2)
+    return closename_mode (argv[2]);
   if (strcmp (mode, "profile") == 0 || strcmp (mode, "profcheck") == 0)
     return profile_mode (argc, argv);
   if (strcmp (mode, "auxabort") == 0 || strcmp (mode, "auxfault") == 0

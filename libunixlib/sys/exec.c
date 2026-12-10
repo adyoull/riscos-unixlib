@@ -66,6 +66,11 @@ set_dde_cli (char *cli)
   return 0;
 }
 
+/* 2026 (P80): the RISC OS handle a vfork child's exec gave
+   OS_ChangeRedirection for output (-1: none), next to ul_out_pathname;
+   read by the parent in __fork_post (sys/vfork.c).  */
+int __ul_exec_out_handle = -1;
+
 /* Execute program `execname' and pass command line arguments `argv'
    and give it the environment `envp'.  */
 int
@@ -386,6 +391,8 @@ execve (const char *execname, char *const argv[], char *const envp[])
 		     (int) getfd (1)->devicehandle->handle : -1;
       free ((void *)gbl->ul_out_pathname);
       gbl->ul_out_pathname = (fh_out != -1) ? __canonicalise_handle (fh_out) : NULL;
+      /* 2026 (P80): and which handle it was, for __fork_post.  */
+      __ul_exec_out_handle = fh_out;
 
       const _kernel_oserror *err;
       if ((err = SWI_OS_ChangeRedirection (fh_in, fh_out,

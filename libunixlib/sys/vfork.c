@@ -22,6 +22,9 @@
 #  include <sys/debug.h>
 #endif
 
+/* (P80) sys/exec.c.  */
+extern int __ul_exec_out_handle;
+
 static int __saved_pthread_system_running;
 static const char *dde_prefix;
 
@@ -307,20 +310,40 @@ __fork_post (pid_t pid, int isfork)
 	    {
 	      if (prev_fh_out == 0)
 		{
+		  /* 2026 (P80, Octave's gap 24): the handle that was closed
+		     is the one the child's exec redirected output to: the
+		     child's fd 1.  That is often not the parent's fd 1: for
+		     popen (cmd, "r") it is the pipe.  Patching the parent's
+		     fd 1, as before, sent all its later output into the pipe
+		     file and left its own stdout file open for good (once a
+		     popen'd command failed: the kernel closes the handles on
+		     an error).  So every descriptor of the parent on the
+		     closed handle gets the new one, and no other.  */
+		  int closed = __ul_exec_out_handle;
 		  (void) SWI_OS_Find_Open (OSFIND_OPENUP, gbl->ul_out_pathname,
 					   &prev_fh_out);
-		  /* FIXME: is getfd (1)->devicehandle valid ? I.e. no need for
-		     BADF (1) test ? */
-		  getfd (1)->devicehandle->handle = (void *) prev_fh_out;
-		  __fs_past_end_forget (prev_fh_out);
-		  __off_t extent;
-		  if (SWI_OS_Args_GetExtent (prev_fh_out, &extent) == NULL)
-		    (void) SWI_OS_Args_SetFilePtr (prev_fh_out, extent);
-
+		  if (prev_fh_out != 0)
+		    {
+		      struct __sul_process *sp = gbl->sulproc;
+		      for (unsigned int x = 0; x < sp->maxfd; x++)
+			{
+			  struct __unixlib_fd *fd = getfd (x);
+			  if (fd->devicehandle
+			      && (fd->devicehandle->type == DEV_RISCOS
+				  || fd->devicehandle->type == DEV_PIPE)
+			      && (int) fd->devicehandle->handle == closed)
+			    fd->devicehandle->handle = (void *) prev_fh_out;
+			}
+		      __fs_past_end_forget (prev_fh_out);
+		      __off_t extent;
+		      if (SWI_OS_Args_GetExtent (prev_fh_out, &extent) == NULL)
+			(void) SWI_OS_Args_SetFilePtr (prev_fh_out, extent);
+		    }
 		}
 	      free ((void *)gbl->ul_out_pathname);
 	      gbl->ul_out_pathname = NULL;
 	    }
+	  __ul_exec_out_handle = -1;
 
 	  if (gbl->rewindpipeoffset != -1)
 	    {
