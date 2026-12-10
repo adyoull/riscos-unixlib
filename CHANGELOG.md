@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc54 (2026-12-10, pre-release, tag v5.0.3.13-rc54)
+
+5.0.3.13-rc53 plus P84 and P85. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.
+
+- **`gettimeofday` and `clock_gettime (CLOCK_REALTIME)` give microseconds on core 0 too** (P84, Octave's gap 20). They moved in centiseconds there. They still never go back and stay within a centisecond of RISC OS's clock.
+- **Hidden files named like a suffix (`.h`, `.c`) work** (P85, Octave's gap 26). `fopen (".h", "w")` made a directory `h` and failed.
+
 ## 5.0.3.13-rc53 (2026-12-10, pre-release, tag v5.0.3.13-rc53)
 
 5.0.3.13-rc52 plus P82 and P83. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.

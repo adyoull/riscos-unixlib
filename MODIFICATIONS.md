@@ -2807,6 +2807,37 @@ Results:
 - **Host:** `tests/host/riscosify`, 6 new checks with fake objects: `run` a directory gives `run.c`; nothing there, `run` a file, or `run/c` existing gives `run/c`; `getopt/c` stays. The old code fails the first.
 - **Pi, `mwcruntest sfixdir`** (new): relative names in a scratch directory. `mkdir ("run/c")`, then write and read `run/c/partC.m` (at `run.c.partC/m`), a file `run/h`, and RISC OS `getopt/c` is still that file. **PASS twice.** Built against rc52: "can't write run/c/partC.m". Run in a TaskWindow this time, leaving no screen behind.
 
+### P84. `gettimeofday` and `CLOCK_REALTIME` to the microsecond on core 0 (`time/clk_gettime.c`, `time/gettod.c`) - commit `9129d58`
+
+**Problem.** Octave's gap 20, second half (10 Dec, after rc53). On core 0, and without MWC, the time of day is read with OS_Word 14, so it moved in centiseconds. 20,000 of Octave's `time ()` calls gave 28 values.
+- `tic`/`toc` of nothing read 0 a quarter of the time.
+- `speed` dropped too many sizes.
+- `rng ("shuffle")` twice within 10 ms gave the same seed.
+
+Worker threads already read it to the microsecond (P47).
+
+**Change.** `__ul_realtime_ns_fine`, used by `gettimeofday` and `clock_gettime (CLOCK_REALTIME)`:
+- RISC OS's clock still gives the centisecond, one OS_Word 14 as before.
+- Within it, the monotonic clock's movement since that centisecond was first seen is added, at most 9.999999 ms. The centisecond and its first sighting are kept with the switcher held off.
+- **So it never goes back:** a new centisecond starts at or after anything the last one gave. It is never more than a centisecond from RISC OS's time, and setting the clock is seen at once.
+- Without a fine monotonic clock it is the centisecond, as before.
+
+**Verification.** `mwcruntest todfine` (new, Pi, twice):
+- **rc54:** 20,000 `gettimeofday` on core 0 gave 17,465–17,842 changes, none backwards. 2,000 back-to-back `CLOCK_REALTIME` pairs gave 0 equal. It agrees with `time ()`.
+- **rc53:** 1–2 changes, and all 2,000 pairs equal.
+- **Cost:** 20,000 reads took 17–18 ms against 11 ms.
+- **Also as before:** `walltime` (workers), `clock0`, `cputime`.
+
+### P85. A hidden file named like a suffix isn't suffix-swapped (`common/riscosify.c`) - commit `e3ded03`
+
+**Problem.** Octave's gap 26 (10 Dec). `fopen (".h", "wt")` failed with `ENOENT`, and a following `fopen ("h", …)` found a directory `h`. `.h` was read as an empty leafname with the suffix `h` (in `UnixFS$sfix`): the suffix directory `h` was made, then a file with no name.
+
+**Change.** Suffix swapping only when something comes before the dot. `.h` is the RISC OS file `/h`, a hidden file, as `.octaverc` is `/octaverc`. `x.h` is still `h.x`.
+
+**Verification.**
+- **Host:** `tests/host/riscosify`, 4 new checks: `.h` gives `/h`, `dir/.c` gives `dir./c`, `x.h` gives `h.x`, and `.octaverc`. The old code fails the first two.
+- **Pi, `mwcruntest hiddensfx`** (new): `.h` is written and read back (it's the RISC OS `/h`), no `h` appears, and a file `h` can be made after it. rc53 fails all five checks.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
