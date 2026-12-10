@@ -353,6 +353,7 @@ __h_sigsegv1:
 	MOV	lr, r8
 
 	MOV	r8, #SIGSEGV
+	ORR	r8, r8, #0x10000	@ 2026 (P87): a data abort (post.c)
 	STR	r8, [lr, #PTHREAD_CALLEVERY_CALLBACK_A1]
 
 	LDMFD	sp!, {r7, r8}
@@ -505,6 +506,20 @@ __h_error:
 
 unrecoverable_error:
 	@ Bit 31-was set, therefore it was a hardware error.
+
+	@ 2026 (P87, the OpenJDK port): an undefined instruction, prefetch
+	@ abort or data abort (&80000000-&80000002) is SIGILL or SIGSEGV
+	@ with the registers at the exception (signal/post.c); the handler
+	@ may carry on elsewhere.  Back here only if it didn't.
+	LDR	a1, [v1, #__PTHREAD_ERRBUF_OFFSET]
+	BIC	a2, a1, #0x80000000
+	CMP	a2, #2
+	BHI	.Lnot_machine_exc
+	BL	__ul_exception_from_error
+	MOV	a1, #EXIT_FAILURE
+	B	exit
+.Lnot_machine_exc:
+	LDR	a3, [v1, #__PTHREAD_ERRBUF_OFFSET]
 
 #if !defined(__SOFTFP__)
 	@ Test the type of hardware error.  We currently aren't doing
@@ -918,6 +933,7 @@ __h_cback_common:
 
 	MOV	a1, #0
 	LDR	a2, [ip, #PTHREAD_CALLEVERY_CALLBACK_A1]
+	BIC	a2, a2, #0x10000	@ 2026 (P87): the data abort mark
 	@ Raise the signal in USR mode with IRQs enabled
 	SWI	XOS_IntOn
 	BL	__unixlib_raise_signal

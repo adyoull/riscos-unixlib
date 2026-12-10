@@ -60,6 +60,142 @@ __signal_have_saved_regs (int signo)
   return signo == SIGSEGV || signo == SIGBUS || signo == SIGILL;
 }
 
+/* 2026 (P87, the OpenJDK port, 10 Dec): an undefined instruction, a
+   prefetch abort or a data abort that RISC OS reports as an error
+   (&80000000, &80000001, &80000002: ARMEABISupport passes on the aborts
+   it doesn't handle itself) is SIGILL or SIGSEGV, with the registers at
+   the exception (RISC OS's exception dump, OS_ChangeEnvironment 13) as
+   its context, the faulting instruction's address as arm_pc, and, for a
+   data abort, the data address as si_addr (decoded from the
+   instruction).  A handler that changes arm_pc carries on there with the
+   context's registers (__signal_restart).  It was SIGEMT with no context,
+   and the program ended if the handler returned: a JIT (HotSpot's null
+   checks and safepoint polls are faulting loads) or a garbage collector
+   with mprotect write barriers couldn't work.  Set by
+   __ul_exception_from_error, used by post_signal; core 0 only, with the
+   switcher held off (__h_error).  */
+static unsigned int exc_regs[17];	/* r0-r15, cpsr */
+static unsigned int exc_addr;
+static int exc_code;
+static int exc_signo;			/* the signal they are for, or 0 */
+
+/* The value of register N for an address: the pc reads 8 ahead.  */
+static inline unsigned int
+exc_reg (const unsigned int *r, unsigned int n)
+{
+  return n == 15 ? r[15] + 8 : r[n];
+}
+
+/* The data address of the ARM load or store INSN at R[15], with R the
+   registers before it; R[15] itself if it isn't one we know.  The
+   lowest address of a multiple transfer.  */
+static unsigned int
+exc_data_address (const unsigned int *r, unsigned int insn)
+{
+  unsigned int rn = exc_reg (r, (insn >> 16) & 15);
+  int p = (insn >> 24) & 1, u = (insn >> 23) & 1;
+  if ((insn >> 28) == 15)
+    return r[15];				/* unconditional space */
+  if (((insn >> 26) & 3) == 1)
+    {
+      /* LDR/STR/LDRB/STRB: an immediate or a shifted register offset.  */
+      unsigned int off;
+      if (insn & (1u << 25))
+	{
+	  unsigned int rm = exc_reg (r, insn & 15);
+	  unsigned int sh = (insn >> 7) & 31, type = (insn >> 5) & 3;
+	  switch (type)
+	    {
+	    case 0: off = rm << sh; break;
+	    case 1: off = sh ? rm >> sh : 0; break;
+	    case 2: off = sh ? (unsigned int) ((int) rm >> sh)
+			     : (unsigned int) ((int) rm >> 31); break;
+	    default: off = sh ? (rm >> sh) | (rm << (32 - sh))
+			      : ((r[16] & 0x20000000u) << 2) | (rm >> 1); break;
+	    }
+	}
+      else
+	off = insn & 0xfff;
+      return p ? (u ? rn + off : rn - off) : rn;
+    }
+  if (((insn >> 25) & 7) == 0 && (insn & 0x90) == 0x90)
+    {
+      if ((insn & 0x60) == 0)
+	return rn;			/* SWP, LDREX/STREX and the like */
+      /* LDRH/STRH/LDRSB/LDRSH/LDRD/STRD.  */
+      unsigned int off = (insn & (1u << 22))
+			 ? ((insn >> 4) & 0xf0) | (insn & 15)
+			 : exc_reg (r, insn & 15);
+      return p ? (u ? rn + off : rn - off) : rn;
+    }
+  if (((insn >> 25) & 7) == 4)
+    {
+      /* LDM/STM: the lowest word transferred.  */
+      unsigned int n = __builtin_popcount (insn & 0xffff);
+      if (u)
+	return p ? rn + 4 : rn;
+      return p ? rn - 4 * n : rn - 4 * n + 4;
+    }
+  if (((insn >> 25) & 7) == 6 && ((insn >> 9) & 7) == 5)
+    {
+      /* VLDR/VSTR, VLDM/VSTM (VPUSH/VPOP).  */
+      unsigned int off = (insn & 0xff) * 4;
+      if (((insn >> 24) & 0xf) == 0xd && !(insn & (1u << 21)))
+	return u ? rn + off : rn - off;		/* VLDR/VSTR */
+      return (p && !u) ? rn - off : rn;		/* DB : IA */
+    }
+  return r[15];
+}
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+extern int __pmp_mmap_holds (const void *addr, size_t len);
+#endif
+
+/* From __h_error (_signal.s) for errors &80000000-&80000002, in USR mode
+   on the signal handler stack.  Returns if the signal's handler returned
+   without moving the pc, or ignored it (the caller then exits, as
+   before).  */
+void
+__ul_exception_from_error (unsigned int errnum)
+{
+  unsigned int kind = errnum & 0xff;	/* 0 undefined, 1 prefetch, 2 data */
+  int signo = kind == 0 ? SIGILL : SIGSEGV;
+  int regs[10] = { 13, 0, 0, 0 };
+  if (__os_swi (OS_ChangeEnvironment, regs) || !regs[1])
+    {
+      __unixlib_raise_signal (0, signo);
+      return;
+    }
+  const unsigned int *d = (const unsigned int *) regs[1];
+  memcpy (exc_regs, d, 16 * 4);
+  /* A 32-bit dump has the CPSR after r15 (USR mode); otherwise
+     user mode with no flags.  */
+  exc_regs[16] = (d[16] & 0x1f) == 0x10 ? d[16] : 0x10;
+  /* The dump's pc is 8 past the instruction for a data abort and for a
+     prefetch abort (checked on a Pi 4: a data abort's error says "at"
+     pc - 8, and a jump into a PROT_NONE page gave the page + 8), and 4
+     past an undefined instruction.  */
+  exc_regs[15] = d[15] - (kind == 0 ? 4 : 8);
+  exc_addr = exc_regs[15];
+  if (kind == 2 && !(exc_regs[16] & 0x20)
+      && __valid_address ((void *) exc_regs[15], (void *) (exc_regs[15] + 4)))
+    exc_addr = exc_data_address (exc_regs,
+				 *(const unsigned int *) exc_regs[15]);
+  if (signo == SIGILL)
+    exc_code = ILL_ILLOPC;
+  else
+    {
+      exc_code = SEGV_MAPERR;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      if (__pmp_mmap_holds ((const void *) exc_addr, 1))
+	exc_code = SEGV_ACCERR;
+#endif
+    }
+  exc_signo = signo;
+  __unixlib_raise_signal (0, signo);
+  exc_signo = 0;
+}
+
 /* Given an address to the approximate start of a function, try
    to obtain an embedded function name.  */
 static const char *
@@ -470,6 +606,9 @@ __write_backtrace (int signo)
       && __ul_global.pthread_callevery_rma != NULL)
     {
       const int *r = __ul_global.pthread_callevery_rma->callback_regs;
+      /* (P87) A fault RISC OS reported as an error: its own registers.  */
+      if (exc_signo == signo)
+	r = (const int *) exc_regs;
       fputs ("Registers saved at the fault (not meaningful if the program "
 	     "raised the signal itself):\n", stderr);
       for (int reg = 0; reg < 16; reg++)
@@ -543,9 +682,16 @@ __write_backtrace (int signo)
 static void __attribute__ ((noreturn))
 __signal_restart (struct sigcontext *ctx)
 {
-  __asm__ volatile ("LDMIA %[base], {r0-r15}\n\t"
+  /* 2026 (P87): the condition flags from arm_cpsr too, and a Thumb pc
+     marked as such (an LDM to pc changes state on bit 0).  */
+  if (ctx->arm_cpsr & 0x20)
+    ctx->arm_pc |= 1;
+  register struct sigcontext *base __asm__ ("r1") = ctx;
+  __asm__ volatile ("LDR r0, [r1, #64]\n\t"
+		    "MSR APSR_nzcvq, r0\n\t"
+		    "LDMIA r1, {r0-r15}\n\t"
 		    : /* No Outputs */
-		    : [base] "r" (ctx));
+		    : "r" (base));
   abort (); /* Never reached.  */
 }
 
@@ -728,7 +874,9 @@ death:
 	/* 2026 (O2, from riscos-unixlib-web W13): SIGEMT (a serious RISC OS error: a hardware exception
 	   such as an abort RISC OS reported as an error) and SIGFPE say
 	   which error too; its text gives the faulting address.  */
-	if ((signo == SIGOSERROR || signo == SIGEMT || signo == SIGFPE)
+	if ((signo == SIGOSERROR || signo == SIGEMT || signo == SIGFPE
+	     || ((signo == SIGSEGV || signo == SIGILL)	/* (P87) */
+		 && (__ul_errbuf.errnum & 0x80000000u)))
 	    && __pthread_running_thread->errbuf_valid)
 	  fprintf(stderr, "\nError 0x%x: %s\n  pc: %x\n",
 			  __ul_errbuf.errnum, __ul_errbuf.errmess,
@@ -738,7 +886,8 @@ death:
 	   error (an abort, an undefined instruction...), the registers at
 	   the exception, from RISC OS's exception dump area
 	   (OS_ChangeEnvironment 13, PRM 1-317).  */
-	if (signo == SIGEMT && __pthread_running_thread->errbuf_valid
+	if ((signo == SIGEMT || signo == SIGSEGV || signo == SIGILL)
+	    && __pthread_running_thread->errbuf_valid
 	    && (__ul_errbuf.errnum & 0x80000000u))
 	  {
 	    int regs[10] = { 13, 0, 0, 0 };
@@ -805,23 +954,61 @@ death:
 	int flags = ss->actions[signo].sa_flags;
 	/* Re-instate the default signal handler.  We do this before executing
 	   the signal handler because a new handler might be setup whilst
-	   executing the signal handler.  */
-	ss->actions[signo].sa_handler = SIG_DFL;
-	ss->actions[signo].sa_flags = SA_RESTART;
-	sigemptyset (&ss->actions[signo].sa_mask);
+	   executing the signal handler.  2026 (P88, the OpenJDK port): only
+	   with SA_RESETHAND (signal () and sigvec () ask for it, so they
+	   behave as before), as POSIX says; a handler set with sigaction
+	   stays.  A JVM takes thousands of SIGSEGVs a run.  */
+	if (flags & SA_RESETHAND)
+	  {
+	    ss->actions[signo].sa_handler = SIG_DFL;
+	    ss->actions[signo].sa_flags = SA_RESTART;
+	    sigemptyset (&ss->actions[signo].sa_mask);
+	  }
 
 	memset (&ss->ucontext, 0, sizeof (struct sigcontext));
-	if (__signal_have_saved_regs (signo))
+	int have_regs = 0, code = 0;
+	if (exc_signo == signo)
+	  {
+	    /* (P87) A hardware exception RISC OS reported as an error.  */
+	    memcpy (&ss->ucontext.arm_r0, exc_regs, 4 * 17);
+	    ss->ucontext.fault_address = exc_addr;
+	    code = exc_code;
+	    exc_signo = 0;
+	    have_regs = 1;
+	  }
+	else if (__signal_have_saved_regs (signo))
 	  {
 	    /* For those signals that support it, copy the registers from the save
 	       block.  */
 	    memcpy (&ss->ucontext.arm_r0, __ul_global.pthread_callevery_rma->callback_regs, 4 * 17); /* r0-r15 + cpsr */
+	    /* 2026 (P87): for an undefined instruction the handler saved the
+	       address after it (lr in UND mode): the instruction's own
+	       address, as Linux gives it.  */
+	    if (signo == SIGILL)
+	      ss->ucontext.arm_pc -= (ss->ucontext.arm_cpsr & 0x20) ? 2 : 4;
+	    /* Likewise an abort: the prefetch abort handler saved the
+	       address 4 after the instruction, the data abort handler (which
+	       marks its signal number with &10000) 8 after it, and the data
+	       address is decoded from the instruction.  */
+	    int data_abort = signo == SIGSEGV
+	      && (__ul_global.pthread_callevery_rma->callback_a1 & 0x10000);
+	    if (signo == SIGSEGV)
+	      ss->ucontext.arm_pc -= data_abort ? 8 : 4;
 	    ss->ucontext.fault_address = ss->ucontext.arm_pc;
+	    if (data_abort && !(ss->ucontext.arm_cpsr & 0x20))
+	      ss->ucontext.fault_address
+		= exc_data_address ((const unsigned int *) &ss->ucontext.arm_r0,
+				    *(const unsigned int *) ss->ucontext.arm_pc);
+	    code = signo == SIGILL ? ILL_ILLOPC
+		   : signo == SIGSEGV ? SEGV_MAPERR : 0;
+	    have_regs = 1;
 	  }
+	const unsigned long orig_pc = ss->ucontext.arm_pc;
 
 	/* Set up the siginfo structure.  */
 	memset (&ss->siginfo, 0, sizeof (siginfo_t));
 	ss->siginfo.si_signo = signo;
+	ss->siginfo.si_code = code;
 	ss->siginfo.si_pid = sulproc->pid;
 	ss->siginfo.si_addr = (void *)ss->ucontext.fault_address;
 
@@ -843,9 +1030,12 @@ death:
 
 	/* If the signal handler changed the PC of the saved registers, then
 	   restore all registers and pass control to the new location. */
-	if (__signal_have_saved_regs (signo) &&
-	    ss->ucontext.arm_pc != ss->ucontext.fault_address)
+	if (have_regs && ss->ucontext.arm_pc != orig_pc)
 	  {
+	    /* 2026 (P87): no longer handling a signal either: the next one
+	       (a JVM's next null check) would only have been marked
+	       pending.  */
+	    ss->currently_handling = 0;
 	    gbl->executing_signalhandler = 0;
 	    if (gbl->pthread_system_running)
 	      __pthread_enable_ints();

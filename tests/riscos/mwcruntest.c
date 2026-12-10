@@ -85,6 +85,10 @@
                must hold lines a to f and be closed afterwards.
      cputime   (P82) getrusage and CLOCK_PROCESS_CPUTIME_ID to the
                microsecond, agreeing with clock (), never backwards.
+     faultresume (P87, P88) a load from a PROT_NONE page and from NULL, a
+               udf and a jump into the page, 10,000 times each: the
+               handler's arm_pc/si_addr are right and moving arm_pc
+               carries on, flags kept; signal () still resets.
      todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
                microsecond: many values, never backwards, near time ().
      hiddensfx (P85) ".h" is a hidden file (RISC OS /h), not a suffix.
@@ -2843,6 +2847,157 @@ hiddensfx_mode (void)
   return bad;
 }
 
+/* (P87, P88) The OpenJDK port: recoverable faults for a JIT.  A load
+   from a PROT_NONE page and from NULL, an undefined instruction and a
+   jump into a PROT_NONE page, each 10,000 times: the handler (set once,
+   with sigaction, SA_SIGINFO) sees the faulting instruction's address as
+   arm_pc and the data address as si_addr, sets arm_r0 and moves arm_pc
+   on, and the code carries on with that r0 and its condition flags.
+   signal () still resets the handler.  */
+#include <ucontext.h>
+extern char fr_ldr_insn[], fr_udf_insn[];
+static volatile int fr_bad, fr_count;
+static char *fr_page;
+static volatile unsigned long fr_want_addr, fr_want_pc;
+
+static int __attribute__ ((noinline))
+fr_load (void *p)
+{
+  register void *r1 __asm__ ("r1") = p;
+  register int r0 __asm__ ("r0") = 0;
+  register int r3 __asm__ ("r3") = 0;
+  __asm__ volatile ("cmp r1, r1\n\t"		/* Z set */
+		    ".global fr_ldr_insn\n"
+		    "fr_ldr_insn:\n\t"
+		    "ldr r0, [r1, #8]\n\t"
+		    "moveq r3, #1\n\t"		/* only if Z survived */
+		    : "+r" (r0), "+r" (r3) : "r" (r1) : "cc", "memory");
+  return r3 ? r0 : -1;
+}
+
+static int __attribute__ ((noinline))
+fr_udf (void)
+{
+  register int r0 __asm__ ("r0") = 0;
+  __asm__ volatile (".global fr_udf_insn\n"
+		    "fr_udf_insn:\n\t"
+		    ".word 0xe7f000f0\n\t"	/* udf #0 */
+		    : "+r" (r0) : : "memory");
+  return r0;
+}
+
+static void
+fr_handler (int sig, siginfo_t *si, void *ctx)
+{
+  struct sigcontext *uc = ctx;
+  fr_count++;
+  if (sig == SIGSEGV && uc->arm_pc - (unsigned long) fr_page < 4096)
+    {
+      /* A jump into the page: back to the caller (whatever the pc, so a
+	 wrong one can't run on through the page).  */
+      if (uc->arm_pc != (unsigned long) fr_page
+	  || (unsigned long) si->si_addr != (unsigned long) fr_page)
+	{
+	  if (fr_bad++ < 3)
+	    printf ("WRONG: jump: pc %lx addr %p (want %p)\n", uc->arm_pc,
+		    si->si_addr, fr_page);
+	}
+      uc->arm_r0 = 5;
+      uc->arm_pc = uc->arm_lr;
+      return;
+    }
+  if (uc->arm_pc != fr_want_pc
+      || (sig == SIGSEGV && (unsigned long) si->si_addr != fr_want_addr)
+      || si->si_signo != sig)
+    {
+      if (fr_bad++ < 3)
+	printf ("WRONG: sig %d pc %lx (want %lx) addr %p (want %lx) code %d\n",
+		sig, uc->arm_pc, fr_want_pc, si->si_addr, fr_want_addr,
+		si->si_code);
+    }
+  uc->arm_r0 = sig == SIGSEGV ? 42 : 7;
+  uc->arm_pc += 4;
+}
+
+static volatile int fr_usr1;
+static void fr_usr1_handler (int sig) { (void) sig; fr_usr1++; }
+
+static int
+faultresume_mode (void)
+{
+  int bad = 0;
+  struct sigaction sa;
+  memset (&sa, 0, sizeof sa);
+  sa.sa_sigaction = fr_handler;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction (SIGSEGV, &sa, NULL);
+  sigaction (SIGILL, &sa, NULL);
+  fr_page = mmap (NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (fr_page == MAP_FAILED)
+    {
+      printf ("WRONG: no page\nFAIL\n");
+      return 1;
+    }
+  struct { const char *what; int n; } r[4];
+  long long t0 = now_ns ();
+  int ok = 0;
+  fr_want_pc = (unsigned long) fr_ldr_insn;
+  fr_want_addr = (unsigned long) fr_page + 8;
+  for (int i = 0; i < 10000; i++)
+    ok += fr_load (fr_page) == 42;
+  long long t1 = now_ns ();
+  r[0].what = "PROT_NONE load", r[0].n = ok;
+  ok = 0;
+  fr_want_addr = 8;
+  int calls0 = fr_count;
+  for (int i = 0; i < 10000; i++)
+    ok += fr_load (NULL) == 42;
+  r[1].what = "NULL load", r[1].n = ok;
+  if (fr_count == calls0)
+    {
+      /* RISC OS maps the bottom of memory: no fault to catch.  */
+      printf ("faultresume: a load from NULL+8 doesn't fault on this machine"
+	      " (no handler call): not counted\n");
+      r[1].n = 10000;
+    }
+  ok = 0;
+  fr_want_pc = (unsigned long) fr_udf_insn;
+  for (int i = 0; i < 10000; i++)
+    ok += fr_udf () == 7;
+  r[2].what = "udf", r[2].n = ok;
+  ok = 0;
+  int (*jump) (void) = (int (*) (void)) fr_page;
+  for (int i = 0; i < 10000; i++)
+    ok += jump () == 5;
+  r[3].what = "jump into the page", r[3].n = ok;
+  for (int i = 0; i < 4; i++)
+    {
+      printf ("faultresume: %s: %d of 10000 carried on right\n", r[i].what,
+	      r[i].n);
+      if (r[i].n != 10000)
+	bad++;
+    }
+  printf ("faultresume: %d handler calls, %d wrong; %lld us a fault\n",
+	  fr_count, fr_bad, (t1 - t0) / 10000 / 1000);
+  bad += fr_bad != 0;
+  struct sigaction old;
+  sigaction (SIGSEGV, NULL, &old);
+  if (old.sa_sigaction != fr_handler)
+    printf ("WRONG: the sigaction handler was reset\n"), bad++;
+  /* signal () still resets (SysV, as it always did here).  */
+  signal (SIGUSR1, fr_usr1_handler);
+  raise (SIGUSR1);
+  sigaction (SIGUSR1, NULL, &old);
+  if (fr_usr1 != 1 || old.sa_handler != SIG_DFL)
+    printf ("WRONG: signal () handler: ran %d, then %s\n", fr_usr1,
+	    old.sa_handler == SIG_DFL ? "SIG_DFL" : "kept"), bad++;
+  munmap (fr_page, 4096);
+  signal (SIGSEGV, SIG_DFL);
+  signal (SIGILL, SIG_DFL);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2887,6 +3042,8 @@ main (int argc, char **argv)
     return sfixdir_mode ();
   if (strcmp (mode, "todfine") == 0)
     return todfine_mode ();
+  if (strcmp (mode, "faultresume") == 0)
+    return faultresume_mode ();
   if (strcmp (mode, "hiddensfx") == 0)
     return hiddensfx_mode ();
   if (strcmp (mode, "closename") == 0 && argc > 2)

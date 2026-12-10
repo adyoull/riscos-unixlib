@@ -144,6 +144,19 @@ struct sigaction
 #define	SA_NOCLDSTOP	0x8
 /* Signal handler takes 3 arguments not one.  */
 #define	SA_SIGINFO	0x10
+/* 2026: reset the handler to SIG_DFL when the signal is delivered
+   (signal () and sigvec () set it; a handler set by sigaction without it
+   stays, as POSIX says).  */
+#define	SA_RESETHAND	0x80000000
+
+/* 2026: si_code values for SIGSEGV and SIGILL.  */
+#ifndef SEGV_MAPERR
+#  define SEGV_MAPERR	1	/* address not mapped */
+#  define SEGV_ACCERR	2	/* no access to a mapped address */
+#endif
+#ifndef ILL_ILLOPC
+#  define ILL_ILLOPC	1	/* illegal opcode */
+#endif
 
 /* Values for the HOW argument to `sigprocmask'.  */
 
