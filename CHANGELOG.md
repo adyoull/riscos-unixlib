@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc61 (2026-12-10, pre-release, tag v5.0.3.13-rc61)
+
+5.0.3.13-rc60 plus P95–P97. libtool `-version-info` 19:0:14 (functions added). Tested on the owner's Pi 4 with MWC 0.45.
+
+- **New: `posix_spawn`, `posix_spawnp`** and their attribute and file-action calls (P96, for the OpenJDK port).
+- **New: `getifaddrs`, `freeifaddrs`** (P97, for the OpenJDK port): each IPv4 interface address with its netmask and broadcast address.
+- `pthread_spin_lock` waits with a `yield` hint (P95).
+
 ## 5.0.3.13-rc60 (2026-12-10, pre-release, tag v5.0.3.13-rc60)
 
 5.0.3.13-rc59 plus P94. libtool `-version-info` 18:0:13 (unchanged). Tested on the owner's Pi 4 with MWC 0.45.

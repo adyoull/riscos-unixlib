@@ -3017,6 +3017,43 @@ The audit's F-05 (UpCallV at MWC level < 10), F-07 and F-08 aren't changed; F-09
 
 **Verification.** The regression set (K0, L0, L1, L3, L9, N0, P0, Y0) and `mwcruntest statvfs`, `workerfault`, `faultnest`, `faultresume` and `mwcruntest` all give the same results as rc59 (Pi 4, MWC 0.45 as Multicore left it loaded; L3 includes `mwcruntest suspend`).
 
+### P95. `pthread_spin_lock` waits with a `yield` hint (`pthread/spin.c`) - commit `0f064ed`
+
+**Problem.** From a performance note on MWC (the owner's, 10 Dec). The 64-load wait in `pthread_spin_lock` already tested with a plain load before the exchange, but spun without a hint to the core.
+
+**Change.** `YIELD` each time round the wait, as the big lock's spin does.
+
+**Verification.** `mwcruntest spinlock` (1,000,000 of 1,000,000, 99 ms) and Y0 as before.
+
+### P96. `posix_spawn`, `posix_spawnp` and their attribute and file-action calls (`unix/spawn.c`, `include/spawn.h`) - commits `be8eb66`, `b2181b3`
+
+**Problem.** The OpenJDK port's item 4 (ProcessBuilder). Not in UnixLib.
+
+**Change.** A new `<spawn.h>` with glibc's types and flags.
+- **The file actions are done in the parent, around a `vfork`.** On RISC OS a vfork child runs to its end before the parent goes on, and an exec'd program gets the descriptors as they are at the exec.
+  - Each descriptor the actions touch is saved first (`F_DUPFD`) and put back afterwards.
+  - A failed action is `posix_spawn`'s error, and nothing is left changed.
+  - Doing them in the child (the first version) left a file it opened open after the child had gone.
+- **In the child:** `SETPGROUP` and `RESETIDS`, then `execve` (`posix_spawnp` as `execvp`, which RISC OS resolves itself). `SETSIGDEF` and `SETSIGMASK` need nothing: the exec'd program starts with defaults, and changing them in the vfork child would change the parent's.
+- **Exit statuses:** a child that can't exec ends with 127; a command RISC OS can't find ends with RISC OS's own status (and RISC OS shows "not found" on the screen).
+- **Scheduling attributes** are accepted and ignored.
+
+**Verification.** `mwcruntest spawn` (Pi, twice):
+- the program spawns itself with a file action that opens a scrap file as the child's stdout;
+- the child's line is in the file, `waitpid` gives exit 42, and the parent's stdout is unchanged;
+- a file action on a missing directory gives ENOENT.
+
+### P97. `getifaddrs`, `freeifaddrs` (`netlib/getifaddrs.c`, `include/ifaddrs.h`) - commit `a328a1f`
+
+**Problem.** The OpenJDK port's item 4 (java.net.NetworkInterface). Not in UnixLib.
+
+**Change.** A new `<ifaddrs.h>` with glibc's struct.
+- The Internet module's `SIOCGIFCONF` list is read as 4.4BSD lays it out: a name, then a sockaddr of `sa_len` bytes.
+- There is one entry per IPv4 address, with its flags, netmask, and broadcast or point-to-point address from the per-interface ioctls.
+- One allocation per entry, freed by `freeifaddrs`.
+
+**Verification.** `mwcruntest ifaddrs` (Pi) lists `lo0` 127.0.0.1/255.0.0.0 (up, loopback) and `ege0` 192.168.0.134/255.255.255.0, broadcast 192.168.0.255 (up).
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
