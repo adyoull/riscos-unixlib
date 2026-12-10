@@ -105,7 +105,7 @@
                fdopendir on it (it then owns the fd).
      spawn     (P96) posix_spawn of this program ("spawnchild": a line
                to stdout, exit 42) with its stdout opened on a file by a
-               file action; posix_spawnp of a missing program (127).
+               file action; a failing file action is posix_spawn's error.
      ifaddrs   (P97) getifaddrs: each IPv4 interface address, with its
                netmask, broadcast address and flags.
      todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
@@ -2937,7 +2937,7 @@ static int
 spawn_mode (void)
 {
   int bad = 0;
-  const char *out = "/<Wimp$ScrapDir>/ulspawn";
+  const char *out = "/<Wimp$ScrapDir>/ulspawn2";
   remove (out);
   posix_spawn_file_actions_t fa;
   posix_spawnattr_t at;
@@ -2945,7 +2945,7 @@ spawn_mode (void)
   posix_spawnattr_init (&at);
   if (posix_spawn_file_actions_addopen (&fa, 1, out,
 					O_WRONLY | O_CREAT | O_TRUNC, 0644)
-      || posix_spawn_file_actions_addclose (&fa, 99)
+      || posix_spawn_file_actions_addclose (&fa, 9)
       || posix_spawn_file_actions_adddup2 (&fa, -1, 2) != EBADF)
     printf ("WRONG: file actions\n"), bad++;
   sigset_t s;
@@ -2982,14 +2982,20 @@ spawn_mode (void)
   /* This program's own stdout is still where it was.  */
   printf ("spawn: this line is on the parent's stdout\n");
 
-  char *argv2[] = { (char *) "ulnosuchprog", NULL };
-  st = -1;
-  r = posix_spawnp (&pid, "ulnosuchprog", NULL, NULL, argv2, NULL);
-  w = r == 0 ? waitpid (pid, &st, 0) : -1;
-  printf ("spawn: a missing program: posix_spawnp %d, exit %d\n", r,
-	  r == 0 && WIFEXITED (st) ? WEXITSTATUS (st) : -1);
-  if (r == 0 && (!WIFEXITED (st) || WEXITSTATUS (st) != 127))
-    printf ("WRONG: a missing program\n"), bad++;
+  /* (Not a missing program: RISC OS shows "not found" on the screen.)  */
+
+  /* A file action that fails is posix_spawn's error, and changes
+     nothing here.  */
+  posix_spawn_file_actions_t fb;
+  posix_spawn_file_actions_init (&fb);
+  posix_spawn_file_actions_addopen (&fb, 1, "/<Wimp$ScrapDir>/ul-no-dir/x",
+				    O_RDONLY, 0);
+  r = posix_spawn (&pid, sp_self, &fb, NULL, argv, NULL);
+  printf ("spawn: a file action that fails: %d (%s)\n", r, strerror (r));
+  if (r != ENOENT)
+    printf ("WRONG: a failing file action\n"), bad++;
+  posix_spawn_file_actions_destroy (&fb);
+  printf ("spawn: and this line is still on the parent's stdout\n");
 
   posix_spawn_file_actions_destroy (&fa);
   posix_spawnattr_destroy (&at);

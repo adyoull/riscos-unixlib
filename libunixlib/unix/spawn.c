@@ -1,13 +1,18 @@
 /* posix_spawn, posix_spawnp and their attribute and file-action calls.
    2026 (P96): new, for the OpenJDK port (ProcessBuilder).
 
-   Done as popen and system are: vfork, then in the child the file
-   actions, the signal mask and defaults and the process group, then
-   execve.  As with vfork and exec elsewhere in UnixLib, a child that
-   can't exec ends with status 127 (the pid is still returned): the
-   child's writes to memory don't reach the parent here, so the reason
-   can't be passed back.  Scheduling attributes are accepted and
-   ignored (RISC OS has none to set).  */
+   Done as popen and system are.  On RISC OS a vfork child runs to its
+   end before the parent goes on, and the file descriptors an exec'd
+   program gets are set up before the vfork: so the file actions are
+   done here, in the parent, around the vfork (each descriptor they
+   touch is saved first and put back afterwards), and a failed one is
+   reported as posix_spawn's error.  The process group and RESETIDS
+   are set in the child; the exec'd program starts with every signal at
+   its default and none blocked, so SETSIGDEF and SETSIGMASK need
+   nothing.  A child that can't
+   exec ends with status 127 (the pid is still returned), or with
+   RISC OS's own status for a command that isn't found.  Scheduling
+   attributes are accepted and ignored (RISC OS has none to set).  */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -231,59 +236,127 @@ posix_spawn_file_actions_adddup2 (posix_spawn_file_actions_t *fa, int fd,
 
 /* ---- spawn ------------------------------------------------------- */
 
-/* In the child: everything before the exec.  0, or -1 if something
-   failed.  */
+/* In the child: the attributes.  0, or -1 if something failed.  */
 static int
-child_setup (const posix_spawn_file_actions_t *fa,
-	     const posix_spawnattr_t *attr)
+child_setup (const posix_spawnattr_t *attr)
 {
   if (attr != NULL)
     {
       short flags = attr->__flags;
       if ((flags & POSIX_SPAWN_SETPGROUP) && setpgid (0, attr->__pgrp) != 0)
 	return -1;
-      if (flags & POSIX_SPAWN_SETSIGDEF)
-	for (int sig = 1; sig < NSIG; sig++)
-	  if (sigismember (&attr->__sd, sig) == 1)
-	    signal (sig, SIG_DFL);
-      if ((flags & POSIX_SPAWN_SETSIGMASK)
-	  && sigprocmask (SIG_SETMASK, &attr->__ss, NULL) != 0)
-	return -1;
+      /* SETSIGDEF and SETSIGMASK need nothing: the vfork child shares
+	 this program's memory, so changing its handlers or mask here
+	 would change the parent's, and the program the child execs
+	 starts with every signal at its default and none blocked.  */
       if (flags & POSIX_SPAWN_RESETIDS)
 	{
 	  if (setgid (getgid ()) != 0 || setuid (getuid ()) != 0)
 	    return -1;
 	}
     }
-  if (fa != NULL)
-    for (int i = 0; i < fa->__used; i++)
-      {
-	const struct __spawn_action *a = &fa->__actions[i];
-	switch (a->tag)
+  return 0;
+}
+
+/* The descriptors the file actions change: saved (a copy above them
+   all), or -1 if it wasn't open.  */
+struct fa_saved
+{
+  int fd, copy;
+};
+
+static int
+fa_target (const struct __spawn_action *a)
+{
+  return a->tag == SPAWN_DUP2 ? a->newfd : a->fd;
+}
+
+/* Put the saved descriptors back and free the list.  */
+static void
+fa_restore (struct fa_saved *sv, int n)
+{
+  for (int i = n - 1; i >= 0; i--)
+    {
+      if (sv[i].copy >= 0)
+	{
+	  (void) dup2 (sv[i].copy, sv[i].fd);
+	  (void) close (sv[i].copy);
+	}
+      else
+	(void) close (sv[i].fd);
+    }
+  free (sv);
+}
+
+/* Save what the file actions will change, then do them.  0, or an
+   errno (nothing left changed).  */
+static int
+fa_apply (const posix_spawn_file_actions_t *fa, struct fa_saved **svp,
+	  int *nsv)
+{
+  *svp = NULL;
+  *nsv = 0;
+  if (fa == NULL || fa->__used == 0)
+    return 0;
+  struct fa_saved *sv = calloc (fa->__used, sizeof (*sv));
+  if (sv == NULL)
+    return ENOMEM;
+  int high = 0, n = 0;
+  for (int i = 0; i < fa->__used; i++)
+    {
+      int t = fa_target (&fa->__actions[i]);
+      if (t >= high)
+	high = t + 1;
+      if (fa->__actions[i].tag == SPAWN_DUP2 && fa->__actions[i].fd >= high)
+	high = fa->__actions[i].fd + 1;
+    }
+  for (int i = 0; i < fa->__used; i++)
+    {
+      int t = fa_target (&fa->__actions[i]), seen = 0;
+      for (int j = 0; j < n; j++)
+	seen |= sv[j].fd == t;
+      if (seen)
+	continue;
+      sv[n].fd = t;
+      sv[n].copy = fcntl (t, F_GETFD) >= 0 ? fcntl (t, F_DUPFD, high) : -1;
+      n++;
+    }
+  for (int i = 0; i < fa->__used; i++)
+    {
+      const struct __spawn_action *a = &fa->__actions[i];
+      int ok = 1;
+      switch (a->tag)
+	{
+	case SPAWN_OPEN:
 	  {
-	  case SPAWN_OPEN:
-	    {
-	      int fd = open (a->path, a->oflag, a->mode);
-	      if (fd < 0)
-		return -1;
-	      if (fd != a->fd)
-		{
-		  if (dup2 (fd, a->fd) < 0)
-		    return -1;
-		  close (fd);
-		}
-	      break;
-	    }
-	  case SPAWN_CLOSE:
-	    /* (POSIX allows an fd that isn't open.)  */
 	    (void) close (a->fd);
-	    break;
-	  case SPAWN_DUP2:
-	    if (dup2 (a->fd, a->newfd) < 0)
-	      return -1;
+	    int fd = open (a->path, a->oflag, a->mode);
+	    if (fd < 0)
+	      ok = 0;
+	    else if (fd != a->fd)
+	      {
+		ok = dup2 (fd, a->fd) >= 0;
+		(void) close (fd);
+	      }
 	    break;
 	  }
-      }
+	case SPAWN_CLOSE:
+	  /* (POSIX allows an fd that isn't open.)  */
+	  (void) close (a->fd);
+	  break;
+	case SPAWN_DUP2:
+	  ok = dup2 (a->fd, a->newfd) >= 0;
+	  break;
+	}
+      if (!ok)
+	{
+	  int err = errno;
+	  fa_restore (sv, n);
+	  return err;
+	}
+    }
+  *svp = sv;
+  *nsv = n;
   return 0;
 }
 
@@ -298,23 +371,28 @@ spawn (pid_t *pid, const char *path,
     return EINVAL;
 
   int save = errno;
-  pid_t child = vfork ();
-  if (child < 0)
+  struct fa_saved *sv;
+  int nsv;
+  int err = fa_apply (fa, &sv, &nsv);
+  if (err != 0)
     {
-      int err = errno;
       (void) __set_errno (save);
       return err;
     }
+  pid_t child = vfork ();
   if (child == 0)
     {
-      if (child_setup (fa, attr) == 0)
+      if (child_setup (attr) == 0)
 	execve (path, argv, envp != NULL ? envp : environ);
       _exit (127);
     }
-  if (pid != NULL)
+  err = child < 0 ? errno : 0;
+  if (sv != NULL)
+    fa_restore (sv, nsv);
+  if (err == 0 && pid != NULL)
     *pid = child;
   (void) __set_errno (save);
-  return 0;
+  return err;
 }
 
 int
