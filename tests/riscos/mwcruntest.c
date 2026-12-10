@@ -106,6 +106,8 @@
      spawn     (P96) posix_spawn of this program ("spawnchild": a line
                to stdout, exit 42) with its stdout opened on a file by a
                file action; posix_spawnp of a missing program (127).
+     ifaddrs   (P97) getifaddrs: each IPv4 interface address, with its
+               netmask, broadcast address and flags.
      todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
                microsecond: many values, never backwards, near time ().
      hiddensfx (P85) ".h" is a hidden file (RISC OS /h), not a suffix.
@@ -2996,6 +2998,46 @@ spawn_mode (void)
   return bad;
 }
 
+
+/* (P97) getifaddrs: the interfaces with an IPv4 address.  */
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <arpa/inet.h>
+static int
+ifaddrs_mode (void)
+{
+  struct ifaddrs *list;
+  if (getifaddrs (&list) != 0)
+    {
+      printf ("WRONG: getifaddrs: %s\nFAIL\n", strerror (errno));
+      return 1;
+    }
+  int n = 0, bad = 0;
+  for (struct ifaddrs *i = list; i; i = i->ifa_next)
+    {
+      char a[20] = "-", m[20] = "-", b[20] = "-";
+      if (i->ifa_addr)
+	strcpy (a, inet_ntoa (((struct sockaddr_in *) i->ifa_addr)->sin_addr));
+      if (i->ifa_netmask)
+	strcpy (m, inet_ntoa (((struct sockaddr_in *) i->ifa_netmask)->sin_addr));
+      if (i->ifa_broadaddr)
+	strcpy (b, inet_ntoa (((struct sockaddr_in *) i->ifa_broadaddr)->sin_addr));
+      printf ("ifaddrs: %-8s %-15s mask %-15s %s %-15s flags &%X%s%s\n",
+	      i->ifa_name, a, m,
+	      (i->ifa_flags & IFF_POINTOPOINT) ? "dst" : "brd", b,
+	      i->ifa_flags, (i->ifa_flags & IFF_UP) ? " up" : "",
+	      (i->ifa_flags & IFF_LOOPBACK) ? " loopback" : "");
+      if (i->ifa_name == NULL || i->ifa_name[0] == 0 || i->ifa_addr == NULL
+	  || i->ifa_addr->sa_family != AF_INET || i->ifa_netmask == NULL)
+	bad++;
+      n++;
+    }
+  freeifaddrs (list);
+  printf ("ifaddrs: %d interface addresses\n%s\n", n,
+	  bad || n == 0 ? "FAIL" : "PASS");
+  return bad || n == 0;
+}
+
 static int
 hiddensfx_mode (void)
 {
@@ -3630,6 +3672,8 @@ main (int argc, char **argv)
     return statvfs_mode ();
   if (strcmp (mode, "spawn") == 0)
     return spawn_mode ();
+  if (strcmp (mode, "ifaddrs") == 0)
+    return ifaddrs_mode ();
   if (strcmp (mode, "workerresume") == 0)
     return workerresume_mode (0);
   if (strcmp (mode, "workerresume1") == 0)

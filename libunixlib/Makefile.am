@@ -627,6 +627,7 @@ netlib_src += \
 	netlib/connect.c \
 	netlib/getpeernam.c \
 	netlib/getsocknam.c \
+	netlib/getifaddrs.c \
 	netlib/getsockopt.c \
 	netlib/get_ro_socket.c \
 	netlib/h_errno.c \
@@ -1422,6 +1423,7 @@ libc_headers = \
 	limits.h \
 	locale.h \
 	malloc.h \
+	ifaddrs.h \
 	math.h \
 	memory.h \
 	netdb.h \
