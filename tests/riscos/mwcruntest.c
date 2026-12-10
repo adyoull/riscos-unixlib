@@ -97,7 +97,8 @@
      workerfault (P90, P91) uname on an aux thread; a udf and a PROT_NONE
                load on aux threads: core 0's handler gets their pc, address
                and si_code (the threads end; moving arm_pc does nothing).
-     workerresume (P92) with MWC level 14: faultresume's faults (and a
+     workerresume (P92) with MWC level 14 and UnixLib$MWCFaults 1 (opt-in):
+               faultresume's faults (and a
                load from &FFFFFFFC) on an aux thread, 10,000 each, handled
                and carried on there; faultnest's nesting and siglongjmp too.
      todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
@@ -3337,10 +3338,12 @@ workerresume_mode (int one)
   int bad = 0;
   wr_one = one;
   setvbuf (stdout, NULL, _IONBF, 0);
-  if (!mwc || __ul_mwc.level < 14)
+  const char *opt = getenv ("UnixLib$MWCFaults");
+  if (!mwc || __ul_mwc.level < 14 || opt == NULL || strcmp (opt, "1") != 0)
     {
-      printf ("workerresume: needs MWC level 14 (this is %u)\nPASS\n",
-	      mwc ? __ul_mwc.level : 0);
+      printf ("workerresume: needs MWC level 14 (this is %u) and"
+	      " UnixLib$MWCFaults 1 (%s)\nPASS\n",
+	      mwc ? __ul_mwc.level : 0, opt ? opt : "unset");
       return 0;
     }
   struct sigaction sa;

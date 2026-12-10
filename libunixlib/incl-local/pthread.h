@@ -174,6 +174,7 @@ struct __pthread_thread
      (MWC's kind, FSR, FAR, pc) for core 0's report (mwc_fault_rec set
      last).  At the end: nothing in assembler refers to them.  */
   int mwc_fault_depth;
+  unsigned int *mwc_fault_blk[16];	/* the live blocks, outermost first */
   int mwc_fault_kind;
   unsigned int mwc_fault_fsr, mwc_fault_far, mwc_fault_pc;
   volatile int mwc_fault_rec;

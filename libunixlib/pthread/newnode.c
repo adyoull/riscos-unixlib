@@ -86,7 +86,7 @@ __pthread_new_node (pthread_t node)
   node->mwc_ctx = NULL;
   node->mwc_tcache = NULL;
   /* 2026 (P92).  */
-  node->mwc_fault_depth = 0;
+  node->mwc_fault_depth = 0;	/* (and mwc_fault_blk: unused at 0) */
   node->mwc_fault_kind = 0;
   node->mwc_fault_fsr = node->mwc_fault_far = node->mwc_fault_pc = 0;
   node->mwc_fault_rec = 0;

@@ -105,6 +105,7 @@ static struct
 static struct
 {
   int failed;			/* activation failed: no aux threads */
+  int fault_entry;		/* (P92) MWC_SetFaultEntry set */
   pthread_t idle;		/* the core-0 idle thread */
   uint32_t cnt0_lo, cnt0_hi;	/* the counter ... */
   uint64_t mono0;		/* ... and __ul_monotonic_ns at the same time */
@@ -1709,9 +1710,29 @@ mwc_resume_context (unsigned int *blk)
 		    : "r1", "r2", "r3", "cc", "memory", "lr");
 }
 
-static void __attribute__ ((noreturn))
-worker_fault_end (pthread_t self, const unsigned int *blk)
+/* (P92) Only when asked: UnixLib$MWCFaults "1".  Multicore (10 Dec): MWC
+   0.45's level 14 can still hard-lock a Pi 4 under many resumed faults,
+   so it isn't used by default.  */
+static int
+fault_entry_wanted (void)
 {
+  char buf[8];
+  int len = 0;
+  if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2), "UnixLib$MWCFaults", buf,
+	     sizeof (buf) - 1, 0, 3, &len) != NULL
+      || len < 0 || len >= (int) sizeof (buf))
+    return 0;
+  buf[len] = '\0';
+  return strcmp (buf, "1") == 0;
+}
+
+static void __attribute__ ((noreturn))
+worker_fault_end (pthread_t self, const unsigned int *blk, int handle)
+{
+  /* (review) The forwarded SWI first: once the fault is published core 0
+     may act on it and end the task, and this thread mustn't then still
+     be waiting on core 0.  */
+  forward_nudge ();
   if (self)
     {
       self->mwc_fault_kind = blk[0];
@@ -1722,9 +1743,8 @@ worker_fault_end (pthread_t self, const unsigned int *blk)
       if (bkl.owner == (unsigned int) self)
 	bkl_release ();
     }
-  fault_word = self ? self->mwc_handle : 1;
+  fault_word = self ? self->mwc_handle : handle;
   core0_signal ();
-  forward_nudge ();
   mwc_thread_exit ();
 }
 
@@ -1734,13 +1754,19 @@ void __attribute__ ((used, noreturn))
 __ul_mwc_worker_fault (unsigned int *blk, int handle)
 {
   pthread_t self = aux_self ();
-  (void) handle;
   int kind = blk[0];
   int signo = kind == 1 ? SIGILL : SIGSEGV;
   unsigned int pc = blk[3];
   unsigned int addr = kind == 4 ? blk[2] : pc;
   struct sigaction *act = &__u->sigstate.actions[signo];
   __sighandler_t h = act->sa_handler;
+  /* (review) The handlers running on this thread: those whose blocks are
+     above this one.  One left by a siglongjmp out of its handler (no
+     resume) is at or below this block: forgotten.  */
+  if (self != NULL)
+    while (self->mwc_fault_depth > 0
+	   && self->mwc_fault_blk[self->mwc_fault_depth - 1] <= blk)
+      self->mwc_fault_depth--;
   if (self != NULL && self->mwc_fault_depth < FAULT_NEST_MAX
       && h != SIG_DFL && h != SIG_IGN && h != SIG_ERR
       && !sigismember (&self->blocked, signo))
@@ -1764,18 +1790,24 @@ __ul_mwc_worker_fault (unsigned int *blk, int handle)
 		   : SEGV_MAPERR;
       si.si_pid = __ul_global.sulproc->pid;
       si.si_addr = (void *) addr;
-      self->mwc_fault_depth++;
+      self->mwc_fault_blk[self->mwc_fault_depth++] = blk;
       ((void (*) (int, siginfo_t *, void *)) h) (signo, &si, &uc);
       self->mwc_fault_depth--;
       if (uc.arm_pc != pc)
 	{
+	  /* A new pc with bit 0 set is Thumb code (as on Linux).  */
+	  if (uc.arm_pc & 1)
+	    {
+	      uc.arm_pc &= ~1ul;
+	      uc.arm_cpsr |= 0x20;
+	    }
 	  memcpy (blk + 4, &uc.arm_r0, 16 * 4);
 	  blk[20] = uc.arm_cpsr;
 	  mwc_resume_context (blk);
 	  /* Only if MWC couldn't: end as before.  */
 	}
     }
-  worker_fault_end (self, blk);
+  worker_fault_end (self, blk, handle);
 }
 
 /* Faulted aux threads: say which, then raise the signal for the first on
@@ -2025,9 +2057,12 @@ __ul_mwc_activate (void)
   /* 2026 (P92): MWC 0.45 (level 14) hands an aux thread's fault to the
      thread itself (__ul_mwc_fault_entry), so its signal handler can run
      there and carry on.  */
-  if (__ul_mwc.level >= 14)
-    (void) _swix (MWC_SWI (MWC_SetFaultEntry), _IN(0),
-		  (unsigned int) __ul_mwc_fault_entry);
+  if (__ul_mwc.level >= 14 && fault_entry_wanted ())
+    {
+      if (_swix (MWC_SWI (MWC_SetFaultEntry), _IN(0),
+		 (unsigned int) __ul_mwc_fault_entry) == NULL)
+	rt.fault_entry = 1;
+    }
 
   /* No heap trimming while aux threads exist (agreed with MWC).  */
   __pthread_disable_ints ();
@@ -2056,6 +2091,12 @@ __ul_mwc_task_exit (void)
   if (!__ul_mwc_on || rt.parked || aux_self ())
     return;
   trace ("TaskExit", (unsigned) aux_list, bkl.owner);
+  /* (P92) No fault entry into an image about to go (exit, or exec).  */
+  if (rt.fault_entry)
+    {
+      (void) _swix (MWC_SWI (MWC_SetFaultEntry), _IN(0), 0);
+      rt.fault_entry = 0;
+    }
   (void) _swix (MWC_SWI (MWC_TaskExit), 0);
   trace ("TaskExit done", 0, 0);
   /* Their records are gone: anything still holding a pthread_t sees a
