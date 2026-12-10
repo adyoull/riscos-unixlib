@@ -2139,23 +2139,32 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..cd11492 100644
+index eed3e61..b74c451 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-@@ -102,16 +102,119 @@ struct __pthread_thread
-   /* Is the thread suspended.  */
-   unsigned int suspended : 1;
+@@ -99,8 +99,19 @@ struct __pthread_thread
+   /* Is the thread detached of can it still be joined to.  */
+   unsigned int detachstate : 1;
  
+-  /* Is the thread suspended.  */
+-  unsigned int suspended : 1;
++  /* 2026 (P94, external audit F-02): was "suspended", which is now a
++     word of its own at the end: it is written from core 0 and from
++     threads on other cores (MWC), and a read-modify-write of this
++     shared word could lose another flag.  Kept so the flags after it
++     stay where they were.  */
++  unsigned int suspended_was_here : 1;
++
 +  /* 2026: in a fork () child, a thread other than the one that forked:
 +     it doesn't exist there (POSIX).  It is off the child's thread list,
 +     so it never runs, and joining it gives ESRCH unless it had already
 +     finished (sys/vfork.c, pthread/join.c).  Same word as the flags
 +     above, so the layout is unchanged.  */
 +  unsigned int fork_gone : 1;
-+
+ 
    __sigset_t blocked; /* Signal mask for this thread. */
    __sigset_t pending; /* Pending signals for this thread */
-   pthread_cond_t sigwait_cond;
+@@ -108,10 +119,112 @@ struct __pthread_thread
  
    /* Human readable name of thread.  */
    char name[PTHREAD_MAX_NAMELEN_NP];
@@ -2222,6 +2231,12 @@ index eed3e61..cd11492 100644
 +  int mwc_fault_kind;
 +  unsigned int mwc_fault_fsr, mwc_fault_far, mwc_fault_pc;
 +  volatile int mwc_fault_rec;
++
++  /* 2026 (P94, audit F-02): is the thread suspended
++     (pthread_suspend_thread): a word of its own, written with __atomic
++     stores, as core 0 and other cores (MWC) both change it.  At the
++     end: nothing in assembler refers to it.  */
++  volatile int suspended;
  };
  
  extern pthread_t __pthread_running_thread; /* Currently running thread */
@@ -2262,7 +2277,7 @@ index eed3e61..cd11492 100644
  /* Print lots of general debugging info */
  /*#define PTHREAD_DEBUG*/
  /* Print debug info for the context switcher */
-@@ -180,10 +283,55 @@ struct __pthread_callevery_block
+@@ -180,10 +293,55 @@ struct __pthread_callevery_block
    volatile int pthread_callback_semaphore; /* Prevent a callback being set
      whilst servicing another callback.  */
    char filter_name[20];
@@ -2318,7 +2333,7 @@ index eed3e61..cd11492 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -199,6 +347,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
+@@ -199,6 +357,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
  extern int __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype, const int trylock);
  extern int __pthread_lock_unlock (pthread_mutex_t *mutex, const int yield);
  
@@ -2344,7 +2359,7 @@ index eed3e61..cd11492 100644
  /* Call all cleanup handlers registered for the current thread */
  extern void __pthread_cleanup_callhandlers (void);
  
-@@ -215,6 +382,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -215,6 +392,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
  
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
@@ -7414,7 +7429,7 @@ index b83909d..2ecb323 100644
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
 new file mode 100644
-index 0000000..f5b1692
+index 0000000..7e6294d
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
 @@ -0,0 +1,237 @@
@@ -7473,15 +7488,16 @@ index 0000000..f5b1692
 +     in between sees "not asked" and asks again, which gives the same
 +     answer (review).  */
 +  __ul_mwc.present = present;
-+  __asm__ volatile ("" ::: "memory");
-+  __ul_mwc.asked = 1;
++  /* 2026 (P94, audit F-06): a release store, not a compiler barrier, so
++     another core seeing asked sees the answer too.  */
++  __atomic_store_n (&__ul_mwc.asked, 1, __ATOMIC_RELEASE);
 +  return present;
 +}
 +
 +int
 +__ul_mwc_read_env (void)
 +{
-+  if (!__ul_mwc.env_read)
++  if (!__atomic_load_n (&__ul_mwc.env_read, __ATOMIC_ACQUIRE))
 +    {
 +      /* UnixLib$MWC: "1" means every thread asks.  Read with _swix, so a
 +	 missing or too-long value leaves errno and the error buffer
@@ -7496,8 +7512,7 @@ index 0000000..f5b1692
 +	  env = strcmp (buf, "1") == 0;
 +	}
 +      __ul_mwc.env = env;
-+      __asm__ volatile ("" ::: "memory");
-+      __ul_mwc.env_read = 1;
++      __atomic_store_n (&__ul_mwc.env_read, 1, __ATOMIC_RELEASE);	/* (P94) */
 +    }
 +  return __ul_mwc.env;
 +}
@@ -7600,7 +7615,7 @@ index 0000000..f5b1692
 +  if (!want)
 +    return 0;
 +  /* MWC is looked for only once something asks for it.  */
-+  if (!__ul_mwc.asked)
++  if (!__atomic_load_n (&__ul_mwc.asked, __ATOMIC_ACQUIRE))
 +    __ul_mwc_detect ("MWC_Info");
 +  return __ul_mwc.present;
 +}
@@ -7657,10 +7672,10 @@ index 0000000..f5b1692
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..616310e
+index 0000000..e3837cd
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2398 @@
+@@ -0,0 +1,2414 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -7986,7 +8001,7 @@ index 0000000..616310e
 +  int s = c0_counter;
 +  if (s == 0)
 +    {
-+      if (!__ul_mwc.asked)
++      if (!__atomic_load_n (&__ul_mwc.asked, __ATOMIC_ACQUIRE))
 +	__ul_mwc_detect ("MWC_Info");
 +      s = (__ul_mwc.present && __ul_mwc.level >= 12
 +	   && __ul_mwc.freq >= 4000000u) ? 1 : -1;
@@ -8144,10 +8159,20 @@ index 0000000..616310e
 +{
 +  pthread_t t = (pthread_t) owner;
 +  int state;
-+  if (owner <= BKL_CORE0 || t->mwc_handle == 0)
++  if (owner <= BKL_CORE0)
 +    return 0;
-+  if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), t->mwc_handle,
-+	     &state) != NULL)
++  /* 2026 (P94, external audit F-04): OWNER may have let go, ended and
++     been freed since it was seen (its node reused): believe the answer
++     only if the lock still has that owner, with the same handle, and
++     the node is still a thread.  */
++  int handle = t->mwc_handle;
++  if (handle == 0)
++    return 0;
++  if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), handle, &state)
++      != NULL)
++    return 0;
++  if (__atomic_load_n (&bkl.owner, __ATOMIC_ACQUIRE) != owner
++      || t->mwc_handle != handle || t->magic != PTHREAD_MAGIC)
 +    return 0;
 +  return state == 4 || state == 5;
 +}
@@ -8663,12 +8688,18 @@ index 0000000..616310e
 +     bits: divide then, as before.)  */
 +  if (f < 4000000u)
 +    return f ? d / f * 1000000000ull + (d % f) * 1000000000ull / f : 0;
-+  if (tk_freq != f)
++  /* 2026 (P94, external audit F-03): tk_mul is published before tk_freq
++     (release), and read after it (acquire): another core seeing the new
++     tk_freq sees its tk_mul, never 0.  */
++  uint64_t m;
++  if (__atomic_load_n (&tk_freq, __ATOMIC_ACQUIRE) == f)
++    m = __atomic_load_n (&tk_mul, __ATOMIC_RELAXED);
++  else
 +    {
-+      tk_mul = (uint32_t) (((1000000000ull << 24) + f / 2) / f);
-+      tk_freq = f;
++      m = (uint32_t) (((1000000000ull << 24) + f / 2) / f);
++      __atomic_store_n (&tk_mul, (uint32_t) m, __ATOMIC_RELAXED);
++      __atomic_store_n (&tk_freq, f, __ATOMIC_RELEASE);
 +    }
-+  uint64_t m = tk_mul;
 +  uint32_t lo = (uint32_t) d, hi = (uint32_t) (d >> 32);
 +  return (((uint64_t) hi * m) << 8) + (((uint64_t) lo * m) >> 24);
 +}
@@ -9815,7 +9846,7 @@ index 0000000..616310e
 +{
 +  if (!__ul_mwc_read_env () && !__ul_mwc_program_default)
 +    return 0;
-+  if (!__ul_mwc.asked)
++  if (!__atomic_load_n (&__ul_mwc.asked, __ATOMIC_ACQUIRE))
 +    __ul_mwc_detect ("MWC_Info");
 +  if (!__ul_mwc.present || __ul_mwc.version < 2 || rt.failed)
 +    return 0;
@@ -9924,7 +9955,7 @@ index 0000000..616310e
 +      if (bkl.owner != (unsigned int) thread)
 +	{
 +	  thread->mwc_ctx = ctx;
-+	  thread->suspended = 1;
++	  __atomic_store_n (&thread->suspended, 1, __ATOMIC_SEQ_CST);
 +	  return 0;
 +	}
 +      (void) _swix (MWC_SWI (MWC_ThreadResume), _IN(0), thread->mwc_handle);
@@ -9961,7 +9992,7 @@ index 0000000..616310e
 +{
 +  if (!thread->suspended)
 +    return 0;
-+  thread->suspended = 0;
++  __atomic_store_n (&thread->suspended, 0, __ATOMIC_SEQ_CST);
 +  thread->mwc_ctx = NULL;
 +  if (_swix (MWC_SWI (MWC_ThreadResume), _IN(0), thread->mwc_handle) != NULL)
 +    return ESRCH;
@@ -9988,7 +10019,7 @@ index 0000000..616310e
 +void
 +__ul_mwc_suspend_core0 (pthread_t thread)
 +{
-+  thread->suspended = 1;
++  __atomic_store_n (&thread->suspended, 1, __ATOMIC_SEQ_CST);
 +  __atomic_thread_fence (__ATOMIC_SEQ_CST);
 +  while (*(pthread_t volatile *) &__pthread_running_thread == thread)
 +    mwc_yield ();
@@ -10104,7 +10135,7 @@ index 37f75aa..a9b7016 100644
    node->ret = NULL;
    node->mutex = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/np.c b/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
-index b7d600e..e366900 100644
+index b7d600e..f585966 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
 @@ -12,6 +12,9 @@
@@ -10148,7 +10179,7 @@ index b7d600e..e366900 100644
  
    return 0;
  }
-@@ -111,6 +131,19 @@ pthread_suspend_thread(pthread_t thread)
+@@ -111,8 +131,21 @@ pthread_suspend_thread(pthread_t thread)
  {
    if (!thread || thread == __pthread_running_thread)
      return EINVAL;
@@ -10166,9 +10197,12 @@ index b7d600e..e366900 100644
 +    }
 +#endif
  
-   thread->suspended = 1;
+-  thread->suspended = 1;
++  __atomic_store_n (&thread->suspended, 1, __ATOMIC_SEQ_CST);
  
-@@ -122,6 +155,10 @@ pthread_resume_thread(pthread_t thread)
+   return 0;
+ }
+@@ -122,8 +155,12 @@ pthread_resume_thread(pthread_t thread)
  {
    if (!thread)
      return EINVAL;
@@ -10177,8 +10211,11 @@ index b7d600e..e366900 100644
 +    return __ul_mwc_resume_thread (thread);	/* (P22) */
 +#endif
  
-   thread->suspended = 0;
+-  thread->suspended = 0;
++  __atomic_store_n (&thread->suspended, 0, __ATOMIC_SEQ_CST);
  
+   return 0;
+ }
 @@ -133,6 +170,14 @@ pthread_get_thread_registers(pthread_t thread, mcontext_t *buffer)
  {
    if (!thread || !buffer)
@@ -10195,10 +10232,10 @@ index b7d600e..e366900 100644
    memcpy (buffer->gregs, thread->saved_context->r, sizeof(gregset_t));
    /* FIXME: Do we need to copy the FP/VFP regs as well?  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/once.c b/gcc4/recipe/files/gcc/libunixlib/pthread/once.c
-index 3c9205e..57666d7 100644
+index 3c9205e..5ea6c17 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/once.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/once.c
-@@ -4,40 +4,82 @@
+@@ -4,40 +4,87 @@
  #include <errno.h>
  #include <pthread.h>
  
@@ -10264,8 +10301,9 @@ index 3c9205e..57666d7 100644
      return EINVAL;
  
 +  /* Already done: nothing to wait for.  The value is only ever set to
-+     ONCE_DONE after the init routine has returned.  */
-+  if (*(volatile pthread_once_t *) once_control == ONCE_DONE)
++     ONCE_DONE after the init routine has returned.  2026 (P94): an
++     acquire load (audit F-01).  */
++  if (__atomic_load_n (once_control, __ATOMIC_ACQUIRE) == ONCE_DONE)
 +    return 0;
 +
    pthread_mutex_lock (&once_mutex); /* This won't fail */
@@ -10287,7 +10325,11 @@ index 3c9205e..57666d7 100644
  
 -      *once_control = 1;
 +      pthread_mutex_lock (&once_mutex);
-+      *once_control = ONCE_DONE;
++      /* 2026 (P94, external audit F-01): a release store, paired with the
++	 acquire load above: a thread on another core (MWC) that sees
++	 ONCE_DONE without the mutex also sees what the init routine
++	 wrote.  */
++      __atomic_store_n (once_control, ONCE_DONE, __ATOMIC_RELEASE);
 +      pthread_cond_broadcast (&once_cond);
      }
  
