@@ -85,6 +85,9 @@
                must hold lines a to f and be closed afterwards.
      cputime   (P82) getrusage and CLOCK_PROCESS_CPUTIME_ID to the
                microsecond, agreeing with clock (), never backwards.
+     todfine   (P84) gettimeofday and CLOCK_REALTIME on this core to the
+               microsecond: many values, never backwards, near time ().
+     hiddensfx (P85) ".h" is a hidden file (RISC OS /h), not a suffix.
      sfixdir   (P83) a Unix directory named "c" (a suffix): mkdir, a file
                in it, stat, readdir; "getopt/c" still means getopt.c.
      popenfail2 (P81) as popenfail, with commands that redirect their own
@@ -2720,6 +2723,88 @@ sfixdir_mode (void)
   return bad;
 }
 
+/* (P84) Octave's gap 20, second half: gettimeofday and CLOCK_REALTIME on
+   this core to the microsecond: 20,000 reads give many values, never go
+   back, and stay within a centisecond of RISC OS's clock (time ()).  */
+static int
+todfine_mode (void)
+{
+  int bad = 0, distinct = 0, back = 0, zero = 0;
+  struct timeval tv, prev = { 0, 0 };
+  long long t0 = now_ns ();
+  for (int i = 0; i < 20000; i++)
+    {
+      gettimeofday (&tv, NULL);
+      if (i && (tv.tv_sec != prev.tv_sec || tv.tv_usec != prev.tv_usec))
+	distinct++;
+      if (i && (tv.tv_sec < prev.tv_sec
+		|| (tv.tv_sec == prev.tv_sec && tv.tv_usec < prev.tv_usec)))
+	back++;
+      prev = tv;
+    }
+  long long t1 = now_ns ();
+  /* tic/toc of nothing, 2,000 times.  */
+  for (int i = 0; i < 2000; i++)
+    {
+      struct timespec a, b;
+      clock_gettime (CLOCK_REALTIME, &a);
+      clock_gettime (CLOCK_REALTIME, &b);
+      if (a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec)
+	zero++;
+      if (b.tv_sec < a.tv_sec || (b.tv_sec == a.tv_sec && b.tv_nsec < a.tv_nsec))
+	back++;
+    }
+  time_t now = time (NULL);
+  gettimeofday (&tv, NULL);
+  long d = (long) (tv.tv_sec - now);
+  printf ("todfine: 20,000 gettimeofday on this core in %lld ms: %d changes,"
+	  " %d backwards; 2,000 CLOCK_REALTIME pairs: %d equal; against"
+	  " time (): %ld s\n", (t1 - t0) / 1000000, distinct, back, zero, d);
+  if (distinct < 1000 || back || zero > 1000 || d < 0 || d > 1)
+    printf ("WRONG\n"), bad++;
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
+/* (P85) Octave's gap 26: hidden files named like a suffix (".h", ".c"):
+   written and read back, and no directory "h" made.  */
+static int
+hiddensfx_mode (void)
+{
+  int bad = 0;
+  struct stat st;
+  const char *base = "/<Wimp$ScrapDir>/ul26x";
+  mkdir (base, 0777);
+  if (chdir (base))
+    printf ("WRONG: chdir\n"), bad++;
+  FILE *f = fopen (".h", "w");
+  if (!f || fputs ("hidden\n", f) < 0 || fclose (f))
+    printf ("WRONG: can't write .h\n"), bad++;
+  char line[32] = "";
+  f = fopen (".h", "r");
+  if (!f || !fgets (line, sizeof line, f) || strcmp (line, "hidden\n"))
+    printf ("WRONG: can't read .h back\n"), bad++;
+  if (f)
+    fclose (f);
+  if (stat ("h", &st) == 0)
+    printf ("WRONG: a \"h\" was made\n"), bad++;
+  f = fopen ("h", "w");
+  if (!f || fclose (f))
+    printf ("WRONG: can't make a file h after .h\n"), bad++;
+  int type = 0;
+  _swix (OS_File, _INR (0, 1) | _OUT (0), 17, "<Wimp$ScrapDir>.ul26x./h",
+	 &type);
+  if (type != 1)
+    printf ("WRONG: .h isn't the RISC OS file /h (type %d)\n", type), bad++;
+  remove (".h");
+  remove ("h");
+  chdir ("/<Wimp$ScrapDir>");
+  rmdir (base);
+  printf ("hiddensfx: .h written and read back as RISC OS /h; no directory h"
+	  "\n%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2762,6 +2847,10 @@ main (int argc, char **argv)
     return cputime_mode ();
   if (strcmp (mode, "sfixdir") == 0)
     return sfixdir_mode ();
+  if (strcmp (mode, "todfine") == 0)
+    return todfine_mode ();
+  if (strcmp (mode, "hiddensfx") == 0)
+    return hiddensfx_mode ();
   if (strcmp (mode, "closename") == 0 && argc > 2)
     return closename_mode (argv[2]);
   if (strcmp (mode, "profile") == 0 || strcmp (mode, "profcheck") == 0)

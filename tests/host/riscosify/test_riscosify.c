@@ -99,6 +99,12 @@ main (void)
   t ("run/c", "run/c");				/* "run" is a file */
   fake_objects = NULL;
 
+  /* 2026 (P85): a hidden file named like a suffix isn't swapped.  */
+  t (".h", "/h");
+  t ("dir/.c", "dir./c");
+  t ("x.h", "h.x");
+  t (".octaverc", "/octaverc");
+
   printf ("riscosify: %d checks, %d failed\n", checks, failures);
   return failures != 0;
 }

@@ -560,8 +560,13 @@ translate_or_null (int create_dir, int flags,
   /* Terminate the output */
   *out = '\0';
 
-  /* See if the leafname suffix matches a known suffix */
-  if (last_out_dot && !(flags & __RISCOSIFY_NO_SUFFIX))
+  /* See if the leafname suffix matches a known suffix.  2026 (P85, the
+     GNU Octave port's gap 26): not when nothing comes before the dot: a
+     leafname like ".h" is a hidden file, not an empty name with the
+     suffix "h".  fopen (".h", "w") made a directory "h" and then failed
+     to open a file with an empty name in it.  */
+  if (last_out_dot && last_out_dot != last_out_slash
+      && !(flags & __RISCOSIFY_NO_SUFFIX))
     suffix = __sfixfind (last_out_dot + 1, strlen (last_out_dot + 1));
   else
     suffix = NULL;
