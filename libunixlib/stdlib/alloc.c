@@ -4189,10 +4189,16 @@ static const unsigned short tc_lbound[TC_LBINS] =
    and jemalloc do).  */
 #define TC_BYTES_CAP (1u << 20)
 
+/* 2026 (P103): twice as deep again (128, 64, 16), so a batch moved
+   under the lock is twice as big.  Strada's stage 2 (10 Dec, rc60's
+   LockStats): 846,044 takings of the lock on the workers, 96% of them
+   malloc's (245,466 misses, 160,845 frees that found their size full),
+   with one thread mallocing and another freeing.  The byte cap is
+   unchanged.  */
 static __inline unsigned int
 tc_limit (unsigned int idx)
 {
-  return idx < 32 ? 64 : idx < TC_BINS ? 32 : 8;
+  return idx < 32 ? 128 : idx < TC_BINS ? 64 : 16;
 }
 
 struct __ul_tcache
@@ -4504,6 +4510,26 @@ void __free (void *ptr)
     {
       pthread_t t = tc_thread ();
       struct __ul_tcache *tc = t != NULL ? t->mwc_tcache : NULL;
+      /* 2026 (P103): a thread on another core that frees before it has
+	 malloced (one that frees what others made) gets its cache here,
+	 as malloc makes one; every free of such a thread took the lock
+	 (Strada: 277,440 takings at one free).  Not on core 0: there a
+	 finished thread's node is freed while it is still the running
+	 thread (__pthread_cleanup_idle), and a cache made for it then
+	 was written after the node had gone (errnotest).  */
+      if (tc == NULL && t != NULL && t->mwc_aux && tc_state != 1)
+	{
+	  int lock = gbl->pthread_system_running;
+	  if (lock)
+	    __pthread_disable_ints ();
+	  tc = tc_make_unlocked (gbl->malloc_state, t);
+	  if (tc == NULL)
+	    free_unlocked (gbl->malloc_state, ptr);
+	  if (lock)
+	    __pthread_enable_ints ();
+	  if (tc == NULL)
+	    return;
+	}
       if (tc != NULL)
 	{
 	  mchunkptr p = mem2chunk (ptr);
@@ -4548,6 +4574,37 @@ weak_alias (__free, free)
 void *__realloc (void *ptr, size_t bytes)
 {
   struct ul_global *gbl = &__ul_global;
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P103): a small block of a thread with a cache: a block that
+     already fits (and dlmalloc wouldn't split) is kept; otherwise a new
+     one through malloc, the contents copied and the old one freed, each
+     from or to the cache when they can be, without the lock.  As
+     dlmalloc's realloc, the old block's usable bytes are copied (up to
+     the new size).  */
+  if (ptr != NULL && bytes != 0 && bytes <= TC_LMAX_REQ)
+    {
+      pthread_t t = tc_thread ();
+      if (t != NULL && t->mwc_tcache != NULL)
+	{
+	  mchunkptr p = mem2chunk (ptr);
+	  CHUNK_SIZE_T oldsize = chunksize (p);
+	  if (!chunk_is_mmapped (p) && oldsize <= TC_LMAX_CHUNK + 64)
+	    {
+	      CHUNK_SIZE_T nb = request2size (bytes);
+	      if (oldsize >= nb && oldsize - nb < MINSIZE)
+		return ptr;
+	      void *n = __malloc (bytes);
+	      if (n == NULL)
+		return NULL;	/* (the old block is left as it was) */
+	      size_t keep = oldsize - SIZE_SZ;
+	      memcpy (n, ptr, keep < bytes ? keep : bytes);
+	      __free (ptr);
+	      return n;
+	    }
+	}
+    }
+#endif
 
   if (gbl->pthread_system_running)
     __pthread_disable_ints ();
@@ -4621,6 +4678,26 @@ void *__calloc (size_t n, size_t elem_size)
 {
   void *ptr;
   struct ul_global *gbl = &__ul_global;
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P103): a small block for a thread with a cache: malloc (from
+     the cache if it can) and zero it.  */
+  {
+    size_t bytes = n * elem_size;
+    if ((n == 0 || bytes / n == elem_size) && bytes != 0
+	&& bytes <= TC_LMAX_REQ)
+      {
+	pthread_t t = tc_thread ();
+	if (t != NULL && t->mwc_tcache != NULL)
+	  {
+	    ptr = __malloc (bytes);
+	    if (ptr != NULL)
+	      memset (ptr, 0, bytes);
+	    return ptr;
+	  }
+      }
+  }
+#endif
 
   if (gbl->pthread_system_running)
     __pthread_disable_ints ();
