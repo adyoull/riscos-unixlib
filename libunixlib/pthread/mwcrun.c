@@ -323,7 +323,7 @@ __ul_mwc_core0_counter (uint64_t *ticks)
   int s = c0_counter;
   if (s == 0)
     {
-      if (!__ul_mwc.asked)
+      if (!__atomic_load_n (&__ul_mwc.asked, __ATOMIC_ACQUIRE))
 	__ul_mwc_detect ("MWC_Info");
       s = (__ul_mwc.present && __ul_mwc.level >= 12
 	   && __ul_mwc.freq >= 4000000u) ? 1 : -1;
@@ -481,10 +481,20 @@ owner_dead (unsigned int owner)
 {
   pthread_t t = (pthread_t) owner;
   int state;
-  if (owner <= BKL_CORE0 || t->mwc_handle == 0)
+  if (owner <= BKL_CORE0)
     return 0;
-  if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), t->mwc_handle,
-	     &state) != NULL)
+  /* 2026 (P94, external audit F-04): OWNER may have let go, ended and
+     been freed since it was seen (its node reused): believe the answer
+     only if the lock still has that owner, with the same handle, and
+     the node is still a thread.  */
+  int handle = t->mwc_handle;
+  if (handle == 0)
+    return 0;
+  if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), handle, &state)
+      != NULL)
+    return 0;
+  if (__atomic_load_n (&bkl.owner, __ATOMIC_ACQUIRE) != owner
+      || t->mwc_handle != handle || t->magic != PTHREAD_MAGIC)
     return 0;
   return state == 4 || state == 5;
 }
@@ -1000,12 +1010,18 @@ ticks_to_ns (uint64_t d)
      bits: divide then, as before.)  */
   if (f < 4000000u)
     return f ? d / f * 1000000000ull + (d % f) * 1000000000ull / f : 0;
-  if (tk_freq != f)
+  /* 2026 (P94, external audit F-03): tk_mul is published before tk_freq
+     (release), and read after it (acquire): another core seeing the new
+     tk_freq sees its tk_mul, never 0.  */
+  uint64_t m;
+  if (__atomic_load_n (&tk_freq, __ATOMIC_ACQUIRE) == f)
+    m = __atomic_load_n (&tk_mul, __ATOMIC_RELAXED);
+  else
     {
-      tk_mul = (uint32_t) (((1000000000ull << 24) + f / 2) / f);
-      tk_freq = f;
+      m = (uint32_t) (((1000000000ull << 24) + f / 2) / f);
+      __atomic_store_n (&tk_mul, (uint32_t) m, __ATOMIC_RELAXED);
+      __atomic_store_n (&tk_freq, f, __ATOMIC_RELEASE);
     }
-  uint64_t m = tk_mul;
   uint32_t lo = (uint32_t) d, hi = (uint32_t) (d >> 32);
   return (((uint64_t) hi * m) << 8) + (((uint64_t) lo * m) >> 24);
 }
@@ -2152,7 +2168,7 @@ __ul_mwc_processors (void)
 {
   if (!__ul_mwc_read_env () && !__ul_mwc_program_default)
     return 0;
-  if (!__ul_mwc.asked)
+  if (!__atomic_load_n (&__ul_mwc.asked, __ATOMIC_ACQUIRE))
     __ul_mwc_detect ("MWC_Info");
   if (!__ul_mwc.present || __ul_mwc.version < 2 || rt.failed)
     return 0;
@@ -2261,7 +2277,7 @@ suspend_aux (pthread_t thread)
       if (bkl.owner != (unsigned int) thread)
 	{
 	  thread->mwc_ctx = ctx;
-	  thread->suspended = 1;
+	  __atomic_store_n (&thread->suspended, 1, __ATOMIC_SEQ_CST);
 	  return 0;
 	}
       (void) _swix (MWC_SWI (MWC_ThreadResume), _IN(0), thread->mwc_handle);
@@ -2298,7 +2314,7 @@ __ul_mwc_resume_thread (pthread_t thread)
 {
   if (!thread->suspended)
     return 0;
-  thread->suspended = 0;
+  __atomic_store_n (&thread->suspended, 0, __ATOMIC_SEQ_CST);
   thread->mwc_ctx = NULL;
   if (_swix (MWC_SWI (MWC_ThreadResume), _IN(0), thread->mwc_handle) != NULL)
     return ESRCH;
@@ -2325,7 +2341,7 @@ extern pthread_t __pthread_running_thread;
 void
 __ul_mwc_suspend_core0 (pthread_t thread)
 {
-  thread->suspended = 1;
+  __atomic_store_n (&thread->suspended, 1, __ATOMIC_SEQ_CST);
   __atomic_thread_fence (__ATOMIC_SEQ_CST);
   while (*(pthread_t volatile *) &__pthread_running_thread == thread)
     mwc_yield ();

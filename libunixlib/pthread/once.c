@@ -57,8 +57,9 @@ pthread_once (pthread_once_t *once_control, void (*init_routine) (void))
     return EINVAL;
 
   /* Already done: nothing to wait for.  The value is only ever set to
-     ONCE_DONE after the init routine has returned.  */
-  if (*(volatile pthread_once_t *) once_control == ONCE_DONE)
+     ONCE_DONE after the init routine has returned.  2026 (P94): an
+     acquire load (audit F-01).  */
+  if (__atomic_load_n (once_control, __ATOMIC_ACQUIRE) == ONCE_DONE)
     return 0;
 
   pthread_mutex_lock (&once_mutex); /* This won't fail */
@@ -78,7 +79,11 @@ pthread_once (pthread_once_t *once_control, void (*init_routine) (void))
       pthread_cleanup_pop (0);
 
       pthread_mutex_lock (&once_mutex);
-      *once_control = ONCE_DONE;
+      /* 2026 (P94, external audit F-01): a release store, paired with the
+	 acquire load above: a thread on another core (MWC) that sees
+	 ONCE_DONE without the mutex also sees what the init routine
+	 wrote.  */
+      __atomic_store_n (once_control, ONCE_DONE, __ATOMIC_RELEASE);
       pthread_cond_broadcast (&once_cond);
     }
 

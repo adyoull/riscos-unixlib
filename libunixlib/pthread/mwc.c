@@ -53,15 +53,16 @@ __ul_mwc_detect (const char *info_name)
      in between sees "not asked" and asks again, which gives the same
      answer (review).  */
   __ul_mwc.present = present;
-  __asm__ volatile ("" ::: "memory");
-  __ul_mwc.asked = 1;
+  /* 2026 (P94, audit F-06): a release store, not a compiler barrier, so
+     another core seeing asked sees the answer too.  */
+  __atomic_store_n (&__ul_mwc.asked, 1, __ATOMIC_RELEASE);
   return present;
 }
 
 int
 __ul_mwc_read_env (void)
 {
-  if (!__ul_mwc.env_read)
+  if (!__atomic_load_n (&__ul_mwc.env_read, __ATOMIC_ACQUIRE))
     {
       /* UnixLib$MWC: "1" means every thread asks.  Read with _swix, so a
 	 missing or too-long value leaves errno and the error buffer
@@ -76,8 +77,7 @@ __ul_mwc_read_env (void)
 	  env = strcmp (buf, "1") == 0;
 	}
       __ul_mwc.env = env;
-      __asm__ volatile ("" ::: "memory");
-      __ul_mwc.env_read = 1;
+      __atomic_store_n (&__ul_mwc.env_read, 1, __ATOMIC_RELEASE);	/* (P94) */
     }
   return __ul_mwc.env;
 }
@@ -180,7 +180,7 @@ __pthread_mwc_wanted (const pthread_attr_t *attr)
   if (!want)
     return 0;
   /* MWC is looked for only once something asks for it.  */
-  if (!__ul_mwc.asked)
+  if (!__atomic_load_n (&__ul_mwc.asked, __ATOMIC_ACQUIRE))
     __ul_mwc_detect ("MWC_Info");
   return __ul_mwc.present;
 }

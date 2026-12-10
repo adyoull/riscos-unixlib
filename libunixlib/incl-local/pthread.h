@@ -99,8 +99,12 @@ struct __pthread_thread
   /* Is the thread detached of can it still be joined to.  */
   unsigned int detachstate : 1;
 
-  /* Is the thread suspended.  */
-  unsigned int suspended : 1;
+  /* 2026 (P94, external audit F-02): was "suspended", which is now a
+     word of its own at the end: it is written from core 0 and from
+     threads on other cores (MWC), and a read-modify-write of this
+     shared word could lose another flag.  Kept so the flags after it
+     stay where they were.  */
+  unsigned int suspended_was_here : 1;
 
   /* 2026: in a fork () child, a thread other than the one that forked:
      it doesn't exist there (POSIX).  It is off the child's thread list,
@@ -178,6 +182,12 @@ struct __pthread_thread
   int mwc_fault_kind;
   unsigned int mwc_fault_fsr, mwc_fault_far, mwc_fault_pc;
   volatile int mwc_fault_rec;
+
+  /* 2026 (P94, audit F-02): is the thread suspended
+     (pthread_suspend_thread): a word of its own, written with __atomic
+     stores, as core 0 and other cores (MWC) both change it.  At the
+     end: nothing in assembler refers to it.  */
+  volatile int suspended;
 };
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */
