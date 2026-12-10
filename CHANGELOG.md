@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc58 (2026-12-10, pre-release, tag v5.0.3.13-rc58)
+
+5.0.3.13-rc57 plus P90 and P91. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.
+
+- **`uname ()` works on a thread on another core** (P90, for the OpenJDK port). It was an undefined instruction there, and the thread ended.
+- **The signal for an aux thread's fault names the faulting instruction** (P91). Its `arm_pc`, `si_addr` and `si_code` come from MWC's report; they were core 0's own registers.
+
 ## 5.0.3.13-rc57 (2026-12-10, pre-release, tag v5.0.3.13-rc57)
 
 5.0.3.13-rc56 plus P89. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.

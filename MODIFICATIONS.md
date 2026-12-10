@@ -2917,6 +2917,38 @@ How it works:
 - an ordinary fault afterwards is one level.
 `faultnestmax` (17 levels) ends with the recursion message (rc 139). rc56 ends at the first nested fault (rc 139). `faultresume`, `pmptest fault`/`fixfault`, `faulttest`, `stacktest over` and `mwcruntest` are as before, and so is the regression set.
 
+### P90. `uname ()` works on another core (`unix/uname.c`, `unix/unix.c`) - commit `9f716d8`
+
+**Problem.** The OpenJDK port on MWC (10 Dec). `uname` finds the CPU architecture with `__get_cpu_arch`, which does `OS_EnterOS`, then reads the CP15 ID register.
+- On a thread on another core, `OS_EnterOS` is forwarded to core 0, so the read runs in user mode: an undefined instruction, and the thread ended.
+- HotSpot calls `uname` early in VM start-up, so every Java run on MWC died there.
+
+**Change.** `__unixinit` (core 0, at start-up) finds the architecture once and keeps it (`__ul_cpu_arch1`); `uname` uses that. The other `OS_EnterOS` sites in UnixLib only run on core 0: the signal handlers, the context switcher, and `pthread_yield`, which goes to `MWC_Yield` on another core.
+
+**Performance and behaviour.** One `OS_EnterOS` at start-up (it was already done once there, for the minimum-architecture check); `uname` no longer does it. Same answer on every core.
+
+**Verification.** `mwcruntest workerfault` (Pi, twice): `uname`'s machine is "armv7l" on core 0 and on an aux thread. Linked with rc57 the aux thread faults ("undefined instruction at &0005519C") and the program ends.
+
+### P91. An aux thread's fault: the signal names its instruction and address (`pthread/mwcrun.c`, `signal/post.c`) - commit `6987db1`
+
+**Problem.** The OpenJDK port (10 Dec). When a thread on another core faults, it ends, and core 0 raises SIGILL/SIGSEGV for it (`handle_faults`, with `raise ()`). The handler's context was then core 0's own interrupted registers, so `arm_pc` and `si_addr` pointed into `__os_print` or the yield code, not at the faulting instruction. That sent the port's debugging the wrong way.
+
+**Change.** `handle_faults` calls `__ul_exception_from_worker` with what `MWC_ThreadInfo` reports:
+- `arm_pc` is the faulting instruction;
+- `si_addr` and `fault_address` are the data address for a data abort, and the pc otherwise;
+- `si_code` is SEGV_ACCERR or SEGV_MAPERR as in P87, and ILL_ILLOPC for SIGILL;
+- MWC doesn't keep the other registers, so they are 0 (cpsr USR). The default action's "Registers saved at the fault" shows the same.
+
+The thread has ended, so a handler that moves `arm_pc` changes nothing: the restart (P87) and the nested delivery (P89) don't apply to these.
+
+**Performance and behaviour.** No change unless an aux thread faults.
+
+**Verification.** `mwcruntest workerfault` (Pi, twice):
+- `udf` on an aux thread: the handler gets SIGILL with `arm_pc` and `si_addr` the `udf`, and ILL_ILLOPC.
+- A load from a PROT_NONE page: SIGSEGV with `arm_pc` the `ldr`, `si_addr` page + 8, and SEGV_ACCERR.
+- Core 0 carries on, and the handler stays set.
+- `faultnest`, `faultresume` and `mwcruntest` are as before; L3's `mwcruntest fault` (an aux fault with no handler) still ends with rc 203; the regression set is as for rc57.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
