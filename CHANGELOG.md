@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc50 (2026-12-10, pre-release, tag v5.0.3.13-rc50)
+
+5.0.3.13-rc49 plus P79. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.
+
+- **`popen` no longer aborts when a `pthread_atfork` handler waits for a thread** (P79, Octave's gap 23: OpenBLAS's handler joins its workers). `pclose` of a write-mode pipe other than the newest now removes the right entry.
+
 ## 5.0.3.13-rc49 (2026-12-10, pre-release, tag v5.0.3.13-rc49)
 
 5.0.3.13-rc48 plus P78. libtool `-version-info` 17:0:12 (unchanged). On the owner's Pi 4 with MWC 0.44, the mmap tests and `mwcruntest` give the same results as rc48.

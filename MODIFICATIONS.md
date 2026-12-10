@@ -2726,6 +2726,21 @@ Our test didn't show Strada's 10–18% on rc43; P63 removes the extra work that 
   - rc48 and rc47 passed it too: on native MWC the SWIs are quick and the window is narrow. The change rests on the reasoning above.
 - **Also run on the Pi:** `pmptest`, `pmpmt`, `eprintf`, `mapcache`, `mcachetest`, `bigmaptest`, `tcache`, `bursts` and `mwcruntest`, all as rc48.
 
+### P79. `popen` and `pclose` hold no lock across `vfork` (`stdio/popen.c`) - commit `e803fe1`
+
+**Problem.** Octave's gap 23 (9 Dec, Pi 4, MWC 0.44). Octave's `system ()` calls `popen`, which calls `vfork`. `vfork` runs the `pthread_atfork` prepare handlers, and OpenBLAS's handler joins its worker threads. `popen` had `PTHREAD_UNSAFE` (thread switching held off) for the whole call, so the join's wait called `pthread_yield` under the hold and aborted ("pthread_yield called with context switching disabled"). POSIX lets prepare handlers take locks and wait. `system ()` holds nothing, and a program's own `fork`/`vfork` is fine. Three smaller faults in the same file:
+- `pclose` of a write-mode pipe that wasn't the newest unlinked the wrong entry from the list (`prev = pwr` was set after the step).
+- That search used a `static` pointer.
+- `popen` freed `pwr` before freeing `pwr->command` when `fdopen` failed.
+
+**Change.**
+- **`popen` and `pclose` take no hold for the whole call.** `vfork` needs none from its caller: it stops the thread switcher and parks threads on other cores itself, and the child has finished when it returns. `fdopen`, `fclose` and `fflush` take their own.
+- **The write-mode list is changed under a short `__pthread_disable_ints`.**
+- **`pclose` is a cancellation point** (`PTHREAD_SAFE_CANCELLATION`), as POSIX has it.
+- The three faults above are fixed.
+
+**Verification.** `mwcruntest popenfork` (new, Pi, MWC 0.44, twice): a prepare handler that joins an aux thread, and a parent handler that starts a new one, around 3 read-mode `popen ("Echo hello")`. Each reads "hello". Then three write-mode pipes are closed in the order 2, 1, 3; all three commands run and `pclose` succeeds. The same test built with rc48 aborts as in Octave's report. Also as before: `mwcruntest system`, `stdio` and the full `mwcruntest`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
