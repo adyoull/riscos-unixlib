@@ -2892,6 +2892,31 @@ The signals that do come through the vectors (on MWC's cores) had `arm_pc` past 
 
 **Verification.** `mwcruntest faultresume` takes 10,000 faults with one `sigaction`, and checks that a `signal ()` handler is still reset after one; `sleep`, `system` and the regression set as before.
 
+### P89. A fault in a signal handler is delivered again, nested (`signal/post.c`) - commit `25d4382`
+
+**Problem.** The OpenJDK port, after rc56. HotSpot's error reporter, `SafeFetch32` and `os::is_readable_pointer` read memory that may fault from inside the SIGSEGV handler, and carry on by moving the pc, as on Linux.
+- On rc56 the second fault printed "UnixLib detected recursion of signal SIGSEGV. Exiting." and the program ended.
+- So a Java crash report stopped after its header, and the VM's diagnostics couldn't probe memory.
+
+**Change.** In `__unixlib_raise_signal`, a SIGSEGV or SIGILL that comes from a fault (RISC OS error &80000000-&80000002, P87) while a handler runs is delivered at once, nested, as POSIX does, when:
+- it has a handler (not SIG_DFL or SIG_IGN);
+- the thread hasn't blocked it with `pthread_sigmask`;
+- fewer than 16 handlers are running (`__ul_global.executing_signalhandler`).
+
+How it works:
+- **The process mask is not consulted.** It holds the signal only because its own handler is running (`post_signal` adds it). HotSpot unblocks it with `pthread_sigmask`, and a fault can't be left pending anyway, since its instruction can't carry on.
+- **Each delivery's context and siginfo are its own**, on its stack: no longer `ss->ucontext` and `ss->siginfo`. So the outer handler's context survives the nested one, and a `siglongjmp` out of the inner handler (HotSpot's crash protection) leaves nothing behind. `sigsetjmp` already restores `currently_handling`, `executing_signalhandler` and the pthread hold.
+- **Resuming from a nested handler** (pc moved) undoes just that level: `executing_signalhandler` − 1 and one `__pthread_enable_ints`. The outer handler then carries on, still handling.
+- **Otherwise as before:** with SIG_DFL (for example after `signal ()`'s reset), or beyond 16 levels, the recursion message ends the program.
+
+**Performance and behaviour.** No cost without a nested fault; a nested level takes about 16 µs on the Pi 4. Programs whose handler doesn't fault see no change. A nested delivery runs on the outer handler's stack, about 370 bytes a level below it.
+
+**Verification.** `mwcruntest faultnest` (Pi, three times): each level faults on its own address and checks its own `arm_pc`, `si_addr` and `arm_r1`, before and after the nested fault:
+- 2, 3 and 16 levels: 1000, 1000 and 100 rounds, all right;
+- an inner handler that `siglongjmp`s back into the outer one: 1000 of 1000;
+- an ordinary fault afterwards is one level.
+`faultnestmax` (17 levels) ends with the recursion message (rc 139). rc56 ends at the first nested fault (rc 139). `faultresume`, `pmptest fault`/`fixfault`, `faulttest`, `stacktest over` and `mwcruntest` are as before, and so is the regression set.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

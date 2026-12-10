@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc57 (2026-12-10, pre-release, tag v5.0.3.13-rc57)
+
+5.0.3.13-rc56 plus P89. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.
+
+- **A fault inside a SIGSEGV/SIGILL handler is delivered again, nested** (P89, for the OpenJDK port). It ended the program with "recursion of signal SIGSEGV". The handler's own context is kept, and `siglongjmp` out of the inner handler works. Up to 16 levels; with SIG_DFL it ends as before.
+
 ## 5.0.3.13-rc56 (2026-12-10, pre-release, tag v5.0.3.13-rc56)
 
 5.0.3.13-rc55 plus P87 and P88. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.
