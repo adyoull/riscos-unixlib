@@ -19249,7 +19249,7 @@ index bce2b55..ddd2ff1 100644
        return (void *) oldbrk;
      }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/exec.c b/gcc4/recipe/files/gcc/libunixlib/sys/exec.c
-index cdee4d5..5d987c6 100644
+index cdee4d5..d8dee82 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/exec.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/exec.c
 @@ -10,6 +10,7 @@
@@ -19270,7 +19270,19 @@ index cdee4d5..5d987c6 100644
  
  /* #define DEBUG 1 */
  #ifdef DEBUG
-@@ -364,6 +368,10 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -62,6 +66,11 @@ set_dde_cli (char *cli)
+   return 0;
+ }
+ 
++/* 2026 (P80): the RISC OS handle a vfork child's exec gave
++   OS_ChangeRedirection for output (-1: none), next to ul_out_pathname;
++   read by the parent in __fork_post (sys/vfork.c).  */
++int __ul_exec_out_handle = -1;
++
+ /* Execute program `execname' and pass command line arguments `argv'
+    and give it the environment `envp'.  */
+ int
+@@ -364,6 +373,10 @@ execve (const char *execname, char *const argv[], char *const envp[])
        envlen = 0;
      }
  
@@ -19281,7 +19293,16 @@ index cdee4d5..5d987c6 100644
    /* Setup RISC OS redirection.  This will only be used by non-UL child
       processes.  */
    if (sulproc->ppid != 1)
-@@ -411,6 +419,11 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -378,6 +391,8 @@ execve (const char *execname, char *const argv[], char *const envp[])
+ 		     (int) getfd (1)->devicehandle->handle : -1;
+       free ((void *)gbl->ul_out_pathname);
+       gbl->ul_out_pathname = (fh_out != -1) ? __canonicalise_handle (fh_out) : NULL;
++      /* 2026 (P80): and which handle it was, for __fork_post.  */
++      __ul_exec_out_handle = fh_out;
+ 
+       const _kernel_oserror *err;
+       if ((err = SWI_OS_ChangeRedirection (fh_in, fh_out,
+@@ -411,6 +426,11 @@ execve (const char *execname, char *const argv[], char *const envp[])
        __pthread_stop_ticker ();
        gbl->pthread_system_running = 0;
      }
@@ -19293,7 +19314,7 @@ index cdee4d5..5d987c6 100644
  
  #if __UNIXLIB_FEATURE_ITIMERS
    /* Stop any interval timers that might be running.  Technically
-@@ -443,12 +456,22 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -443,12 +463,22 @@ execve (const char *execname, char *const argv[], char *const envp[])
    sulproc->environ = newenviron;
    sulproc->environ_size = envlen;
  
@@ -19316,7 +19337,7 @@ index cdee4d5..5d987c6 100644
    /* If the DAs are being used, then delete the dynamic area. */
    __dynamic_area_exit ();
  
-@@ -466,8 +489,9 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -466,8 +496,9 @@ execve (const char *execname, char *const argv[], char *const envp[])
    /* Record the fact that the new process was the result of exec().  */
    sulproc->status.execed = 1;
  
@@ -19328,7 +19349,7 @@ index cdee4d5..5d987c6 100644
      {
        /* Tell the Shared Object Manager that the current client has exited.
  	 We can still access global variables afterwards, because the PIC
-@@ -477,7 +501,6 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -477,7 +508,6 @@ execve (const char *execname, char *const argv[], char *const envp[])
  
        (void) __os_swi (SOM_DeregisterClient, regs);
      }
@@ -21998,10 +22019,10 @@ index 26b930c..3c885b0 100644
    /* But check that application space has been increased by enough.  */
    if (mem->appspace_himem + incr > mem->appspace_limit)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c b/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c
-index 4290c5f..90df5c3 100644
+index 4290c5f..a03c036 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c
-@@ -11,7 +11,11 @@
+@@ -11,19 +11,73 @@
  #include <internal/local.h>
  #include <internal/dev.h>
  #include <internal/swiparams.h>
@@ -22013,7 +22034,12 @@ index 4290c5f..90df5c3 100644
  
  /* #define DEBUG 1 */
  #ifdef DEBUG
-@@ -21,9 +25,56 @@
+ #  include <sys/debug.h>
+ #endif
+ 
++/* (P80) sys/exec.c.  */
++extern int __ul_exec_out_handle;
++
  static int __saved_pthread_system_running;
  static const char *dde_prefix;
  
@@ -22071,7 +22097,7 @@ index 4290c5f..90df5c3 100644
  {
    struct ul_global *gbl = &__ul_global;
    struct __sul_process *sulproc = gbl->sulproc;
-@@ -51,6 +102,25 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
+@@ -51,6 +105,25 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
        __pthread_stop_ticker ();
      }
  
@@ -22097,7 +22123,7 @@ index 4290c5f..90df5c3 100644
    /* Save __ul_global.pthread_system_running, as the child process
       will always set it to 0 on exit.  */
    __saved_pthread_system_running = gbl->pthread_system_running;
-@@ -58,6 +128,13 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
+@@ -58,6 +131,13 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
    /* Take a snapshot of DDEUtils_Prefix value.  */
    dde_prefix = __get_dde_prefix ();
  
@@ -22111,7 +22137,7 @@ index 4290c5f..90df5c3 100644
  #if __UNIXLIB_FEATURE_ITIMERS
    /* Stop any interval timers.  */
    __stop_itimers ();
-@@ -76,10 +153,26 @@ __fork_post (pid_t pid, int isfork)
+@@ -76,10 +156,26 @@ __fork_post (pid_t pid, int isfork)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -22138,7 +22164,7 @@ index 4290c5f..90df5c3 100644
    if (pid == 0)
      {
        /* We are the child */
-@@ -98,6 +191,69 @@ __fork_post (pid_t pid, int isfork)
+@@ -98,6 +194,69 @@ __fork_post (pid_t pid, int isfork)
        /* There are now two processes sharing the dynamic area.  */
        __atomic_modify (&__dynamic_area_refcount, 1);
  
@@ -22208,7 +22234,7 @@ index 4290c5f..90df5c3 100644
        if (gbl->pthread_system_running)
          __pthread_atfork_callparentchild (0);
  
-@@ -109,6 +265,17 @@ __fork_post (pid_t pid, int isfork)
+@@ -109,6 +268,17 @@ __fork_post (pid_t pid, int isfork)
      {
        /* We are the parent (including the case when sul_fork failed).  */
  
@@ -22226,14 +22252,54 @@ index 4290c5f..90df5c3 100644
        /* Reset the DDEUtils' Prefix variable to the value before the fork,
           in case the child has changed it. */
        if (dde_prefix)
-@@ -145,6 +312,7 @@ __fork_post (pid_t pid, int isfork)
- 		  /* FIXME: is getfd (1)->devicehandle valid ? I.e. no need for
- 		     BADF (1) test ? */
- 		  getfd (1)->devicehandle->handle = (void *) prev_fh_out;
-+		  __fs_past_end_forget (prev_fh_out);
- 		  __off_t extent;
- 		  if (SWI_OS_Args_GetExtent (prev_fh_out, &extent) == NULL)
- 		    (void) SWI_OS_Args_SetFilePtr (prev_fh_out, extent);
+@@ -140,19 +310,40 @@ __fork_post (pid_t pid, int isfork)
+ 	    {
+ 	      if (prev_fh_out == 0)
+ 		{
++		  /* 2026 (P80, Octave's gap 24): the handle that was closed
++		     is the one the child's exec redirected output to: the
++		     child's fd 1.  That is often not the parent's fd 1: for
++		     popen (cmd, "r") it is the pipe.  Patching the parent's
++		     fd 1, as before, sent all its later output into the pipe
++		     file and left its own stdout file open for good (once a
++		     popen'd command failed: the kernel closes the handles on
++		     an error).  So every descriptor of the parent on the
++		     closed handle gets the new one, and no other.  */
++		  int closed = __ul_exec_out_handle;
+ 		  (void) SWI_OS_Find_Open (OSFIND_OPENUP, gbl->ul_out_pathname,
+ 					   &prev_fh_out);
+-		  /* FIXME: is getfd (1)->devicehandle valid ? I.e. no need for
+-		     BADF (1) test ? */
+-		  getfd (1)->devicehandle->handle = (void *) prev_fh_out;
+-		  __off_t extent;
+-		  if (SWI_OS_Args_GetExtent (prev_fh_out, &extent) == NULL)
+-		    (void) SWI_OS_Args_SetFilePtr (prev_fh_out, extent);
+-
++		  if (prev_fh_out != 0)
++		    {
++		      struct __sul_process *sp = gbl->sulproc;
++		      for (unsigned int x = 0; x < sp->maxfd; x++)
++			{
++			  struct __unixlib_fd *fd = getfd (x);
++			  if (fd->devicehandle
++			      && (fd->devicehandle->type == DEV_RISCOS
++				  || fd->devicehandle->type == DEV_PIPE)
++			      && (int) fd->devicehandle->handle == closed)
++			    fd->devicehandle->handle = (void *) prev_fh_out;
++			}
++		      __fs_past_end_forget (prev_fh_out);
++		      __off_t extent;
++		      if (SWI_OS_Args_GetExtent (prev_fh_out, &extent) == NULL)
++			(void) SWI_OS_Args_SetFilePtr (prev_fh_out, extent);
++		    }
+ 		}
+ 	      free ((void *)gbl->ul_out_pathname);
+ 	      gbl->ul_out_pathname = NULL;
+ 	    }
++	  __ul_exec_out_handle = -1;
+ 
+ 	  if (gbl->rewindpipeoffset != -1)
+ 	    {
 diff --git a/gcc4/recipe/files/gcc/libunixlib/termios/cuserid.c b/gcc4/recipe/files/gcc/libunixlib/termios/cuserid.c
 index 9b84e27..bcb94e6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/termios/cuserid.c
