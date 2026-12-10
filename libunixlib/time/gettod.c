@@ -8,6 +8,10 @@
 
 #include <internal/os.h>
 #include <internal/local.h>
+#include <stdint.h>
+
+/* time/clk_gettime.c (P84).  */
+extern int __ul_realtime_ns_fine (int64_t *__ns);
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 #  include <stdint.h>
 #  include <internal/mwc.h>
@@ -52,22 +56,18 @@ gettimeofday (struct timeval *tv, struct timezone *tz)
       goto tz;
     }
 #endif
-  unsigned buf[2];
-  buf[0] = 3;
-  if (_kernel_osword (14, buf) < 0)
+  /* 2026 (P84): to the microsecond (time/clk_gettime.c); it gave
+     centiseconds.  */
+  int64_t ns;
+  if (__ul_realtime_ns_fine (&ns) < 0)
     return -1;
-
-  /* Convert RISC OS time to Unix time (with csec resolution).  */
-  __int64_t csec = __cvt_riscos_time_csec (((__int64_t)(buf[1] & 0xFF) << 32)
-					   + buf[0]);
-  tv->tv_sec = csec / 100;
-  tv->tv_usec = csec % 100;
+  tv->tv_sec = (time_t) (ns / 1000000000);
+  tv->tv_usec = (suseconds_t) ((ns % 1000000000) / 1000);
   if (tv->tv_usec < 0)
     {
-      tv->tv_usec = 100 + tv->tv_usec;
+      tv->tv_usec += 1000000;
       tv->tv_sec -= 1;
     }
-  tv->tv_usec *= 10000;
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 tz:

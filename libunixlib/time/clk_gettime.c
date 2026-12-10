@@ -329,6 +329,54 @@ __ul_monotonic_ns (void)
   return (uint64_t) sec * 1000000000u + nsec;
 }
 
+/* 2026 (P84, the GNU Octave port's gap 20, second half): the time of day
+   in ns since 1970 where the clock is read with OS_Word 14 (core 0, and
+   without MWC), to the monotonic clock's resolution instead of a
+   centisecond.  RISC OS's clock still decides the centisecond; within it,
+   the time since this centisecond was first seen is added (the monotonic
+   clock's movement), at most 9.999999 ms.  So it never goes back (a new
+   centisecond starts at or after anything the last one gave) and is never
+   more than a centisecond from RISC OS's own time.  When calls are far
+   apart the first one in a centisecond reads its start: no worse than
+   before.  Octave (10 Dec): 20,000 time () calls gave 28 values; tic/toc
+   of nothing read 0 a quarter of the time; rng ("shuffle") twice within
+   10 ms gave the same seed.  -1 if the clock can't be read.  */
+static int64_t rt_cs_seen = INT64_MIN;
+static uint64_t rt_cs_mono;
+
+int
+__ul_realtime_ns_fine (int64_t *out)
+{
+  unsigned int buf[2];
+  buf[0] = 3;
+  if (_kernel_osword (14, (int *) buf) < 0)
+    return -1;
+  int64_t cs = __cvt_riscos_time_csec (((int64_t) (buf[1] & 0xFF) << 32)
+				      + buf[0]);
+  int64_t ns = cs * 10000000;
+  if (__ul_monotonic_res_ns () < 10000000)
+    {
+      uint64_t mono = __ul_monotonic_ns ();
+      uint64_t sub = 0;
+      HR_LOCK ();
+      if (cs > rt_cs_seen)
+	{
+	  rt_cs_seen = cs;
+	  rt_cs_mono = mono;
+	}
+      else if (cs == rt_cs_seen && mono > rt_cs_mono)
+	sub = mono - rt_cs_mono;
+      /* (cs < rt_cs_seen: the clock was set back, or another thread saw
+	 the next centisecond between our reads: its start.)  */
+      HR_UNLOCK ();
+      if (sub > 9999999)
+	sub = 9999999;
+      ns += (int64_t) sub;
+    }
+  *out = ns;
+  return 0;
+}
+
 /* 2026 (P82, the GNU Octave port's gap 20): the time the program has
    been running, in ns, with the monotonic clock's resolution (a
    microsecond on a Pi) instead of clock ()'s centisecond, which
@@ -380,22 +428,17 @@ clock_gettime (clockid_t clk_id, struct timespec *tp)
 	      break;
 	    }
 #endif
-	  unsigned int buf[2];
-	  buf[0] = 3;
-	  if (_kernel_osword (14, (int *)buf) < 0)
+	  /* (P84) To the monotonic clock's resolution.  */
+	  int64_t ns;
+	  if (__ul_realtime_ns_fine (&ns) < 0)
 	    return -1;
-
-	  /* Convert RISC OS time to Unix time (with csec resolution).  */
-	  __int64_t csec = __cvt_riscos_time_csec (((__int64_t)(buf[1] & 0xFF) << 32)
-						   + buf[0]);
-	  tp->tv_sec = csec / 100;
-	  tp->tv_nsec = csec % 100;
+	  tp->tv_sec = (time_t) (ns / 1000000000);
+	  tp->tv_nsec = (long) (ns % 1000000000);
 	  if (tp->tv_nsec < 0)
 	    {
-	      tp->tv_nsec = 100 + tp->tv_nsec;
+	      tp->tv_nsec += 1000000000;
 	      tp->tv_sec -= 1;
 	    }
-	  tp->tv_nsec *= 10000000;
           break;
         }
 
