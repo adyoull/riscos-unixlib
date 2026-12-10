@@ -2949,6 +2949,52 @@ The thread has ended, so a handler that moves `arm_pc` changes nothing: the rest
 - Core 0 carries on, and the handler stays set.
 - `faultnest`, `faultresume` and `mwcruntest` are as before; L3's `mwcruntest fault` (an aux fault with no handler) still ends with rc 203; the regression set is as for rc57.
 
+### P92. A fault of a thread on another core can be handled on that thread (MWC level 14, opt-in) (`pthread/mwcrun.c`, `sys/sigsetjmp.c`, `signal/post.c`) - commits `0c3ea58`, `693be45`, `61c3285`
+
+**Problem.** The OpenJDK port (10 Dec). Java's NullPointerException is a fault that the SIGSEGV handler carries on from (P87). On an MWC worker the faulting thread used to end, so Java couldn't run on the workers. MWC 0.45 (interface level 14) can hand a worker fault back to the thread itself: `MWC_SetFaultEntry`, a fault block below the thread's sp, and `MWC_ResumeContext`.
+
+**Change.** With MWC level 14 **and `UnixLib$MWCFaults` set to `1`**, UnixLib registers `__ul_mwc_fault_entry`. On a worker fault:
+- the program's SIGSEGV (aborts) or SIGILL handler runs on the faulting thread, with the block as its context: registers, `arm_pc`, `si_addr` and `si_code` as P87;
+- if the handler moved `arm_pc`, `MWC_ResumeContext` carries on there (a new pc with bit 0 set means Thumb);
+- faults in the handler nest up to 16 deep, and a `siglongjmp` out of an inner handler is allowed;
+- otherwise (no handler, SIG_IGN, blocked with `pthread_sigmask`, too deep, or the pc not moved) the thread records the fault and ends, and core 0 reports it as before (P91). Join and the reaper treat it as faulted;
+- the entry is cleared before `MWC_TaskExit` (exit and exec).
+
+Also:
+- `sigsetjmp`/`siglongjmp` on a worker save and restore the thread's own mask and leave core 0's signal state alone;
+- a fault inside core 0's handler for a worker's fault (P91) nests as P89 does.
+
+**Not used by default.** MWC 0.45 on a native Pi 4 can hard-lock the machine under many resumed faults (Multicore are working on it; it is fine on ROL). Until they clear it, `UnixLib$MWCFaults` is off unless set, and MWC 0.44a (installed) has no level 14.
+
+**Verification.**
+- **MWC 0.45 (Pi, before the review fixes):** one fault, and 10,000 PROT_NONE faults, were handled and resumed on the worker. Several longer runs then locked the Pi (MWC's side).
+- **Three code reviews:** they found the depth leak on `siglongjmp`, the `sigsetjmp` state, and the order in `worker_fault_end`, all fixed.
+- **MWC 0.44a:**
+  - `workerresume` says it isn't in use;
+  - `workerfault`, `faultnest`, `faultresume` and `mwcruntest` pass;
+  - the regression set (K0, L0, L1, L3, L9, N0, P0, Y0) is as for rc58.
+
+### P93. `statvfs`, `fstatvfs`, `fdopendir`; `statfs`, `fstatfs` work (`unix/statvfs.c`, `unix/fdopendir.c`, `include/sys/statvfs.h`, `include/dirent.h`) - commit `5eeb405`
+
+**Problem.** The OpenJDK port's item 4: java.nio's FileStore and File.getFreeSpace/getTotalSpace need `statvfs`, and Files.walk's SecureDirectoryStream needs `fdopendir`. Neither existed, and `statfs`/`fstatfs` always failed with ENOSYS.
+
+**Change.**
+- **`statvfs`/`fstatvfs`, new in `<sys/statvfs.h>` with glibc's layout:**
+  - also `statvfs64`/`fstatvfs64`, which are what `_FILE_OFFSET_BITS=64` uses;
+  - sizes come from the file system holding the object: `OS_FSControl 55` (64-bit), or `49`;
+  - counts are in 4 KB units, with no inode counts (0) and names up to 255 characters;
+  - a device (not a RISC OS file or directory) gives ENOSYS.
+- **`statfs`/`fstatfs`** now give the same numbers.
+- **`fdopendir`:** a stream on the directory an fd was opened on (`open (dir, O_RDONLY)`). The stream then owns the fd: `dirfd` returns it and `closedir` closes it. A file gives ENOTDIR.
+
+**Performance and behaviour.** One `OS_FSControl` call (plus a `stat`) per `statvfs`. No change elsewhere.
+
+**Verification.** `mwcruntest statvfs` (Pi, twice):
+- the scrap disc reads as 3,833,856 units of 4 KB (15.6 GB), with 1,143 MB free;
+- `fstatvfs` and `statfs` agree with it, and a missing file gives ENOENT;
+- `fdopendir` lists the directory's files, `dirfd` gives the fd back, `closedir` closes it, and a file gives ENOTDIR.
+The 32- and 64-bit file-offset builds link to `statvfs`/`statvfs64` as intended.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

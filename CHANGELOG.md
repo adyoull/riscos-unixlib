@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc59 (2026-12-10, pre-release, tag v5.0.3.13-rc59)
+
+5.0.3.13-rc58 plus P92 and P93. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44a.
+
+- **`statvfs`, `fstatvfs` and `fdopendir` are new; `statfs` and `fstatfs` now work** (P93, for the OpenJDK port). Free and total space come from the file system holding the file.
+- **A fault on another core can be handled on that thread** (P92), with MWC level 14 and `UnixLib$MWCFaults` set to `1`. Off by default: MWC 0.45 can still lock a native Pi under many such faults.
+
 ## 5.0.3.13-rc58 (2026-12-10, pre-release, tag v5.0.3.13-rc58)
 
 5.0.3.13-rc57 plus P90 and P91. libtool `-version-info` 17:0:12 (unchanged). Tested on the owner's Pi 4 with MWC 0.44.
