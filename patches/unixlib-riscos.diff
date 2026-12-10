@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..ea470f8 100644
+index e887b17..889e5e0 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,10 +622,12 @@ netlib_src = \
@@ -11,7 +11,7 @@ index e887b17..ea470f8 100644
  	netlib/connect.c \
  	netlib/getpeernam.c \
  	netlib/getsocknam.c \
-+	netlib/getifaddrs.c \
++	netlib/getifaddrs.c netlib/if_index.c \
  	netlib/getsockopt.c \
  	netlib/get_ro_socket.c \
  	netlib/h_errno.c \
@@ -291,7 +291,7 @@ index e887b17..ea470f8 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 19:0:14 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 20:0:15 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
@@ -928,7 +928,7 @@ index 0000000..45605aa
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h
-index e45417e..43c046c 100644
+index e45417e..4ad0e0e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h
 @@ -38,8 +38,9 @@ __BEGIN_DECLS
@@ -964,7 +964,16 @@ index e45417e..43c046c 100644
  
  /* /dev/tty, /dev/console, /dev/rs423, /dev/ttyS0 support */
  extern void *__ttyopen (struct __unixlib_fd *__fd, const char *file, int __mode);
-@@ -126,6 +138,12 @@ extern int __dspwrite (struct __unixlib_fd *__fd, const void *__data, int __nbyt
+@@ -100,6 +112,8 @@ extern int __nullread (struct __unixlib_fd *__fd, void *__data, int __nbyte);
+ extern int __nullwrite (struct __unixlib_fd *__fd, const void *__data, int __nbyte);
+ extern __off_t __nulllseek (struct __unixlib_fd *__fd, __off_t __lpos, int __whence);
+ extern int __nullioctl (struct __unixlib_fd *__fd, unsigned long __request, void *__arg);
++/* 2026 (P99): FIONREAD on a pipe.  */
++extern int __pipeioctl (struct __unixlib_fd *__fd, unsigned long __request, void *__arg);
+ extern int __nullselect (struct __unixlib_fd *__fd, int __fd1, fd_set *__read, fd_set *__write, fd_set *__except);
+ extern int __nullstat (const char *filename, struct stat *buf);
+ extern int __nullfstat (int fd, struct stat *buf);
+@@ -126,6 +140,12 @@ extern int __dspwrite (struct __unixlib_fd *__fd, const void *__data, int __nbyt
  extern __off_t __dsplseek (struct __unixlib_fd *__fd, __off_t __lpos, int __whence);
  extern int __dspioctl (struct __unixlib_fd *__fd, unsigned long __request, void *__arg);
  
@@ -1144,10 +1153,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..2a5451f
+index 0000000..680156d
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,215 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -1237,6 +1246,13 @@ index 0000000..2a5451f
 +   MADV_DONTNEED/MADV_FREE, and any other area mapped on first touch; aux
 +   threads mustn't be the first to touch them.  */
 +extern int __ul_commit_stack (void *handle);
++
++/* 2026 (P100): a thread stack in UnixLib's own mmap area, if the program
++   asks (sys/mman-pmp.c): 1 made, 0 no memory, -1 not wanted (make the
++   usual one).  GUARD bytes of PROT_NONE below it.  And give it back: 1
++   if it was one.  */
++extern int __ul_own_stack (pthread_t thread, size_t guard);
++extern int __ul_own_stack_free (pthread_t thread);
 +
 +/* 2026 (P17): gate 5, aux threads running on the worker cores
 +   (pthread/mwcrun.c).  */
@@ -2161,7 +2177,7 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..b74c451 100644
+index eed3e61..76b6ccc 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 @@ -99,8 +99,19 @@ struct __pthread_thread
@@ -2186,7 +2202,7 @@ index eed3e61..b74c451 100644
  
    __sigset_t blocked; /* Signal mask for this thread. */
    __sigset_t pending; /* Pending signals for this thread */
-@@ -108,10 +119,112 @@ struct __pthread_thread
+@@ -108,10 +119,118 @@ struct __pthread_thread
  
    /* Human readable name of thread.  */
    char name[PTHREAD_MAX_NAMELEN_NP];
@@ -2259,6 +2275,12 @@ index eed3e61..b74c451 100644
 +     stores, as core 0 and other cores (MWC) both change it.  At the
 +     end: nothing in assembler refers to it.  */
 +  volatile int suspended;
++
++  /* 2026 (P100): mmap_stack is in UnixLib's own mmap area
++     (__unixlib_mmap_stacks), with own_stack_guard bytes of PROT_NONE at
++     its start (perhaps 0).  At the end.  */
++  int own_stack;
++  size_t own_stack_guard;
  };
  
  extern pthread_t __pthread_running_thread; /* Currently running thread */
@@ -2299,7 +2321,7 @@ index eed3e61..b74c451 100644
  /* Print lots of general debugging info */
  /*#define PTHREAD_DEBUG*/
  /* Print debug info for the context switcher */
-@@ -180,10 +293,55 @@ struct __pthread_callevery_block
+@@ -180,10 +299,55 @@ struct __pthread_callevery_block
    volatile int pthread_callback_semaphore; /* Prevent a callback being set
      whilst servicing another callback.  */
    char filter_name[20];
@@ -2355,7 +2377,7 @@ index eed3e61..b74c451 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -199,6 +357,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
+@@ -199,6 +363,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
  extern int __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype, const int trylock);
  extern int __pthread_lock_unlock (pthread_mutex_t *mutex, const int yield);
  
@@ -2381,7 +2403,7 @@ index eed3e61..b74c451 100644
  /* Call all cleanup handlers registered for the current thread */
  extern void __pthread_cleanup_callhandlers (void);
  
-@@ -215,6 +392,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -215,6 +398,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
  
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
@@ -3212,6 +3234,28 @@ index 52312b1..aa5b711 100644
  /* Include the file of declarations again, this time using `long double'
     instead of `double' and appending l to each function name.  */
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/net/if.h b/gcc4/recipe/files/gcc/libunixlib/include/net/if.h
+index 08110ea..acf665e 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/include/net/if.h
++++ b/gcc4/recipe/files/gcc/libunixlib/include/net/if.h
+@@ -194,7 +194,8 @@ struct ifconf
+ 
+ __BEGIN_DECLS
+ 
+-#if 0
++/* 2026 (P101): in UnixLib now.  An index is the interface's place (1,
++   2, ...) in the Internet module's list.  */
+ /* Convert an interface name to an index, and vice versa.  */
+ extern unsigned int if_nametoindex (__const char *__ifname) __THROW;
+ extern char *if_indextoname (unsigned int __ifindex, char *__ifname) __THROW;
+@@ -204,7 +205,6 @@ extern struct if_nameindex *if_nameindex (void) __THROW;
+ 
+ /* Free the data returned from if_nameindex.  */
+ extern void if_freenameindex (struct if_nameindex *__ptr) __THROW;
+-#endif
+ 
+ __END_DECLS
+ 
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/pthread.h b/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
 index 6879876..6eb8b03 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
@@ -3873,10 +3917,18 @@ index 477b63c..997d62d 100644
  #define VFPSupport_CheckContext        0x058ec0
  #define VFPSupport_CreateContext       0x058ec1
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/sys/mman.h b/gcc4/recipe/files/gcc/libunixlib/include/sys/mman.h
-index b658ff5..b4ea83e 100644
+index b658ff5..85d27a1 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/sys/mman.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/sys/mman.h
-@@ -75,9 +75,25 @@ __BEGIN_DECLS
+@@ -37,6 +37,7 @@ __BEGIN_DECLS
+ /* Mapping type (must choose one and only one of these).  */
+ #define	MAP_FILE	0x0001	/* Mapped from a file or device.  */
+ #define	MAP_ANON	0x0002	/* Allocated from anonymous virtual memory.  */
++#define	MAP_ANONYMOUS	MAP_ANON	/* 2026 (P100): the Linux name.  */
+ #define	MAP_TYPE	0x000f	/* Mask for type field.  */
+ 
+ /* Sharing types (must choose one and only one of these).  */
+@@ -75,9 +76,25 @@ __BEGIN_DECLS
     for errors (in which case `errno' is set).  A successful `mmap' call
     deallocates any previous mapping for the affected region.  */
  
@@ -5109,6 +5161,187 @@ index 0000000..3b4a4d7
 +  return err;
 +}
 +#endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/netlib/if_index.c b/gcc4/recipe/files/gcc/libunixlib/netlib/if_index.c
+new file mode 100644
+index 0000000..e0bb92e
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/netlib/if_index.c
+@@ -0,0 +1,175 @@
++/* if_nametoindex, if_indextoname, if_nameindex, if_freenameindex.
++   2026 (P101): new, for the OpenJDK port (java.net.NetworkInterface).
++
++   An interface's index is its place (1, 2, ...) among the distinct
++   names in the Internet module's SIOCGIFCONF list, which it keeps in
++   the order the interfaces were attached: the same for each call while
++   the interfaces don't change.  */
++
++#include <errno.h>
++#include <net/if.h>
++#include <stddef.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++#include <internal/unix.h>
++
++/* The distinct names, IF_NAMESIZE bytes each (NUL-terminated), in
++   *NAMES (malloc'd); their number, or -1 with errno set.  */
++static int
++if_names (char **names)
++{
++  *names = NULL;
++  int s = socket (AF_INET, SOCK_DGRAM, 0);
++  if (s < 0)
++    return -1;
++
++  struct ifconf ifc;
++  char *buf = NULL;
++  int size = 1024;
++  for (;;)
++    {
++      char *nbuf = realloc (buf, size);
++      if (nbuf == NULL)
++	{
++	  free (buf);
++	  close (s);
++	  return __set_errno (ENOMEM);
++	}
++      buf = nbuf;
++      ifc.ifc_len = size;
++      ifc.ifc_buf = buf;
++      if (ioctl (s, SIOCGIFCONF, &ifc) < 0)
++	{
++	  int err = errno;
++	  free (buf);
++	  close (s);
++	  return __set_errno (err);
++	}
++      if (ifc.ifc_len + (int) sizeof (struct ifreq) * 2 < size
++	  || size >= 256 * 1024)
++	break;
++      size *= 2;
++    }
++  close (s);
++
++  /* At most one name per entry, and each entry is at least this big.  */
++  int most = ifc.ifc_len / (int) (offsetof (struct ifreq, ifr_ifru)
++				  + sizeof (struct sockaddr)) + 1;
++  char *list = malloc ((size_t) most * IF_NAMESIZE);
++  if (list == NULL)
++    {
++      free (buf);
++      return __set_errno (ENOMEM);
++    }
++  int n = 0;
++  for (int off = 0; off + (int) offsetof (struct ifreq, ifr_ifru)
++		    + (int) sizeof (struct sockaddr) <= ifc.ifc_len; )
++    {
++      const struct ifreq *ifr = (const struct ifreq *) (buf + off);
++      const struct sockaddr *sa = &ifr->ifr_addr;
++      int salen = sa->sa_len > sizeof (struct sockaddr)
++		  ? sa->sa_len : (int) sizeof (struct sockaddr);
++      off += offsetof (struct ifreq, ifr_ifru) + salen;
++
++      char name[IF_NAMESIZE];
++      memcpy (name, ifr->ifr_name, IF_NAMESIZE);
++      name[IF_NAMESIZE - 1] = '\0';
++      if (name[0] == '\0')
++	continue;
++      int k;
++      for (k = 0; k < n; k++)
++	if (strcmp (list + k * IF_NAMESIZE, name) == 0)
++	  break;
++      if (k == n && n < most)
++	memcpy (list + n++ * IF_NAMESIZE, name, IF_NAMESIZE);
++    }
++  free (buf);
++  *names = list;
++  return n;
++}
++
++unsigned int
++if_nametoindex (const char *ifname)
++{
++  if (ifname == NULL)
++    return 0;
++  int save = errno;
++  char *names;
++  int n = if_names (&names);
++  unsigned int index = 0;
++  for (int k = 0; k < n && index == 0; k++)
++    if (strncmp (names + k * IF_NAMESIZE, ifname, IF_NAMESIZE) == 0)
++      index = k + 1;
++  free (names);
++  if (n >= 0)
++    {
++      if (index == 0)
++	(void) __set_errno (ENXIO);	/* (as glibc: errno ENODEV/ENXIO) */
++      else
++	(void) __set_errno (save);
++    }
++  return index;
++}
++
++char *
++if_indextoname (unsigned int ifindex, char *ifname)
++{
++  if (ifname == NULL)
++    {
++      (void) __set_errno (EINVAL);
++      return NULL;
++    }
++  char *names;
++  int n = if_names (&names);
++  if (n < 0)
++    return NULL;
++  char *result = NULL;
++  if (ifindex >= 1 && ifindex <= (unsigned int) n)
++    {
++      memcpy (ifname, names + (ifindex - 1) * IF_NAMESIZE, IF_NAMESIZE);
++      result = ifname;
++    }
++  else
++    (void) __set_errno (ENXIO);
++  free (names);
++  return result;
++}
++
++/* One allocation: the array (ended by {0, NULL}), then the names.  */
++struct if_nameindex *
++if_nameindex (void)
++{
++  char *names;
++  int n = if_names (&names);
++  if (n < 0)
++    return NULL;
++  struct if_nameindex *ix = malloc ((size_t) (n + 1) * sizeof (*ix)
++				    + (size_t) n * IF_NAMESIZE);
++  if (ix == NULL)
++    {
++      free (names);
++      (void) __set_errno (ENOBUFS);
++      return NULL;
++    }
++  char *to = (char *) (ix + n + 1);
++  for (int k = 0; k < n; k++)
++    {
++      memcpy (to + k * IF_NAMESIZE, names + k * IF_NAMESIZE, IF_NAMESIZE);
++      ix[k].if_index = k + 1;
++      ix[k].if_name = to + k * IF_NAMESIZE;
++    }
++  ix[n].if_index = 0;
++  ix[n].if_name = NULL;
++  free (names);
++  return ix;
++}
++
++void
++if_freenameindex (struct if_nameindex *ptr)
++{
++  free (ptr);
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/netlib/scl_getservbyname.c b/gcc4/recipe/files/gcc/libunixlib/netlib/scl_getservbyname.c
 index b6950c6..f14c4fb 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/netlib/scl_getservbyname.c
@@ -6954,7 +7187,7 @@ index 4343190..5b4055b 100644
  #if ! __UNIXLIB_ERRNO_THREADED
    /* For a thread-based 'errno' we don't need this.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
-index 1315ba7..9186a97 100644
+index 1315ba7..cde9682 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 @@ -12,12 +12,24 @@
@@ -6982,7 +7215,7 @@ index 1315ba7..9186a97 100644
  /* __pthread_create is the first thing called when a new thread
     is switched to.  */
  static void
-@@ -39,6 +51,52 @@ __pthread_create (pthread_t thread)
+@@ -39,6 +51,53 @@ __pthread_create (pthread_t thread)
    pthread_exit (ret);  /* This never returns */
  }
  
@@ -7008,6 +7241,7 @@ index 1315ba7..9186a97 100644
 +    return EAGAIN;
 +
 +  thread->stack_size = attr ? attr->stacksize : PTHREAD_DEFAULT_MAX_STACK_SIZE;
++  thread->own_stack_guard = attr ? attr->guardsize : 0x1000;	/* (P100) */
 +  if (attr != NULL)
 +    thread->detachstate = attr->detachstate & PTHREAD_CREATE_DETACHED;
 +  thread->start_routine = start_routine;
@@ -7035,7 +7269,7 @@ index 1315ba7..9186a97 100644
  int
  pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
  		void * (*start_routine) (void *), void *arg)
-@@ -52,6 +110,46 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -52,6 +111,46 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
    if (! gbl->pthread_system_running)
      gbl->pthread_system_running = 1;
  
@@ -7082,7 +7316,7 @@ index 1315ba7..9186a97 100644
    __pthread_disable_ints ();
  
  #ifdef PTHREAD_DEBUG
-@@ -73,9 +171,25 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -73,9 +172,28 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
    thread->stack_size = attr ? attr->stacksize : PTHREAD_DEFAULT_MAX_STACK_SIZE;
  #endif
  
@@ -7091,7 +7325,10 @@ index 1315ba7..9186a97 100644
 +     when it's made (mmap), so running out of memory gives EAGAIN here.
 +     If its guard page can't be made, an ordinary stack, committed below
 +     (P15).  */
-+  int mmap_ok = mwc ? __ul_mwc_new_stack (thread) : -1;
++  /* (P100) Or one in UnixLib's mmap area, if the program asks.  */
++  int mmap_ok = __ul_own_stack (thread, attr ? attr->guardsize : 0x1000);
++  if (mmap_ok < 0 && mwc)
++    mmap_ok = __ul_mwc_new_stack (thread);
 +  if (mmap_ok < 0)
 +    thread->stack = __pthread_new_stack (thread);
 +#else
@@ -7109,7 +7346,7 @@ index 1315ba7..9186a97 100644
      {
  #if __UNIXLIB_CHUNKED_STACK
        if (thread->stack != NULL)
-@@ -83,6 +197,9 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -83,6 +201,9 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
  #else
        if (thread->stack != 0)
  	_swix(ARMEABISupport_StackOp, _INR(0,1), ARMEABISUPPORT_STACKOP_FREE, thread->stack);
@@ -7119,7 +7356,7 @@ index 1315ba7..9186a97 100644
  #endif
  
        if (thread->saved_context != NULL)
-@@ -98,7 +215,7 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -98,7 +219,7 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
      }
  
    if (attr != NULL)
@@ -7128,7 +7365,7 @@ index 1315ba7..9186a97 100644
  
    __pthread_init_save_area (thread->saved_context);
  
-@@ -117,10 +234,25 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -117,10 +238,25 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
    thread->saved_context->r[13] = (int)((char *)thread->stack
  				       + thread->stack_size);
  #else
@@ -7794,10 +8031,10 @@ index b83909d..2ecb323 100644
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
 new file mode 100644
-index 0000000..7e6294d
+index 0000000..78db798
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,239 @@
 +/* 2026 (P14): asking for threads on other cores (MWC).
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -7954,6 +8191,8 @@ index 0000000..7e6294d
 +void
 +__ul_mwc_free_stack (pthread_t thread)
 +{
++  if (__ul_own_stack_free (thread))	/* (P100) */
++    return;
 +  if (thread->mmap_stack != NULL)
 +    {
 +      (void) _swix (ARMEABISupport_MMapOp, _INR(0,2),
@@ -8037,10 +8276,10 @@ index 0000000..7e6294d
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..e3837cd
+index 0000000..c3534c9
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2414 @@
+@@ -0,0 +1,2418 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -9465,7 +9704,11 @@ index 0000000..e3837cd
 +__ul_mwc_start_thread (pthread_t thread)
 +{
 +  pthread_t from_aux = aux_self ();
-+  int made = __ul_mwc_new_stack (thread);
++  /* (P100) In UnixLib's mmap area if the program asks (the guard size
++     was put in own_stack_guard by pthread_create).  */
++  int made = __ul_own_stack (thread, thread->own_stack_guard);
++  if (made < 0)
++    made = __ul_mwc_new_stack (thread);
 +  if (made <= 0)
 +    return (made == 0 || from_aux) ? EAGAIN : -1;
 +
@@ -10456,10 +10699,10 @@ index 0000000..e3837cd
 +	 && !__ul_mwc_on;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-index 37f75aa..a9b7016 100644
+index 37f75aa..6299390 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-@@ -69,13 +69,39 @@ __pthread_new_node (pthread_t node)
+@@ -69,13 +69,41 @@ __pthread_new_node (pthread_t node)
    node->next = NULL;
    node->stack = NULL;
    node->keys = NULL;
@@ -10495,12 +10738,14 @@ index 37f75aa..a9b7016 100644
    node->cancelpending = 0;
    node->detachstate = PTHREAD_CREATE_JOINABLE;
    node->suspended = 0;
++  node->own_stack = 0;		/* (P100) */
++  node->own_stack_guard = 0;
 +  node->fork_gone = 0;
    node->joined = NULL;
    node->ret = NULL;
    node->mutex = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/np.c b/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
-index b7d600e..f585966 100644
+index b7d600e..6f1e928 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/np.c
 @@ -12,6 +12,9 @@
@@ -10513,7 +10758,7 @@ index b7d600e..f585966 100644
  
  /* <http://linux.die.net/man/3/pthread_getattr_np>
   * 
-@@ -41,6 +44,20 @@ pthread_getattr_np(pthread_t thread,
+@@ -41,6 +44,29 @@ pthread_getattr_np(pthread_t thread,
    if (!thread || !attr)
      return EINVAL;
  
@@ -10523,6 +10768,15 @@ index b7d600e..f585966 100644
 +     them (review).  */
 +  void *mstack = *(void *volatile *) &thread->mmap_stack;
 +  size_t mlen = *(volatile size_t *) &thread->mmap_len;
++  /* (P100) A stack in UnixLib's mmap area: as glibc reports one, the
++     range from the guard's start and the guard's size.  */
++  if (mstack != NULL && thread->own_stack)
++    {
++      attr->stackaddr = mstack;
++      attr->stacksize = mlen;
++      attr->guardsize = thread->own_stack_guard;
++      return 0;
++    }
 +  if (mstack != NULL && mlen > 0x1000)
 +    {
 +      attr->stackaddr = (char *) mstack + 0x1000;
@@ -10534,7 +10788,7 @@ index b7d600e..f585966 100644
    if (!thread->stack)
      return ESRCH;
  
-@@ -76,6 +93,9 @@ pthread_setname_np (pthread_t thread,
+@@ -76,6 +102,9 @@ pthread_setname_np (pthread_t thread,
      return ERANGE;
  
    strcpy (thread->name, name);
@@ -10544,7 +10798,7 @@ index b7d600e..f585966 100644
  
    return 0;
  }
-@@ -111,8 +131,21 @@ pthread_suspend_thread(pthread_t thread)
+@@ -111,8 +140,21 @@ pthread_suspend_thread(pthread_t thread)
  {
    if (!thread || thread == __pthread_running_thread)
      return EINVAL;
@@ -10567,7 +10821,7 @@ index b7d600e..f585966 100644
  
    return 0;
  }
-@@ -122,8 +155,12 @@ pthread_resume_thread(pthread_t thread)
+@@ -122,8 +164,12 @@ pthread_resume_thread(pthread_t thread)
  {
    if (!thread)
      return EINVAL;
@@ -10581,7 +10835,7 @@ index b7d600e..f585966 100644
  
    return 0;
  }
-@@ -133,6 +170,14 @@ pthread_get_thread_registers(pthread_t thread, mcontext_t *buffer)
+@@ -133,6 +179,14 @@ pthread_get_thread_registers(pthread_t thread, mcontext_t *buffer)
  {
    if (!thread || !buffer)
      return EINVAL;
@@ -20606,7 +20860,7 @@ index bce2b55..ddd2ff1 100644
        return (void *) oldbrk;
      }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/exec.c b/gcc4/recipe/files/gcc/libunixlib/sys/exec.c
-index cdee4d5..e950149 100644
+index cdee4d5..7f6e48f 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/exec.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/exec.c
 @@ -10,6 +10,7 @@
@@ -20646,7 +20900,21 @@ index cdee4d5..e950149 100644
  /* Execute program `execname' and pass command line arguments `argv'
     and give it the environment `envp'.  */
  int
-@@ -364,6 +380,10 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -73,6 +89,13 @@ execve (const char *execname, char *const argv[], char *const envp[])
+   if (!execname)
+     return __set_errno (EINVAL);
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P98): an exec replaces core 0's program: not from a thread on
++     another core (MWC).  */
++  if (__ul_mwc_on && __ul_mwc_aux_self ())
++    return __set_errno (ENOSYS);
++#endif
++
+   char *null_list = NULL;
+   if (!argv)
+     argv = &null_list;
+@@ -364,6 +387,10 @@ execve (const char *execname, char *const argv[], char *const envp[])
        envlen = 0;
      }
  
@@ -20657,7 +20925,7 @@ index cdee4d5..e950149 100644
    /* Setup RISC OS redirection.  This will only be used by non-UL child
       processes.  */
    if (sulproc->ppid != 1)
-@@ -378,6 +398,8 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -378,6 +405,8 @@ execve (const char *execname, char *const argv[], char *const envp[])
  		     (int) getfd (1)->devicehandle->handle : -1;
        free ((void *)gbl->ul_out_pathname);
        gbl->ul_out_pathname = (fh_out != -1) ? __canonicalise_handle (fh_out) : NULL;
@@ -20666,7 +20934,7 @@ index cdee4d5..e950149 100644
  
        const _kernel_oserror *err;
        if ((err = SWI_OS_ChangeRedirection (fh_in, fh_out,
-@@ -402,6 +424,24 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -402,6 +431,24 @@ execve (const char *execname, char *const argv[], char *const envp[])
          }
      }
  
@@ -20691,7 +20959,7 @@ index cdee4d5..e950149 100644
    /* From this point onwards we cannot return an error */
  
    /* All threads are terminated on an exec call.
-@@ -411,6 +451,11 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -411,6 +458,11 @@ execve (const char *execname, char *const argv[], char *const envp[])
        __pthread_stop_ticker ();
        gbl->pthread_system_running = 0;
      }
@@ -20703,7 +20971,7 @@ index cdee4d5..e950149 100644
  
  #if __UNIXLIB_FEATURE_ITIMERS
    /* Stop any interval timers that might be running.  Technically
-@@ -443,12 +488,22 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -443,12 +495,22 @@ execve (const char *execname, char *const argv[], char *const envp[])
    sulproc->environ = newenviron;
    sulproc->environ_size = envlen;
  
@@ -20726,7 +20994,7 @@ index cdee4d5..e950149 100644
    /* If the DAs are being used, then delete the dynamic area. */
    __dynamic_area_exit ();
  
-@@ -466,8 +521,9 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -466,8 +528,9 @@ execve (const char *execname, char *const argv[], char *const envp[])
    /* Record the fact that the new process was the result of exec().  */
    sulproc->status.execed = 1;
  
@@ -20738,7 +21006,7 @@ index cdee4d5..e950149 100644
      {
        /* Tell the Shared Object Manager that the current client has exited.
  	 We can still access global variables afterwards, because the PIC
-@@ -477,7 +533,6 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -477,7 +540,6 @@ execve (const char *execname, char *const argv[], char *const envp[])
  
        (void) __os_swi (SOM_DeregisterClient, regs);
      }
@@ -22068,10 +22336,10 @@ index 14d4f3e..2831637 100644
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
 new file mode 100644
-index 0000000..aff33cd
+index 0000000..0f52b0b
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
-@@ -0,0 +1,1262 @@
+@@ -0,0 +1,1323 @@
 +/* Anonymous memory mappings in UnixLib's own dynamic area.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -23334,6 +23602,67 @@ index 0000000..aff33cd
 +    _swix (OS_Module, _INR (0, 2), 7, 0, pmp_handler);
 +  pmp_handler = NULL;
 +}
++
++/* 2026 (P100): thread stacks in this area, for a program that asks with
++   `int __unixlib_mmap_stacks = 1;' (the OpenJDK port: HotSpot makes its
++   own guard zones in a thread's stack with mmap (MAP_FIXED) and
++   mprotect, which an ARMEABISupport stack can't take).  Read at every
++   pthread_create, so a program may change it as it goes.
++
++   The stack is the thread's size, rounded up to pages, committed whole
++   (as for a thread on another core: P16), with the guard asked for in
++   the attribute (glibc's default, a page, without one) below it,
++   PROT_NONE.  pthread_getattr_np reports it as glibc does: the range
++   from the guard's start, and the guard's size.
++   1 made; 0 no memory; -1 not asked for, or the area isn't there (the
++   caller makes the stack it would have made).  */
++extern int __unixlib_mmap_stacks __attribute__ ((weak));
++
++int
++__ul_own_stack (pthread_t thread, size_t guard)
++{
++  if (!&__unixlib_mmap_stacks || !__unixlib_mmap_stacks)
++    return -1;
++  size_t size = thread->stack_size;
++  if (size > 0x40000000u || guard > 0x40000000u)
++    return 0;
++  size = (size + PAGE - 1) & ~(size_t) (PAGE - 1);
++  guard = (guard + PAGE - 1) & ~(size_t) (PAGE - 1);
++  size_t len = size + guard;
++  void *p = __pmp_mmap (NULL, len, PROT_READ | PROT_WRITE,
++			MAP_PRIVATE | MAP_ANON);
++  if (p == (void *) -2)
++    return -1;
++  if (p == (void *) -1)
++    return 0;
++  int r;
++  if (guard != 0 && (!__pmp_mprotect (p, guard, PROT_NONE, &r) || r != 0))
++    {
++      (void) __pmp_munmap (p, len, &r);
++      return 0;
++    }
++  thread->mmap_stack = p;
++  thread->mmap_len = len;
++  thread->own_stack_guard = guard;
++  thread->own_stack = 1;
++  return 1;
++}
++
++/* 1 if THREAD's stack was one of these (and it is now given back).  */
++int
++__ul_own_stack_free (pthread_t thread)
++{
++  if (!thread->own_stack)
++    return 0;
++  int r;
++  if (thread->mmap_stack != NULL)
++    (void) __pmp_munmap (thread->mmap_stack, thread->mmap_len, &r);
++  thread->mmap_stack = NULL;
++  thread->mmap_len = 0;
++  thread->own_stack = 0;
++  thread->own_stack_guard = 0;
++  return 1;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mmap64.c b/gcc4/recipe/files/gcc/libunixlib/sys/mmap64.c
 new file mode 100644
 index 0000000..c1d8f1f
@@ -23460,10 +23789,10 @@ index 26b930c..3c885b0 100644
    /* But check that application space has been increased by enough.  */
    if (mem->appspace_himem + incr > mem->appspace_limit)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c b/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c
-index 4290c5f..2fac8e1 100644
+index 4290c5f..19ee9df 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/vfork.c
-@@ -11,19 +11,76 @@
+@@ -11,23 +11,90 @@
  #include <internal/local.h>
  #include <internal/dev.h>
  #include <internal/swiparams.h>
@@ -23541,7 +23870,21 @@ index 4290c5f..2fac8e1 100644
  {
    struct ul_global *gbl = &__ul_global;
    struct __sul_process *sulproc = gbl->sulproc;
-@@ -51,6 +108,25 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P98): not from a thread on another core (MWC).  The child
++     would run there, on core 0's process: SharedUnixLibrary's fork, the
++     exec and the switch back are core 0's alone (the OpenJDK port's
++     ProcessBuilder on a worker died, 10 Dec).  Refused before anything
++     is done: no atfork handlers, nothing parked.  */
++  if (__ul_mwc_on && __ul_mwc_aux_self ())
++    return __set_errno (ENOSYS);
++#endif
++
+   /* Reset redirection variables.  They are set in exec(), when it is called,
+      and consuled at __fork_post() time.  */
+   gbl->rewindpipeoffset = -1;
+@@ -51,6 +118,25 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
        __pthread_stop_ticker ();
      }
  
@@ -23567,7 +23910,7 @@ index 4290c5f..2fac8e1 100644
    /* Save __ul_global.pthread_system_running, as the child process
       will always set it to 0 on exit.  */
    __saved_pthread_system_running = gbl->pthread_system_running;
-@@ -58,6 +134,13 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
+@@ -58,6 +144,13 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
    /* Take a snapshot of DDEUtils_Prefix value.  */
    dde_prefix = __get_dde_prefix ();
  
@@ -23581,7 +23924,7 @@ index 4290c5f..2fac8e1 100644
  #if __UNIXLIB_FEATURE_ITIMERS
    /* Stop any interval timers.  */
    __stop_itimers ();
-@@ -65,6 +148,28 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
+@@ -65,6 +158,28 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid)
  
    __env_riscos ();
  
@@ -23610,7 +23953,7 @@ index 4290c5f..2fac8e1 100644
    *sul_fork = (void *)sulproc->sul_fork;
    *pid = sulproc->pid;
  
-@@ -76,10 +181,26 @@ __fork_post (pid_t pid, int isfork)
+@@ -76,10 +191,26 @@ __fork_post (pid_t pid, int isfork)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -23637,7 +23980,7 @@ index 4290c5f..2fac8e1 100644
    if (pid == 0)
      {
        /* We are the child */
-@@ -98,6 +219,69 @@ __fork_post (pid_t pid, int isfork)
+@@ -98,6 +229,69 @@ __fork_post (pid_t pid, int isfork)
        /* There are now two processes sharing the dynamic area.  */
        __atomic_modify (&__dynamic_area_refcount, 1);
  
@@ -23707,7 +24050,7 @@ index 4290c5f..2fac8e1 100644
        if (gbl->pthread_system_running)
          __pthread_atfork_callparentchild (0);
  
-@@ -109,6 +293,17 @@ __fork_post (pid_t pid, int isfork)
+@@ -109,6 +303,17 @@ __fork_post (pid_t pid, int isfork)
      {
        /* We are the parent (including the case when sul_fork failed).  */
  
@@ -23725,7 +24068,7 @@ index 4290c5f..2fac8e1 100644
        /* Reset the DDEUtils' Prefix variable to the value before the fork,
           in case the child has changed it. */
        if (dde_prefix)
-@@ -127,7 +322,23 @@ __fork_post (pid_t pid, int isfork)
+@@ -127,7 +332,23 @@ __fork_post (pid_t pid, int isfork)
  	 to point where we exec'ed the child so we can read its output.  */
        int prev_fh_in, prev_fh_out;
        const _kernel_oserror *err;
@@ -23750,7 +24093,7 @@ index 4290c5f..2fac8e1 100644
  					   &prev_fh_in, &prev_fh_out)) == NULL)
  	{
  	  /* The following is a hack for non-RISC OS 6 kernels when we've
-@@ -136,29 +347,56 @@ __fork_post (pid_t pid, int isfork)
+@@ -136,29 +357,56 @@ __fork_post (pid_t pid, int isfork)
  	     We're reopening and patching our underlying RISC OS file handle.
               Note we only do this for the out handle as for the in handle we
               don't know where in the stream we should seek.  */
@@ -24663,9 +25006,18 @@ index 0000000..d50ca18
 +  return buf;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c b/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
-index de312db..41851bb 100644
+index de312db..51a8107 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
+@@ -41,7 +41,7 @@ const struct dev __dev[NDEV] = {
+ 
+   /* DEV_PIPE */
+   {__pipeopen, __pipeclose, __piperead, __pipewrite,
+-   __nulllseek, __nullioctl, __pipeselect, __nullstat, __nullfstat,
++   __nulllseek, __pipeioctl, __pipeselect, __nullstat, __nullfstat,
+    __nullstat},
+ 
+   /* DEV_NULL */
 @@ -78,6 +78,11 @@ const struct dev __dev[NDEV] = {
    /* DEV_EVENTFD */
    {__nullopen, __eventfd_close, __eventfd_read, __eventfd_write,
@@ -25072,6 +25424,36 @@ index de312db..41851bb 100644
  int
  __fsstat (const char *ux_filename, struct stat *buf)
  {
+@@ -658,6 +953,29 @@ __pipewrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+   return __ul_seterr (err, EPIPE);
+ }
+ 
++/* 2026 (P99): FIONREAD on a pipe: the bytes between the read position
++   and the end (the OpenJDK port's FileInputStream.available ()).
++   Anything else as for other devices.  */
++int
++__pipeioctl (struct __unixlib_fd *file_desc, unsigned long request,
++	     void *arg)
++{
++  if (request == FIONREAD)
++    {
++      if (arg == NULL)
++	return __set_errno (EFAULT);
++      int handle = (int) file_desc->devicehandle->handle;
++      const _kernel_oserror *err;
++      __off_t pos, extent;
++      if ((err = SWI_OS_Args_GetFilePtr (handle, &pos)) != NULL
++	  || (err = SWI_OS_Args_GetExtent (handle, &extent)) != NULL)
++	return __ul_seterr (err, EIO);
++      *(int *) arg = extent > pos ? (int) (extent - pos) : 0;
++      return 0;
++    }
++  return __nullioctl (file_desc, request, arg);
++}
++
+ int
+ __pipeselect (struct __unixlib_fd *file_desc, int fd,
+ 	      __fd_set * pread, __fd_set * pwrite, __fd_set * except)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c b/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
 index 4b0e7fe..6c991cf 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
@@ -26167,10 +26549,10 @@ index 8a9b733..026219f 100644
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/spawn.c b/gcc4/recipe/files/gcc/libunixlib/unix/spawn.c
 new file mode 100644
-index 0000000..13165d7
+index 0000000..11fe189
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/spawn.c
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,427 @@
 +/* posix_spawn, posix_spawnp and their attribute and file-action calls.
 +   2026 (P96): new, for the OpenJDK port (ProcessBuilder).
 +
@@ -26185,7 +26567,8 @@ index 0000000..13165d7
 +   nothing.  A child that can't
 +   exec ends with status 127 (the pid is still returned), or with
 +   RISC OS's own status for a command that isn't found.  Scheduling
-+   attributes are accepted and ignored (RISC OS has none to set).  */
++   attributes are accepted and ignored (RISC OS has none to set).
++   (P98) From a thread on another core (MWC): ENOSYS, nothing done.  */
 +
 +#include <errno.h>
 +#include <fcntl.h>
@@ -26196,6 +26579,9 @@ index 0000000..13165d7
 +#include <unistd.h>
 +
 +#include <internal/unix.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  include <internal/mwc.h>
++#endif
 +
 +struct __spawn_action
 +{
@@ -26542,6 +26928,12 @@ index 0000000..13165d7
 +    return EINVAL;
 +  if (attr != NULL && (attr->__flags & ~SPAWN_KNOWN_FLAGS))
 +    return EINVAL;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P98): vfork and exec are core 0's alone; refused on a thread
++     on another core (MWC) before any file action is done.  */
++  if (__ul_mwc_on && __ul_mwc_aux_self ())
++    return ENOSYS;
++#endif
 +
 +  int save = errno;
 +  struct fa_saved *sv;
@@ -28022,10 +28414,10 @@ index 0000000..06f0024
 +  return __ul_utimens (p, times);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..9babf9c 100644
+index 606421f..fb16121 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,42 @@ VERSION {
+@@ -5,6 +5,43 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
@@ -28037,6 +28429,7 @@ index 606421f..9babf9c 100644
 +     __ul_mwc_detect;
 +     __ul_mwc_read_env;
 +     __ul_commit_stack;
++     __ul_own_stack*;
 +     __pthread_mwc_wanted;
 +     __ul_self;
 +     __ul_mwc_*;
@@ -28068,7 +28461,7 @@ index 606421f..9babf9c 100644
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +52,19 @@ VERSION {
+@@ -16,12 +53,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -28088,7 +28481,7 @@ index 606421f..9babf9c 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +169,11 @@ VERSION {
+@@ -126,6 +170,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -28100,7 +28493,7 @@ index 606421f..9babf9c 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +185,9 @@ VERSION {
+@@ -137,6 +186,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
