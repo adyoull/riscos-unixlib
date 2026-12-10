@@ -41,7 +41,7 @@ const struct dev __dev[NDEV] = {
 
   /* DEV_PIPE */
   {__pipeopen, __pipeclose, __piperead, __pipewrite,
-   __nulllseek, __nullioctl, __pipeselect, __nullstat, __nullfstat,
+   __nulllseek, __pipeioctl, __pipeselect, __nullstat, __nullfstat,
    __nullstat},
 
   /* DEV_NULL */
@@ -951,6 +951,29 @@ __pipewrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
 	}
     }
   return __ul_seterr (err, EPIPE);
+}
+
+/* 2026 (P99): FIONREAD on a pipe: the bytes between the read position
+   and the end (the OpenJDK port's FileInputStream.available ()).
+   Anything else as for other devices.  */
+int
+__pipeioctl (struct __unixlib_fd *file_desc, unsigned long request,
+	     void *arg)
+{
+  if (request == FIONREAD)
+    {
+      if (arg == NULL)
+	return __set_errno (EFAULT);
+      int handle = (int) file_desc->devicehandle->handle;
+      const _kernel_oserror *err;
+      __off_t pos, extent;
+      if ((err = SWI_OS_Args_GetFilePtr (handle, &pos)) != NULL
+	  || (err = SWI_OS_Args_GetExtent (handle, &extent)) != NULL)
+	return __ul_seterr (err, EIO);
+      *(int *) arg = extent > pos ? (int) (extent - pos) : 0;
+      return 0;
+    }
+  return __nullioctl (file_desc, request, arg);
 }
 
 int

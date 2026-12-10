@@ -112,6 +112,8 @@ extern int __nullread (struct __unixlib_fd *__fd, void *__data, int __nbyte);
 extern int __nullwrite (struct __unixlib_fd *__fd, const void *__data, int __nbyte);
 extern __off_t __nulllseek (struct __unixlib_fd *__fd, __off_t __lpos, int __whence);
 extern int __nullioctl (struct __unixlib_fd *__fd, unsigned long __request, void *__arg);
+/* 2026 (P99): FIONREAD on a pipe.  */
+extern int __pipeioctl (struct __unixlib_fd *__fd, unsigned long __request, void *__arg);
 extern int __nullselect (struct __unixlib_fd *__fd, int __fd1, fd_set *__read, fd_set *__write, fd_set *__except);
 extern int __nullstat (const char *filename, struct stat *buf);
 extern int __nullfstat (int fd, struct stat *buf);
