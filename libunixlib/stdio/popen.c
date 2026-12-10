@@ -62,7 +62,14 @@ popen (const char *command, const char *mode)
   FILE *stream;
   int pipedes[2];
 
-  PTHREAD_UNSAFE
+  /* 2026 (P79, Octave's gap 23): no hold across the call.  vfork runs
+     the pthread_atfork prepare handlers, which may wait for other
+     threads (OpenBLAS's joins its workers): under PTHREAD_UNSAFE that
+     wait aborted ("pthread_yield called with context switching
+     disabled").  vfork needs no hold of ours: it stops the thread
+     switcher and parks threads on other cores itself, and the child has
+     finished when it returns.  fdopen and the rest take their own; the
+     list of write-mode pipes is changed with the switcher held off.  */
 
   if (command == NULL || mode == NULL || (*mode != 'r' && *mode != 'w'))
     {
@@ -121,15 +128,17 @@ popen (const char *command, const char *mode)
 	}
       if (!(stream = fdopen (pipedes[1], mode)))
 	{
+	  free (pwr->command);	/* (P79: was after free (pwr)) */
 	  free (pwr);
-	  free (pwr->command);
 	  return NULL;
 	}
       stream->__ispipe = 1;
       pwr->f = stream;
       pwr->p0 = pipedes[0];
+      __pthread_disable_ints ();
       pwr->next = __pwr;
       __pwr = pwr;
+      __pthread_enable_ints ();
       return stream;
     }
 
@@ -142,7 +151,9 @@ pclose (FILE * stream)
 {
   int status;
 
-  PTHREAD_UNSAFE
+  /* (P79) No hold across the call, as for popen; pclose is a
+     cancellation point.  */
+  PTHREAD_SAFE_CANCELLATION
 
   if (!stream->__ispipe)
     return __set_errno (EINVAL);
@@ -151,20 +162,27 @@ pclose (FILE * stream)
     {
       /* The current process has written to the pipe, so now fork the child
 	 to read from the pipe.  */
-      static struct pwr *pwr;
+      struct pwr *pwr;		/* (P79: was static) */
       struct pwr *prev_pwr;
 
-      /* Locate saved pipe command and remove it from the list.  */
+      /* Locate saved pipe command and remove it from the list.  (P79)
+	 The previous entry is the one before, not the one found: taking
+	 out any but the first unlinked the wrong ones.  */
+      __pthread_disable_ints ();
       for (pwr = __pwr, prev_pwr = NULL;
 	   pwr != NULL && pwr->f != stream;
-	   pwr = pwr->next, prev_pwr = pwr)
+	   prev_pwr = pwr, pwr = pwr->next)
 	/* */;
+      if (pwr)
+	{
+	  if (prev_pwr)
+	    prev_pwr->next = pwr->next;
+	  else
+	    __pwr = pwr->next;
+	}
+      __pthread_enable_ints ();
       if (!pwr)
 	return -1;
-      if (prev_pwr)
-	prev_pwr->next = pwr->next;
-      else
-	__pwr = pwr->next;
 
       fflush (stream);
       switch (vfork ())

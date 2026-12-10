@@ -80,6 +80,9 @@
      pmpmt     (P77) 4 aux threads map, fill, protect, MAP_FIXED over and
                unmap 300 blocks of 64 KB to 1 MB each, checking contents at
                every step (the big lock is let go of for the SWIs).
+     popenfork (P79) popen with a pthread_atfork prepare handler that joins
+               an aux thread (OpenBLAS): no abort; write-mode pipes
+               closed out of order.
      pmprace   (P78) 2 aux threads mprotect, and MAP_FIXED, the same
                pages at the same moment: every call succeeds, zeros after.
      eprintf   (P76) fprintf to an unbuffered file: return values, %n,
@@ -2394,6 +2397,78 @@ pmprace_mode (void)
   return bad;
 }
 
+/* (P79) Octave's gap 23: a pthread_atfork prepare handler that joins a
+   thread on another core (as OpenBLAS's does), run by popen's vfork.
+   popen held thread switching off across the call, so the join's wait
+   aborted ("pthread_yield called with context switching disabled").
+   Also two write-mode popens closed in the other order (pclose unlinked
+   the wrong entry).  */
+static pthread_t pf_worker;
+static volatile int pf_stop, pf_prepared, pf_parented;
+
+static void *
+pf_spin (void *arg)
+{
+  (void) arg;
+  while (!pf_stop)
+    sched_yield ();
+  return NULL;
+}
+
+static void
+pf_prepare (void)
+{
+  pf_stop = 1;
+  pthread_join (pf_worker, NULL);
+  pf_prepared++;
+}
+
+static void
+pf_parent (void)
+{
+  pf_stop = 0;
+  make (&pf_worker, pf_spin, NULL);
+  pf_parented++;
+}
+
+static int
+popenfork_mode (void)
+{
+  int bad = 0;
+  pthread_atfork (pf_prepare, pf_parent, NULL);
+  make (&pf_worker, pf_spin, NULL);
+  for (int n = 0; n < 3; n++)
+    {
+      FILE *f = popen ("Echo hello", "r");
+      char line[64] = "";
+      if (!f || !fgets (line, sizeof (line), f) || strncmp (line, "hello", 5))
+	printf ("WRONG: popen %d read \"%s\"\n", n, line), bad++;
+      if (f)
+	pclose (f);
+    }
+  if (pf_prepared != 3 || pf_parented != 3)
+    printf ("WRONG: handlers ran %d and %d times\n", pf_prepared,
+	    pf_parented), bad++;
+  FILE *w1 = popen ("Echo one", "w");
+  FILE *w2 = popen ("Echo two", "w");
+  FILE *w3 = popen ("Echo three", "w");
+  if (!w1 || !w2 || !w3)
+    printf ("WRONG: write-mode popen\n"), bad++;
+  else
+    {
+      int r2 = pclose (w2), r1 = pclose (w1), r3 = pclose (w3);
+      if (r1 == -1 || r2 == -1 || r3 == -1)
+	printf ("WRONG: pclose gave %d %d %d\n", r2, r1, r3), bad++;
+    }
+  pf_stop = 1;
+  pthread_join (pf_worker, NULL);
+  printf ("popenfork: 3 popens with a prepare handler joining an aux thread;"
+	  " handlers %d/%d; 3 write-mode pipes closed out of order\n",
+	  pf_prepared, pf_parented);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2426,6 +2501,8 @@ main (int argc, char **argv)
     return eprintf_mode ();
   if (strcmp (mode, "pmprace") == 0)
     return pmprace_mode ();
+  if (strcmp (mode, "popenfork") == 0)
+    return popenfork_mode ();
   if (strcmp (mode, "profile") == 0 || strcmp (mode, "profcheck") == 0)
     return profile_mode (argc, argv);
   if (strcmp (mode, "auxabort") == 0 || strcmp (mode, "auxfault") == 0
