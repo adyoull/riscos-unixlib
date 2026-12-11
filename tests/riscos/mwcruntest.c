@@ -1535,6 +1535,108 @@ mapexec_mode (void)
   return bad;
 }
 
+/* 2026 (P116): anonymous maps of 2 GB and more are refused at once
+   (ENOMEM), with no area made; 64 MB still reserves.  */
+static int
+bigmap_mode (void)
+{
+  int bad = 0;
+  unsigned int v0[8], v1[8];
+  void *probe = mmap (NULL, 4096, PROT_READ | PROT_WRITE,
+		      MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (probe == MAP_FAILED || !__pmp_stats (v0))
+    {
+      printf ("WRONG: no own mmap area\nFAIL\n");
+      return 1;
+    }
+  static const unsigned mb[] = { 3800, 2900, 2048 };
+  for (int i = 0; i < 3; i++)
+    {
+      errno = 0;
+      long long t0 = now_ns ();
+      void *p = mmap (NULL, (size_t) mb[i] << 20, PROT_NONE,
+		      MAP_PRIVATE | MAP_ANON, -1, 0);
+      long long us = (now_ns () - t0) / 1000;
+      int e = errno;
+      __pmp_stats (v1);
+      printf ("bigmap: %u MB PROT_NONE: %s (errno %d) in %lld us, areas %u\n",
+	      mb[i], p == MAP_FAILED ? "refused" : "MAPPED", e, us, v1[7]);
+      if (p != MAP_FAILED)
+	{
+	  munmap (p, (size_t) mb[i] << 20);
+	  bad++;
+	}
+      else if (e != ENOMEM || v1[7] != v0[7])
+	bad++;
+    }
+  void *q = mmap (NULL, 64u << 20, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  printf ("bigmap: 64 MB PROT_NONE: %s\n", q == MAP_FAILED ? "FAILED" : "ok");
+  if (q == MAP_FAILED)
+    bad++;
+  else
+    munmap (q, 64u << 20);
+  munmap (probe, 4096);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
+/* 2026 (P115, Octave's gap 27): joins after Wimp_CloseDown, which ends
+   the task's threads on other cores and frees MWC's records of them.
+   One thread still running (sleeping), one that ended by returning 77
+   before; both joined after the close: they must return (it hung).  */
+static volatile int cd_stop;
+
+static void *
+cd_sleeper (void *arg)
+{
+  (void) arg;
+  while (!cd_stop)
+    usleep (2000);
+  return (void *) 5;
+}
+
+static void *
+cd_quick (void *arg)
+{
+  (void) arg;
+  return (void *) 77;
+}
+
+static int
+closedown_mode (void)
+{
+  int bad = 0;
+  int task = 0;
+  if (_swix (0x400C0, _INR (0, 3) | _OUT (1), 310, 0x4B534154, "ULCloseDown",
+	     0, &task))
+    {
+      printf ("WRONG: Wimp_Initialise failed\nFAIL\n");
+      return 1;
+    }
+  pthread_t s, q;
+  if (make (&s, cd_sleeper, NULL) || make (&q, cd_quick, NULL))
+    {
+      printf ("WRONG: threads not made\nFAIL\n");
+      return 1;
+    }
+  usleep (50000);			/* q has ended, s sleeps */
+  _swix (0x400DD, _INR (0, 1), task, 0x4B534154);	/* Wimp_CloseDown */
+  cd_stop = 1;		/* if MWC didn't end it, it ends (and fails) */
+  long long t0 = now_ns ();
+  void *rs = (void *) -1, *rq = (void *) -1;
+  int es = pthread_join (s, &rs);
+  int eq = pthread_join (q, &rq);
+  long long us = (now_ns () - t0) / 1000;
+  printf ("closedown: joins after Wimp_CloseDown returned in %lld us: "
+	  "sleeper %d (%p), ended one %d (%p)\n", us, es, rs, eq, rq);
+  if (es != 0 || rs != PTHREAD_CANCELED)
+    bad++;
+  if (eq != 0 || rq != (void *) 77)
+    bad++;
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 static int
 mapahead_mode (void)
 {
@@ -4663,6 +4765,10 @@ main (int argc, char **argv)
     return mapahead_mode ();
   if (strcmp (mode, "mapexec") == 0)
     return mapexec_mode ();
+  if (strcmp (mode, "bigmap") == 0)
+    return bigmap_mode ();
+  if (strcmp (mode, "closedown") == 0)
+    return closedown_mode ();
   if (strcmp (mode, "pmpmt") == 0)
     return pmpmt_mode ();
   if (strcmp (mode, "eprintf") == 0)
