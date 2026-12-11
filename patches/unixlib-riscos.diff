@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..889e5e0 100644
+index e887b17..bd71734 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,10 +622,12 @@ netlib_src = \
@@ -205,18 +205,19 @@ index e887b17..889e5e0 100644
  	unix/lstat.c \
  	unix/mkdir.c \
  	unix/nice.c \
-@@ -1220,7 +1279,9 @@ unix_src = \
+@@ -1220,7 +1279,10 @@ unix_src = \
  	unix/ul_select.c \
  	unix/ul_setenv.c \
  	unix/stat.c \
 -	unix/statfs.c \
 +	unix/stat64.c \
 +	unix/spawn.c \
++	unix/getauxval.c \
 +	unix/statvfs.c \
  	unix/sync.c \
  	unix/sysconf.c \
  	unix/syslog.c \
-@@ -1327,6 +1388,7 @@ libc_headers = \
+@@ -1327,6 +1389,7 @@ libc_headers = \
  	bits/nan.h \
  	bits/netdb.h \
  	bits/posix_opt.h \
@@ -224,7 +225,7 @@ index e887b17..889e5e0 100644
  	bits/resource.h \
  	bits/sched.h \
  	bits/signum.h \
-@@ -1361,6 +1423,7 @@ libc_headers = \
+@@ -1361,6 +1424,7 @@ libc_headers = \
  	limits.h \
  	locale.h \
  	malloc.h \
@@ -232,7 +233,7 @@ index e887b17..889e5e0 100644
  	math.h \
  	memory.h \
  	netdb.h \
-@@ -1387,6 +1450,7 @@ libc_headers = \
+@@ -1387,6 +1451,7 @@ libc_headers = \
  	setjmp.h \
  	sgtty.h \
  	signal.h \
@@ -240,7 +241,15 @@ index e887b17..889e5e0 100644
  	stdint.h \
  	stdio_ext.h \
  	stdio.h \
-@@ -1414,13 +1478,16 @@ libc_headers = \
+@@ -1395,6 +1460,7 @@ libc_headers = \
+ 	string.h \
+ 	strings.h \
+ 	swis.h \
++	sys/auxv.h \
+ 	sys/bitypes.h \
+ 	sys/byteorder.h \
+ 	sys/cdefs.h \
+@@ -1414,13 +1480,16 @@ libc_headers = \
  	sys/param.h \
  	sys/poll.h \
  	sys/queue.h \
@@ -257,7 +266,7 @@ index e887b17..889e5e0 100644
  	sys/syslog.h \
  	sys/sysmacros.h \
  	sys/termios.h \
-@@ -1460,6 +1527,7 @@ nobase_noinst_HEADERS = \
+@@ -1460,6 +1529,7 @@ nobase_noinst_HEADERS = \
  	incl-local/internal/defines.h \
  	incl-local/internal/dev.h \
  	incl-local/internal/elf-macros.s \
@@ -265,7 +274,7 @@ index e887b17..889e5e0 100644
  	incl-local/internal/fd.h \
  	incl-local/internal/local.h \
  	incl-local/internal/machine-gmon.h \
-@@ -1469,6 +1537,7 @@ nobase_noinst_HEADERS = \
+@@ -1469,6 +1539,7 @@ nobase_noinst_HEADERS = \
  	incl-local/internal/sigstate.h \
  	incl-local/internal/swiparams.h \
  	incl-local/internal/symlinks.h \
@@ -273,7 +282,7 @@ index e887b17..889e5e0 100644
  	incl-local/internal/tty.h \
  	incl-local/internal/unix.h \
  	incl-local/locale.h \
-@@ -1499,7 +1568,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
+@@ -1499,7 +1570,20 @@ libunixlib_la_SOURCES = $(assert_src) $(common_src) $(crypt_src) $(ctype_src) \
  	$(stdio_src) $(stdlib_src) $(string_src) $(sys_src) \
  	$(termios_src) $(time_src) $(unistd_src) $(unix_src) $(wchar_src)
  
@@ -291,11 +300,11 @@ index e887b17..889e5e0 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 20:0:15 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 21:0:16 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
-@@ -1553,7 +1635,7 @@ gcrt0.o: crt/gcrt0.s
+@@ -1553,7 +1637,7 @@ gcrt0.o: crt/gcrt0.s
  # SUL module ----------------
  
  # Build the SharedUnixLibrary module
@@ -304,7 +313,7 @@ index e887b17..889e5e0 100644
  
  sul.o: module/sul.s
  	$(CCASCOMPILE) -o sul.o -c `test -f 'module/sul.s' || echo '$(srcdir)/'`module/sul.s
-@@ -1564,6 +1646,14 @@ sul.o: module/sul.s
+@@ -1564,6 +1648,14 @@ sul.o: module/sul.s
  sul$(EXEEXT): sul.o
  	$(STRIP) -O binary -o sul$(EXEEXT) sul.o
  
@@ -3916,6 +3925,104 @@ index 477b63c..997d62d 100644
  
  #define VFPSupport_CheckContext        0x058ec0
  #define VFPSupport_CreateContext       0x058ec1
+diff --git a/gcc4/recipe/files/gcc/libunixlib/include/sys/auxv.h b/gcc4/recipe/files/gcc/libunixlib/include/sys/auxv.h
+new file mode 100644
+index 0000000..1a55caf
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/include/sys/auxv.h
+@@ -0,0 +1,92 @@
++/* getauxval.
++   2026 (P109): new in riscos-unixlib, for libraries that ask the CPU's
++   features as on Linux (pixman, libjpeg-turbo, libwebp...).  RISC OS
++   has no auxiliary vector: the values are UnixLib's, read on core 0 when
++   the program starts, so asking needs no SWI (a thread on another core,
++   MWC, would wait for core 0).  */
++
++#ifndef __SYS_AUXV_H
++#define __SYS_AUXV_H 1
++
++#include <features.h>
++
++#ifndef AT_NULL
++#define AT_NULL		0
++#endif
++#ifndef AT_PAGESZ
++#define AT_PAGESZ	6
++#endif
++#ifndef AT_UID
++#define AT_UID		11
++#endif
++#ifndef AT_EUID
++#define AT_EUID		12
++#endif
++#ifndef AT_GID
++#define AT_GID		13
++#endif
++#ifndef AT_EGID
++#define AT_EGID		14
++#endif
++#ifndef AT_PLATFORM
++#define AT_PLATFORM	15
++#endif
++#ifndef AT_HWCAP
++#define AT_HWCAP	16
++#endif
++#ifndef AT_CLKTCK
++#define AT_CLKTCK	17
++#endif
++#ifndef AT_SECURE
++#define AT_SECURE	23
++#endif
++#ifndef AT_HWCAP2
++#define AT_HWCAP2	26
++#endif
++
++/* AT_HWCAP's bits, as Linux gives them on 32-bit ARM.  */
++#define HWCAP_ARM_SWP		1
++#define HWCAP_ARM_HALF		2
++#define HWCAP_ARM_THUMB		4
++#define HWCAP_ARM_26BIT		8
++#define HWCAP_ARM_FAST_MULT	16
++#define HWCAP_ARM_FPA		32
++#define HWCAP_ARM_VFP		64
++#define HWCAP_ARM_EDSP		128
++#define HWCAP_ARM_JAVA		256
++#define HWCAP_ARM_IWMMXT	512
++#define HWCAP_ARM_CRUNCH	1024
++#define HWCAP_ARM_THUMBEE	2048
++#define HWCAP_ARM_NEON		4096
++#define HWCAP_ARM_VFPv3		8192
++#define HWCAP_ARM_VFPv3D16	16384
++#define HWCAP_ARM_TLS		32768
++#define HWCAP_ARM_VFPv4		65536
++#define HWCAP_ARM_IDIVA		131072
++#define HWCAP_ARM_IDIVT		262144
++#define HWCAP_ARM_VFPD32	524288
++#define HWCAP_ARM_LPAE		1048576
++#define HWCAP_ARM_EVTSTRM	2097152
++
++/* The kernel's names (<asm/hwcap.h> on Linux), for code that uses them.  */
++#ifndef HWCAP_NEON
++#define HWCAP_NEON		HWCAP_ARM_NEON
++#endif
++#ifndef HWCAP_VFP
++#define HWCAP_VFP		HWCAP_ARM_VFP
++#endif
++#ifndef HWCAP_VFPv3
++#define HWCAP_VFPv3		HWCAP_ARM_VFPv3
++#endif
++#ifndef HWCAP_VFPv4
++#define HWCAP_VFPv4		HWCAP_ARM_VFPv4
++#endif
++
++__BEGIN_DECLS
++
++/* The value of TYPE, or 0 with errno ENOENT if there is none.  */
++extern unsigned long int getauxval (unsigned long int __type) __THROW;
++
++__END_DECLS
++
++#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/sys/mman.h b/gcc4/recipe/files/gcc/libunixlib/include/sys/mman.h
 index b658ff5..85d27a1 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/sys/mman.h
@@ -16628,7 +16735,7 @@ index 169ee9e..0ffdbe0 100644
  	ret = __vfprintf(fp, fmt0, ap);
  	/* FUNLOCKFILE(fp); */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..64342ea 100644
+index 46a40ba..3512eac 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -741,20 +741,7 @@ extern "C" {
@@ -17544,10 +17651,17 @@ index 46a40ba..64342ea 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4504,69 @@ void __free (void *ptr)
+@@ -3930,6 +4504,76 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
++  /* 2026 (P108): free (NULL) does nothing, without the lock.  It took
++     the (big) lock every time: Strada's stage 2 (11 Dec), 277,318 of
++     534,132 takings on the workers were free (NULL) (WebKit's fastFree
++     of null pointers).  */
++  if (ptr == NULL)
++    return;
++
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  /* (P39) An aux thread keeps a small block in its own cache.  */
 +  if (ptr != NULL)
@@ -17614,7 +17728,7 @@ index 46a40ba..64342ea 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
-@@ -3942,6 +4579,37 @@ void *__realloc (void *ptr, size_t bytes)
+@@ -3942,6 +4586,37 @@ void *__realloc (void *ptr, size_t bytes)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -17652,7 +17766,7 @@ index 46a40ba..64342ea 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = realloc_unlocked (gbl->malloc_state, ptr, bytes);
-@@ -4015,6 +4683,26 @@ void *__calloc (size_t n, size_t elem_size)
+@@ -4015,6 +4690,26 @@ void *__calloc (size_t n, size_t elem_size)
    void *ptr;
    struct ul_global *gbl = &__ul_global;
  
@@ -17679,7 +17793,7 @@ index 46a40ba..64342ea 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = int_calloc (gbl->malloc_state, n, elem_size);
-@@ -4050,6 +4738,444 @@ int __malloc_trim (size_t bytes)
+@@ -4050,6 +4745,444 @@ int __malloc_trim (size_t bytes)
  }
  weak_alias (__malloc_trim, malloc_trim)
  
@@ -18124,7 +18238,7 @@ index 46a40ba..64342ea 100644
  
  /*
     There is exactly one instance of this struct in this malloc.
-@@ -4066,4 +5192,5 @@ void __ul_malloc_init (void)
+@@ -4066,4 +5199,5 @@ void __ul_malloc_init (void)
  {
    __ul_global.malloc_state = (void *) &gbl_state;
    malloc_init_state (__ul_global.malloc_state);
@@ -26243,6 +26357,91 @@ index 0000000..6305f3b
 +  free (name);
 +  return r;
 +}
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/getauxval.c b/gcc4/recipe/files/gcc/libunixlib/unix/getauxval.c
+new file mode 100644
+index 0000000..a883da9
+--- /dev/null
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/getauxval.c
+@@ -0,0 +1,79 @@
++/* getauxval.
++   2026 (P109): new, see <sys/auxv.h>.  */
++
++#include <errno.h>
++#include <sys/auxv.h>
++#include <time.h>
++#include <unistd.h>
++#include <swis.h>
++
++#include <internal/unix.h>
++
++static unsigned long int hwcap;
++static const char *platform = "v7l";
++
++/* At start-up, on core 0 (unix/unix.c, after __ul_cpu_arch1).  */
++void
++__ul_auxv_init (void)
++{
++  unsigned int arch = __ul_cpu_arch1 ? __ul_cpu_arch1 - 1 : 0;
++  unsigned long int h = HWCAP_ARM_HALF | HWCAP_ARM_THUMB
++			| HWCAP_ARM_FAST_MULT;
++  if (__ul_global.cpu_flags & 1)	/* __CPUCAP_HAVE_SWP (asm_dec.s) */
++    h |= HWCAP_ARM_SWP;
++  if (arch >= 5)
++    h |= HWCAP_ARM_EDSP;
++  if (arch >= 6)
++    h |= HWCAP_ARM_TLS;
++
++  /* VFPSupport_Features 0: r1 = MVFR0, r2 = MVFR1.  */
++  int mvfr0, mvfr1;
++  if (_swix (VFPSupport_Features, _IN(0) | _OUTR(1,2), 0, &mvfr0, &mvfr1)
++      == NULL)
++    {
++      h |= HWCAP_ARM_VFP;
++      if (arch >= 7 && (mvfr0 & 0xf00) != 0)	/* double precision */
++	h |= HWCAP_ARM_VFPv3;
++      if ((mvfr0 & 0xf) == 2)			/* 32 registers */
++	h |= HWCAP_ARM_VFPD32;
++      else if (h & HWCAP_ARM_VFPv3)
++	h |= HWCAP_ARM_VFPv3D16;
++      if ((mvfr1 & 0xf0000000) != 0)		/* fused multiply-add */
++	h |= HWCAP_ARM_VFPv4;
++      if ((mvfr1 & 0xf00) != 0 && (mvfr1 & 0xf000) != 0)
++	h |= HWCAP_ARM_NEON;			/* as string/neon.c */
++    }
++  hwcap = h;
++  platform = arch >= 8 ? "v8l" : arch == 7 ? "v7l" : arch == 6 ? "v6l"
++	     : arch == 5 ? "v5l" : "v4l";
++}
++
++unsigned long int
++getauxval (unsigned long int type)
++{
++  switch (type)
++    {
++    case AT_HWCAP:
++      return hwcap;
++    case AT_HWCAP2:
++      return 0;
++    case AT_PAGESZ:
++      return 4096;
++    case AT_CLKTCK:
++      return CLOCKS_PER_SEC;
++    case AT_PLATFORM:
++      return (unsigned long int) platform;
++    case AT_SECURE:
++      return 0;
++    case AT_UID:
++      return getuid ();
++    case AT_EUID:
++      return geteuid ();
++    case AT_GID:
++      return getgid ();
++    case AT_EGID:
++      return getegid ();
++    }
++  (void) __set_errno (ENOENT);
++  return 0;
++}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/getentropy.c b/gcc4/recipe/files/gcc/libunixlib/unix/getentropy.c
 new file mode 100644
 index 0000000..9044c76
@@ -28017,7 +28216,7 @@ index a573416..1fb8d79 100644
    else
      {
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..d8d24aa 100644
+index 7f47f19..a7a2bf5 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -16,6 +16,7 @@
@@ -28249,7 +28448,7 @@ index 7f47f19..d8d24aa 100644
  void
  __unixinit (void)
  {
-@@ -178,6 +353,13 @@ __unixinit (void)
+@@ -178,6 +353,18 @@ __unixinit (void)
    debug_printf ("-- __unixinit: new process\n");
  #endif
  
@@ -28259,11 +28458,16 @@ index 7f47f19..d8d24aa 100644
 +  /* 2026 (P90, the OpenJDK port): the CPU architecture, for uname (),
 +     found here on core 0; a thread on another core can't find it.  */
 +  __ul_cpu_arch1 = __get_cpu_arch () + 1;
++  {
++    /* 2026 (P109): getauxval's AT_HWCAP, read here on core 0.  */
++    extern void __ul_auxv_init (void);
++    __ul_auxv_init ();
++  }
 +
    /* Calls to 'brk', 'sbrk' or 'malloc' can occur once the call
       to '__resource_initialise' has completed.  */
    __resource_initialise (__u);
-@@ -267,7 +449,14 @@ __unixinit (void)
+@@ -267,7 +454,14 @@ __unixinit (void)
    if (SWI_DDEUtils_GetCLSize (&arg_size) != NULL)
      arg_size = 0;
  
@@ -28279,7 +28483,7 @@ index 7f47f19..d8d24aa 100644
    size_t cli_size = com_size + arg_size;
    char *cli = malloc (cli_size + 2);
    if (cli != NULL)
-@@ -300,7 +489,9 @@ __unixinit (void)
+@@ -300,7 +494,9 @@ __unixinit (void)
    debug_printf ("-- __unixinit: create argv: cli_size=%d\n", cli_size);
  #endif
    /* Parse the command line, looking for I/O redirection.  */
@@ -28289,7 +28493,7 @@ index 7f47f19..d8d24aa 100644
    /* Convert the command line to a argv block.  */
    convert_command_line (__u, cli, cli_size);
    free (cli);
-@@ -336,12 +527,49 @@ __unixinit (void)
+@@ -336,12 +532,49 @@ __unixinit (void)
  void
  exit (int status)
  {
@@ -28339,7 +28543,7 @@ index 7f47f19..d8d24aa 100644
  
    _Exit (status);
  }
-@@ -351,27 +579,237 @@ exit (int status)
+@@ -351,27 +584,237 @@ exit (int status)
  void
  _Exit (int status)
  {
@@ -28583,7 +28787,7 @@ index 7f47f19..d8d24aa 100644
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -381,11 +819,10 @@ _exit (int return_code)
+@@ -381,11 +824,10 @@ _exit (int return_code)
    /* Interval timers must be stopped.  */
    __stop_itimers ();
  
@@ -28596,7 +28800,7 @@ index 7f47f19..d8d24aa 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +860,10 @@ _exit (int return_code)
+@@ -423,6 +865,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -28607,7 +28811,7 @@ index 7f47f19..d8d24aa 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -433,10 +874,43 @@ _exit (int return_code)
+@@ -433,10 +879,43 @@ _exit (int return_code)
    if (!gbl->escape_disabled)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
@@ -28651,7 +28855,7 @@ index 7f47f19..d8d24aa 100644
  #ifdef DEBUG
    debug_printf ("-- __exit(): Calling sul_exit with return code=%d\n", status);
  #endif
-@@ -549,7 +1023,7 @@ check_fd_redirection (const char *filename, unsigned int fd_to_replace)
+@@ -549,7 +1028,7 @@ check_fd_redirection (const char *filename, unsigned int fd_to_replace)
        unsigned int dup_fd = __decstrtoui (filename, NULL);
  
        if (dup_fd >= __ul_global.sulproc->maxfd)
@@ -28660,7 +28864,7 @@ index 7f47f19..d8d24aa 100644
  
        if (dup_fd != fd_to_replace)
  	{
-@@ -558,7 +1032,7 @@ check_fd_redirection (const char *filename, unsigned int fd_to_replace)
+@@ -558,7 +1037,7 @@ check_fd_redirection (const char *filename, unsigned int fd_to_replace)
  	}
      }
    else
@@ -28669,7 +28873,7 @@ index 7f47f19..d8d24aa 100644
  }
  
  /* Translate the file descriptor part of [fd]>filename into a number.  */
-@@ -582,7 +1056,7 @@ get_fd_redirection (const char *redir)
+@@ -582,7 +1061,7 @@ get_fd_redirection (const char *redir)
        redir--;
      }
    if (fd >= __ul_global.sulproc->maxfd)
@@ -28678,7 +28882,7 @@ index 7f47f19..d8d24aa 100644
  
    return fd;
  }
-@@ -679,6 +1153,12 @@ get_io_redir (const char *cli)
+@@ -679,6 +1158,12 @@ get_io_redir (const char *cli)
        /* A redirector `<>' means read/write.  */
        int mode = (p[1] == '>') ? O_RDWR : O_RDONLY;
        p = check_io_redir (p, STDIN_FILENO, mode);
@@ -28691,7 +28895,7 @@ index 7f47f19..d8d24aa 100644
      }
    
    /* By default, we redirect file descriptor 1 (stdout).  */
-@@ -702,6 +1182,8 @@ get_io_redir (const char *cli)
+@@ -702,6 +1187,8 @@ get_io_redir (const char *cli)
  	    p = check_io_redir (++p, STDOUT_FILENO, mode);
  	  else if (p[0] == '>')
  	    p = check_io_redir (p, STDOUT_FILENO, mode | O_TRUNC);
@@ -28795,10 +28999,10 @@ index 0000000..06f0024
 +  return __ul_utimens (p, times);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..88750c1 100644
+index 606421f..552df8d 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,44 @@ VERSION {
+@@ -5,6 +5,45 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
@@ -28812,6 +29016,7 @@ index 606421f..88750c1 100644
 +     __ul_commit_stack;
 +     __ul_own_stack*;
 +     __ul_exit_state;
++     __ul_auxv_init;
 +     __pthread_mwc_wanted;
 +     __ul_self;
 +     __ul_mwc_*;
@@ -28843,7 +29048,7 @@ index 606421f..88750c1 100644
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +54,19 @@ VERSION {
+@@ -16,12 +55,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -28863,7 +29068,7 @@ index 606421f..88750c1 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +171,11 @@ VERSION {
+@@ -126,6 +172,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -28875,7 +29080,7 @@ index 606421f..88750c1 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +187,9 @@ VERSION {
+@@ -137,6 +188,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
