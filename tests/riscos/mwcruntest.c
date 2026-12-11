@@ -4020,6 +4020,45 @@ areaexit_mode (void)
   return 0;
 }
 
+
+/* For OpenJDK (11 Dec): threads asked for MWC, with their stacks in
+   UnixLib's mmap area (__unixlib_mmap_stacks), HotSpot's attribute
+   (320 KB, guard 0, setmwc_np 1): do they run on another core?  */
+static int
+ownaux_mode (void)
+{
+  extern int __unixlib_mmap_stacks;
+  for (int own = 0; own < 2; own++)
+    {
+      __unixlib_mmap_stacks = own;
+      pthread_attr_t a;
+      pthread_attr_init (&a);
+      pthread_attr_setstacksize (&a, 320 * 1024);
+      pthread_attr_setguardsize (&a, 0);
+      pthread_attr_setmwc_np (&a, 1);
+      int on_aux = 0, made = 0;
+      for (int i = 0; i < 4; i++)
+	{
+	  pthread_t t;
+	  void *r = NULL;
+	  if (pthread_create (&t, &a, whoami, NULL) == 0)
+	    {
+	      made++;
+	      pthread_join (t, &r);
+	      if (r == (void *) 1)
+		on_aux++;
+	    }
+	}
+      pthread_attr_destroy (&a);
+      printf ("ownaux: stacks in the mmap area %d: %d made, %d on another core\n",
+	      own, made, on_aux);
+      if (mwc)
+	CHECK (made == 4 && on_aux == 4, "own %d: 4 on another core", own);
+    }
+  printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+  return fails != 0;
+}
+
 /* ---- P98-P101 (rc62) ------------------------------------------------ */
 #include <net/if.h>
 #include <sys/ioctl.h>
@@ -4379,6 +4418,8 @@ main (int argc, char **argv)
     return guard_mode ();
   if (strcmp (mode, "mallocmix") == 0)
     return mallocmix_mode ();
+  if (strcmp (mode, "ownaux") == 0)
+    return ownaux_mode ();
   if (strcmp (mode, "areas") == 0)
     return areas_mode () ? 1 : 0;
   if (strcmp (mode, "areaexit") == 0)
