@@ -16628,7 +16628,7 @@ index 169ee9e..0ffdbe0 100644
  	ret = __vfprintf(fp, fmt0, ap);
  	/* FUNLOCKFILE(fp); */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..5faaa10 100644
+index 46a40ba..64342ea 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -741,20 +741,7 @@ extern "C" {
@@ -17544,7 +17544,7 @@ index 46a40ba..5faaa10 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4504,65 @@ void __free (void *ptr)
+@@ -3930,6 +4504,69 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -17560,8 +17560,12 @@ index 46a40ba..5faaa10 100644
 +	 (Strada: 277,440 takings at one free).  Not on core 0: there a
 +	 finished thread's node is freed while it is still the running
 +	 thread (__pthread_cleanup_idle), and a cache made for it then
-+	 was written after the node had gone (errnotest).  */
-+      if (tc == NULL && t != NULL && t->mwc_aux && tc_state != 1)
++	 was written after the node had gone (errnotest).  2026 (P107):
++	 any thread running on another core, not only those made there
++	 (Strada's stage 2: 278,934 takings at this free with rc64, from
++	 threads on the workers without a cache).  */
++      if (tc == NULL && t != NULL && tc_state != 1
++	  && (t->mwc_aux || __ul_mwc_aux_self ()))
 +	{
 +	  int lock = gbl->pthread_system_running;
 +	  if (lock)
@@ -17610,7 +17614,7 @@ index 46a40ba..5faaa10 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
-@@ -3942,6 +4575,37 @@ void *__realloc (void *ptr, size_t bytes)
+@@ -3942,6 +4579,37 @@ void *__realloc (void *ptr, size_t bytes)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -17648,7 +17652,7 @@ index 46a40ba..5faaa10 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = realloc_unlocked (gbl->malloc_state, ptr, bytes);
-@@ -4015,6 +4679,26 @@ void *__calloc (size_t n, size_t elem_size)
+@@ -4015,6 +4683,26 @@ void *__calloc (size_t n, size_t elem_size)
    void *ptr;
    struct ul_global *gbl = &__ul_global;
  
@@ -17675,7 +17679,7 @@ index 46a40ba..5faaa10 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = int_calloc (gbl->malloc_state, n, elem_size);
-@@ -4050,6 +4734,444 @@ int __malloc_trim (size_t bytes)
+@@ -4050,6 +4738,444 @@ int __malloc_trim (size_t bytes)
  }
  weak_alias (__malloc_trim, malloc_trim)
  
@@ -18120,7 +18124,7 @@ index 46a40ba..5faaa10 100644
  
  /*
     There is exactly one instance of this struct in this malloc.
-@@ -4066,4 +5188,5 @@ void __ul_malloc_init (void)
+@@ -4066,4 +5192,5 @@ void __ul_malloc_init (void)
  {
    __ul_global.malloc_state = (void *) &gbl_state;
    malloc_init_state (__ul_global.malloc_state);
