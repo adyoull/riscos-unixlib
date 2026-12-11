@@ -1398,6 +1398,119 @@ mc_churn (void *arg)
   return (void *) bad;
 }
 
+/* 2026 (P110): fresh mmaps claim pages ahead into the cache.  ULMaps
+   maps of 64 KB, kept, each filled after a check that it came zeroed
+   (pages taken ahead weren't zeroed when claimed); then all unmapped.
+   On this core, then another.  SWIs per map, and pages taken ahead.  */
+extern unsigned int __pmp_stats_ahead (void);
+
+static void *
+ah_maps (void *arg)
+{
+  (void) arg;
+  const char *e = getenv ("ULMaps");
+  int n = e ? atoi (e) : 200;
+  if (n < 1 || n > 2000)
+    n = 200;
+  char **m = calloc (n, sizeof (char *));
+  long bad = 0;
+  if (!m)
+    return (void *) 1;
+  for (int i = 0; i < n; i++)
+    {
+      m[i] = mmap (NULL, 65536, PROT_READ | PROT_WRITE,
+		   MAP_PRIVATE | MAP_ANON, -1, 0);
+      if (m[i] == MAP_FAILED)
+	{
+	  m[i] = NULL;
+	  bad++;
+	  continue;
+	}
+      for (int k = 0; k < 65536; k += 4)
+	if (*(int *) (m[i] + k))
+	  {
+	    bad++;
+	    break;
+	  }
+      memset (m[i], 0x5A + i, 65536);
+    }
+  for (int i = 0; i < n; i++)
+    if (m[i])
+      {
+	if (m[i][0] != (char) (0x5A + i) || m[i][65535] != (char) (0x5A + i))
+	  bad++;
+	munmap (m[i], 65536);
+      }
+  /* And again: from the cache now, zeroed.  */
+  for (int i = 0; i < n; i++)
+    {
+      m[i] = mmap (NULL, 65536, PROT_READ | PROT_WRITE,
+		   MAP_PRIVATE | MAP_ANON, -1, 0);
+      if (m[i] == MAP_FAILED)
+	{
+	  m[i] = NULL;
+	  bad++;
+	  continue;
+	}
+      for (int k = 0; k < 65536; k += 4)
+	if (*(int *) (m[i] + k))
+	  {
+	    bad++;
+	    break;
+	  }
+    }
+  for (int i = 0; i < n; i++)
+    if (m[i])
+      munmap (m[i], 65536);
+  free (m);
+  return (void *) bad;
+}
+
+static int
+mapahead_mode (void)
+{
+  int bad = 0;
+  unsigned int v0[8], v1[8];
+  void *probe = mmap (NULL, 4096, PROT_READ | PROT_WRITE,
+		      MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (probe == MAP_FAILED || !__pmp_stats (v0))
+    {
+      printf ("WRONG: no own mmap area\nFAIL\n");
+      return 1;
+    }
+  munmap (probe, 4096);
+  const char *ah = getenv ("UnixLib$MMapAhead");
+  for (int k = 0; k < 2; k++)
+    {
+      __pmp_stats (v0);
+      unsigned a0 = __pmp_stats_ahead ();
+      long long t0 = now_ns ();
+      void *res;
+      if (k == 0)
+	res = ah_maps (NULL);
+      else
+	{
+	  pthread_t t;
+	  make (&t, ah_maps, NULL);
+	  pthread_join (t, &res);
+	}
+      long long t1 = now_ns ();
+      __pmp_stats (v1);
+      unsigned a1 = __pmp_stats_ahead ();
+      printf ("mapahead (UnixLib$MMapAhead %s) on %s: %lld ms, maps %u (from"
+	      " the cache %u), SWIs %u, pages taken %u (ahead %u) given back"
+	      " %u, cached now %u KB; %ld wrong\n",
+	      ah ? ah : "unset", k ? "another core" : "this core",
+	      (t1 - t0) / 1000000, v1[0] - v0[0], v1[2] - v0[2],
+	      v1[5] - v0[5], v1[3] - v0[3], a1 - a0, v1[4] - v0[4],
+	      v1[6] * 4, (long) res);
+      if (res != NULL)
+	bad++;
+    }
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 static int
 mapcache_mode (void)
 {
@@ -4426,6 +4539,8 @@ main (int argc, char **argv)
     return mstats_mode ();
   if (strcmp (mode, "mapcache") == 0)
     return mapcache_mode ();
+  if (strcmp (mode, "mapahead") == 0)
+    return mapahead_mode ();
   if (strcmp (mode, "pmpmt") == 0)
     return pmpmt_mode ();
   if (strcmp (mode, "eprintf") == 0)
