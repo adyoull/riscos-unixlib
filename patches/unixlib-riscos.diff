@@ -8383,10 +8383,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..c3534c9
+index 0000000..2a72ff5
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2418 @@
+@@ -0,0 +1,2420 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -9129,7 +9129,7 @@ index 0000000..c3534c9
 +      return;
 +  (void) _swix (OS_Args, _INR(0,1) | _OUT(2), 2, fh, &ext);
 +  char line[256], *p;
-+  unsigned int tc[7];
++  unsigned int tc[8];		/* (P114) [7] the depth */
 +  __ul_tcache_stats (tc);
 +  p = line;
 +  for (const char *t = "lockstats: aux takings "; *t; t++) *p++ = *t;
@@ -9153,6 +9153,8 @@ index 0000000..c3534c9
 +      *p++ = ' ';
 +      p = ls_dec (p, tc[i]);
 +    }
++  for (const char *t = " depth "; *t; t++) *p++ = *t;	/* (P114) */
++  p = ls_dec (p, tc[7]);
 +  *p++ = '\n';
 +  *p = '\0';
 +  ls_put (fh, &ext, line);
@@ -16735,7 +16737,7 @@ index 169ee9e..0ffdbe0 100644
  	ret = __vfprintf(fp, fmt0, ap);
  	/* FUNLOCKFILE(fp); */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..64534cf 100644
+index 46a40ba..a516b20 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -741,20 +741,7 @@ extern "C" {
@@ -17267,7 +17269,7 @@ index 46a40ba..64534cf 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +4109,360 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +4109,384 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -17368,6 +17370,26 @@ index 46a40ba..64534cf 100644
 +   sets 2 in its stage 2 only); UnixLib$MallocCacheDepth still overrides
 +   it.  */
 +extern int __unixlib_malloc_cache_depth __attribute__ ((weak));
++static int tc_depth_var;	/* (P114) set by the variable */
++
++/* 2026 (P114, from Strada, 11 Dec: 2 set in main had no effect, the
++   first cache (core 0's, P62) having been made before main)  The
++   program's int is looked at again whenever the lock is held for the
++   cache (a cache made, a miss's refill, a full size given back), not
++   only for the first cache, so a change at any time takes effect for
++   every thread's cache from then on.  A change is safe: a size above
++   its new limit, or a cache above the byte cap, is given back on its
++   next free.  The variable, if set, still wins.  With the lock held.  */
++static __inline void
++tc_depth_update (void)
++{
++  if (!tc_depth_var && &__unixlib_malloc_cache_depth)
++    {
++      int d = __unixlib_malloc_cache_depth;
++      if (d >= 1)
++	tc_depth = d <= 8 ? (unsigned) d : 8;
++    }
++}
 +
 +static __inline unsigned int
 +tc_limit (unsigned int idx)
@@ -17399,6 +17421,7 @@ index 46a40ba..64534cf 100644
 +{
 +  for (int i = 0; i < 7; i++)
 +    out[i] = tc_n[i];
++  out[7] = tc_depth;		/* (P114) */
 +}
 +
 +/* The calling thread, if it has (or may have) a cache.
@@ -17529,15 +17552,16 @@ index 46a40ba..64534cf 100644
 +	  && len == 1 && v[0] == '0')
 +	tc_state = 1;
 +      /* (P111) */
-+      if (&__unixlib_malloc_cache_depth && __unixlib_malloc_cache_depth >= 1)
-+	tc_depth = __unixlib_malloc_cache_depth <= 8
-+		   ? (unsigned) __unixlib_malloc_cache_depth : 8;
 +      len = 0;
 +      if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2),
 +		 "UnixLib$MallocCacheDepth", v, sizeof (v) - 1, 0, 3, &len)
 +	  == NULL && len == 1 && v[0] >= '1' && v[0] <= '8')
-+	tc_depth = v[0] - '0';
++	{
++	  tc_depth = v[0] - '0';
++	  tc_depth_var = 1;
++	}
 +    }
++  tc_depth_update ();
 +  if (tc_state != 2)
 +    return NULL;
 +  struct __ul_tcache *tc = malloc_unlocked (av, sizeof (*tc));
@@ -17554,6 +17578,7 @@ index 46a40ba..64534cf 100644
 +static void
 +tc_refill_unlocked (mstate av, struct __ul_tcache *tc, int idx, size_t req)
 +{
++  tc_depth_update ();	/* (P114) */
 +  unsigned int want = tc_limit (idx) / 2;
 +  for (unsigned int i = 0; i < want; i++)
 +    {
@@ -17578,6 +17603,7 @@ index 46a40ba..64534cf 100644
 +tc_flush_put_unlocked (mstate av, struct __ul_tcache *tc, int idx,
 +		       void *mem, CHUNK_SIZE_T size)
 +{
++  tc_depth_update ();	/* (P114) */
 +  unsigned int n = (tc->count[idx] + 1) / 2;
 +  while (n-- > 0)
 +    {
@@ -17628,7 +17654,7 @@ index 46a40ba..64534cf 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4475,44 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4499,44 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -17673,7 +17699,7 @@ index 46a40ba..64534cf 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4526,76 @@ void __free (void *ptr)
+@@ -3930,6 +4550,76 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -17750,7 +17776,7 @@ index 46a40ba..64534cf 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
-@@ -3942,6 +4608,37 @@ void *__realloc (void *ptr, size_t bytes)
+@@ -3942,6 +4632,37 @@ void *__realloc (void *ptr, size_t bytes)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -17788,7 +17814,7 @@ index 46a40ba..64534cf 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = realloc_unlocked (gbl->malloc_state, ptr, bytes);
-@@ -4015,6 +4712,26 @@ void *__calloc (size_t n, size_t elem_size)
+@@ -4015,6 +4736,26 @@ void *__calloc (size_t n, size_t elem_size)
    void *ptr;
    struct ul_global *gbl = &__ul_global;
  
@@ -17815,7 +17841,7 @@ index 46a40ba..64534cf 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = int_calloc (gbl->malloc_state, n, elem_size);
-@@ -4050,6 +4767,448 @@ int __malloc_trim (size_t bytes)
+@@ -4050,6 +4791,448 @@ int __malloc_trim (size_t bytes)
  }
  weak_alias (__malloc_trim, malloc_trim)
  
@@ -18264,7 +18290,7 @@ index 46a40ba..64534cf 100644
  
  /*
     There is exactly one instance of this struct in this malloc.
-@@ -4066,4 +5225,5 @@ void __ul_malloc_init (void)
+@@ -4066,4 +5249,5 @@ void __ul_malloc_init (void)
  {
    __ul_global.malloc_state = (void *) &gbl_state;
    malloc_init_state (__ul_global.malloc_state);
