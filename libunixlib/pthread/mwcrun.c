@@ -1534,6 +1534,21 @@ __ul_mwc_pthread_exit (pthread_t self, void *status)
   mwc_thread_exit ();
 }
 
+/* 2026 (P115, Octave's gap 27): whether MWC no longer knows thread T.
+   At Wimp_CloseDown (and Service_NewApplication) MWC ends a task's
+   threads and frees their records, state words included: a join after
+   that (OpenBLAS's library destructor, at exit) watched freed memory and
+   waited for ever on core 0, which froze the desktop.  MWC_ThreadInfo
+   gives an error for a thread it doesn't know.  */
+static int
+mwc_thread_gone (pthread_t t)
+{
+  int state;
+  return t->mwc_handle == 0
+	 || _swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), t->mwc_handle,
+		   &state) != NULL;
+}
+
 /* pthread_join for an aux thread TOJOIN, already checked and marked as
    joined by the caller.  */
 int
@@ -1546,8 +1561,24 @@ __ul_mwc_join (pthread_t tojoin, void **status)
   trace ("join", (unsigned) tojoin, st ? *st : 0xFFFFFFFF);
   if (st == NULL)		/* MWC_ThreadInfo failed when it was made */
     return ESRCH;
-  while (!MWC_ENDED (v = *st))
+  for (;;)
     {
+      /* (P115) Gone: ended by MWC with its record (and its state word)
+	 freed.  As it ended: by pthread_exit if it got that far (its
+	 value is in its node), else as if cancelled.  Its handle may be
+	 another thread's now, so it is forgotten, not freed.  */
+      if (mwc_thread_gone (tojoin))
+	{
+	  v = tojoin->mwc_exited ? 3 : 4;
+	  trace ("join: gone", (unsigned) tojoin, v);
+	  __pthread_disable_ints ();
+	  tojoin->mwc_handle = 0;
+	  tojoin->mwc_state = NULL;
+	  __pthread_enable_ints ();
+	  break;
+	}
+      if (MWC_ENDED (v = *st))
+	break;
       if (self)
 	{
 	  /* MWC wakes waiters on the state word when the thread ends; a
