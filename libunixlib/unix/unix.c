@@ -54,6 +54,68 @@ static void __badr (unsigned int fd) __attribute__ ((__noreturn__));
    reached the heap's removal.  */
 static struct __sul_process *exit_proc;
 static int exit_heap_gone, exit_agains;
+
+/* 2026 (P105): a vfork child shares this memory, so what its exit
+   (_exit after a failed exec) recorded here stayed for the parent: its
+   next vfork child, given the freed block's address again, was taken
+   for an exit begun before and "left at once" with OS_Exit, which ended
+   the parent (the OpenJDK port's ProcessBuilder after a missing
+   program); and the thread switcher kept to the child's exit thread
+   (P41).  Saved before the vfork and put back in the parent
+   (sys/vfork.c); a few levels for a vfork child that vforks.  */
+#define EXIT_SAVES 4
+static struct
+{
+  struct __sul_process *proc;
+  int heap_gone, agains;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  int begun;
+  struct __pthread_thread *thread;
+  unsigned int munmaps, munmap_bytes;
+#endif
+} exit_saved[EXIT_SAVES];
+static int exit_saves;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+extern volatile int __ul_exit_begun;
+extern struct __pthread_thread *__ul_exit_thread;
+extern unsigned int __ul_exit_munmaps, __ul_exit_munmap_bytes;
+#endif
+
+void
+__ul_exit_state (int save)
+{
+  if (save)
+    {
+      if (exit_saves < EXIT_SAVES)
+	{
+	  exit_saved[exit_saves].proc = exit_proc;
+	  exit_saved[exit_saves].heap_gone = exit_heap_gone;
+	  exit_saved[exit_saves].agains = exit_agains;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	  exit_saved[exit_saves].begun = __ul_exit_begun;
+	  exit_saved[exit_saves].thread = __ul_exit_thread;
+	  exit_saved[exit_saves].munmaps = __ul_exit_munmaps;
+	  exit_saved[exit_saves].munmap_bytes = __ul_exit_munmap_bytes;
+#endif
+	}
+      exit_saves++;
+    }
+  else if (exit_saves > 0)
+    {
+      if (--exit_saves < EXIT_SAVES)
+	{
+	  exit_proc = exit_saved[exit_saves].proc;
+	  exit_heap_gone = exit_saved[exit_saves].heap_gone;
+	  exit_agains = exit_saved[exit_saves].agains;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	  __ul_exit_begun = exit_saved[exit_saves].begun;
+	  __ul_exit_thread = exit_saved[exit_saves].thread;
+	  __ul_exit_munmaps = exit_saved[exit_saves].munmaps;
+	  __ul_exit_munmap_bytes = exit_saved[exit_saves].munmap_bytes;
+#endif
+	}
+    }
+}
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 volatile int __ul_exit_begun;	/* (P31) */
 struct __pthread_thread *__ul_exit_thread;	/* (P41) */

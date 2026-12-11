@@ -14,6 +14,7 @@ VERSION {
      __ul_mwc_read_env;
      __ul_commit_stack;
      __ul_own_stack*;
+     __ul_exit_state;
      __pthread_mwc_wanted;
      __ul_self;
      __ul_mwc_*;

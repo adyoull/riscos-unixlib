@@ -25,6 +25,9 @@
 /* (P80) sys/exec.c.  */
 extern int __ul_exec_out_handle;
 
+/* (P105) unix/unix.c: save (1) and put back (0) the exit's state.  */
+extern void __ul_exit_state (int save);
+
 /* (P81) An outer fork's block, while a fork made none.  */
 static struct __ul_exec_redir *redir_aside;
 
@@ -183,6 +186,10 @@ __fork_pre (int isfork, void **sul_fork, pid_t *pid, void *sp)
   *sul_fork = (void *)sulproc->sul_fork;
   *pid = sulproc->pid;
 
+  /* 2026 (P105): what a child's exit records in this (shared) memory is
+     put back in the parent (unix/unix.c).  */
+  __ul_exit_state (1);
+
   return 0;
 }
 
@@ -203,6 +210,10 @@ __fork_post (pid_t pid, int isfork)
   __env_unixlib ();
 
   gbl->pthread_system_running = __saved_pthread_system_running;
+
+  /* 2026 (P105): back in the parent: the exit state as it was.  */
+  if (pid != 0)
+    __ul_exit_state (0);
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   /* 2026 (P17): back in the parent, after its handlers are back in
