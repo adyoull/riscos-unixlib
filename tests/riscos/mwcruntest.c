@@ -1466,6 +1466,75 @@ ah_maps (void *arg)
   return (void *) bad;
 }
 
+/* 2026 (P112): executable maps served from the cache.  A read/write
+   map (claiming ahead), then read/write/execute maps of 64 KB that take
+   cached pages: code written there must run (a prefetch abort before).
+   Then a read/write map unmapped and mapped again as read/write/execute.
+   On this core, then another.  */
+static void *
+ah_exec (void *arg)
+{
+  (void) arg;
+  long bad = 0;
+  for (int round = 0; round < 2; round++)
+    {
+      char *rw = mmap (NULL, 65536, PROT_READ | PROT_WRITE,
+		       MAP_PRIVATE | MAP_ANON, -1, 0);
+      if (rw == MAP_FAILED)
+	return (void *) 100;
+      memset (rw, 1, 65536);
+      if (round)
+	munmap (rw, 65536);
+      for (int i = 0; i < 4; i++)
+	{
+	  unsigned *x = mmap (NULL, 65536,
+			      PROT_READ | PROT_WRITE | PROT_EXEC,
+			      MAP_PRIVATE | MAP_ANON, -1, 0);
+	  if (x == MAP_FAILED)
+	    {
+	      bad++;
+	      continue;
+	    }
+	  unsigned *at = x + (i * 4096 + 100) / 4;
+	  at[0] = 0xE3A00000u | (40 + i);	/* mov r0, #40+i */
+	  at[1] = 0xE12FFF1Eu;			/* bx lr */
+	  __builtin___clear_cache ((char *) at, (char *) (at + 2));
+	  int (*fn) (void) = (int (*) (void)) at;
+	  if (fn () != 40 + i)
+	    bad++;
+	  munmap (x, 65536);
+	}
+      if (!round)
+	munmap (rw, 65536);
+    }
+  return (void *) bad;
+}
+
+static int
+mapexec_mode (void)
+{
+  int bad = 0;
+  for (int k = 0; k < 2; k++)
+    {
+      void *res;
+      if (k == 0)
+	res = ah_exec (NULL);
+      else
+	{
+	  pthread_t t;
+	  make (&t, ah_exec, NULL);
+	  pthread_join (t, &res);
+	}
+      printf ("mapexec on %s: 8 read/write/execute maps after read/write"
+	      " ones, code run in each; %ld wrong\n",
+	      k ? "another core" : "this core", (long) res);
+      if (res != NULL)
+	bad++;
+    }
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 static int
 mapahead_mode (void)
 {
@@ -4541,6 +4610,8 @@ main (int argc, char **argv)
     return mapcache_mode ();
   if (strcmp (mode, "mapahead") == 0)
     return mapahead_mode ();
+  if (strcmp (mode, "mapexec") == 0)
+    return mapexec_mode ();
   if (strcmp (mode, "pmpmt") == 0)
     return pmpmt_mode ();
   if (strcmp (mode, "eprintf") == 0)
