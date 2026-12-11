@@ -110,6 +110,10 @@
                netmask, broadcast address and flags.
      workerfork (P98) posix_spawn, execve, vfork and system on an aux
                thread: refused (ENOSYS, -1); posix_spawn from core 0 after.
+     areas     (P106) this program's dynamic areas still there (1 if any).
+     areaexit  (P106) heap and mmap areas used by aux threads, then the
+               end ULExitHow says (0-4: return, exit/_exit/abort on an
+               aux thread, pthread_exit on main).
      vforkpipe a vfork child writes to a pipe and _exits: the parent reads it.
      resumeblock (P104) a fault resumed by moving the pc, then blocking
                waits (join, timed condition wait, sleep), 50 times.
@@ -3918,6 +3922,104 @@ vforkpipe_mode (void)
   return fails != 0;
 }
 
+
+/* (P106) Areas left at exit (Strada, 11 Dec: ~1 GB of "MiniBrowser
+   Heap*" and "mmap*" areas after it quit).  "areas" lists the dynamic
+   areas whose names start with this program's name; "areaexit" makes
+   some (heap and mmap areas, with aux threads using them) and ends as
+   ULExitHow says: 0 return from main, 1 exit () on an aux thread, 2
+   _exit () on an aux thread, 3 main thread pthread_exit () then exit ()
+   on an aux thread, 4 abort () on an aux thread.  */
+static int
+areas_mode (void)
+{
+  int area = -1, n = 0;
+  unsigned total = 0;
+  while (_swix (OS_DynamicArea, _INR (0, 1) | _OUT (1), 3, area, &area)
+	 == NULL && area != -1)
+    {
+      int size = 0;
+      const char *name = NULL;
+      if (_swix (OS_DynamicArea, _INR (0, 1) | _OUT (2) | _OUT (8), 2, area,
+		 &size, &name) != NULL || name == NULL)
+	continue;
+      if (strncasecmp (name, "mwcrun", 6) == 0
+	  || strncmp (name, "UnixLib mmap", 12) == 0)
+	{
+	  printf ("areas: %d %s, %d KB\n", area, name, size / 1024);
+	  n++;
+	  total += size;
+	}
+    }
+  printf ("areas: %d of this program's areas, %u KB\n", n, total / 1024);
+  return n;
+}
+
+extern int __unixlib_mmap_stacks;
+static volatile int ae_how;
+static void *
+ae_worker (void *arg)
+{
+  (void) arg;
+  /* Use the heap and mmap from this thread too.  */
+  for (int i = 0; i < 200; i++)
+    {
+      void *p = malloc (40000 + i * 100);
+      if (p)
+	memset (p, 1, 1000);
+    }
+  void *m = mmap (NULL, 8 << 20, PROT_READ | PROT_WRITE,
+		  MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (m != MAP_FAILED)
+    memset (m, 2, 4096);
+  usleep (50000);
+  fflush (stdout);
+  switch (ae_how)
+    {
+    case 1: case 3: exit (0);
+    case 2: _exit (0);
+    case 4: abort ();
+    }
+  return NULL;
+}
+
+static int
+areaexit_mode (void)
+{
+  const char *h = getenv ("ULExitHow");
+  ae_how = h ? atoi (h) : 0;
+  /* Big blocks (heap growth) and two mmaps.  */
+  for (int i = 0; i < 40; i++)
+    {
+      void *p = malloc (1 << 20);
+      if (p)
+	memset (p, 3, 4096);
+    }
+  void *m = mmap (NULL, 48 << 20, PROT_READ | PROT_WRITE,
+		  MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (m != MAP_FAILED)
+    memset (m, 4, 4096);
+  areas_mode ();
+  if (getenv ("ULOwnStacks"))
+    __unixlib_mmap_stacks = 1;
+  pthread_t t[3];
+  int made[3], nmade = 0;
+  for (int i = 0; i < 3; i++)
+    {
+      made[i] = make (&t[i], ae_worker, NULL);
+      nmade += made[i] == 0;
+    }
+  printf ("areaexit: %d of 3 aux threads made (%d %d %d); ending by way %d\n",
+	  nmade, made[0], made[1], made[2], ae_how);
+  fflush (stdout);
+  if (ae_how == 3)
+    pthread_exit (NULL);
+  for (int i = 0; i < 3; i++)
+    if (made[i] == 0)
+      pthread_join (t[i], NULL);
+  return 0;
+}
+
 /* ---- P98-P101 (rc62) ------------------------------------------------ */
 #include <net/if.h>
 #include <sys/ioctl.h>
@@ -4277,6 +4379,10 @@ main (int argc, char **argv)
     return guard_mode ();
   if (strcmp (mode, "mallocmix") == 0)
     return mallocmix_mode ();
+  if (strcmp (mode, "areas") == 0)
+    return areas_mode () ? 1 : 0;
+  if (strcmp (mode, "areaexit") == 0)
+    return areaexit_mode ();
   if (strcmp (mode, "vforkpipe") == 0)
     return vforkpipe_mode ();
   if (strcmp (mode, "resumeblock") == 0)
