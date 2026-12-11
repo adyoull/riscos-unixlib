@@ -4195,10 +4195,18 @@ static const unsigned short tc_lbound[TC_LBINS] =
    malloc's (245,466 misses, 160,845 frees that found their size full),
    with one thread mallocing and another freeing.  The byte cap is
    unchanged.  */
+/* 2026 (P111, for Strada, 11 Dec): *Set UnixLib$MallocCacheDepth <n>
+   (1 to 8; default 1, as above) multiplies both, for trying deeper
+   caches: each size's limit by N (at most 255, the count's range), and
+   the byte cap by N.  Read with UnixLib$MallocCache, when the first
+   cache is made.  */
+static unsigned int tc_depth = 1;
+
 static __inline unsigned int
 tc_limit (unsigned int idx)
 {
-  return idx < 32 ? 128 : idx < TC_BINS ? 64 : 16;
+  unsigned int l = (idx < 32 ? 128 : idx < TC_BINS ? 64 : 16) * tc_depth;
+  return l < 255 ? l : 255;
 }
 
 struct __ul_tcache
@@ -4337,7 +4345,7 @@ static __inline int
 tc_room (const struct __ul_tcache *tc, int idx, CHUNK_SIZE_T size)
 {
   return tc->count[idx] < tc_limit (idx)
-	 && tc->bytes + size <= TC_BYTES_CAP;
+	 && tc->bytes + size <= TC_BYTES_CAP * tc_depth;
 }
 
 /* With the lock held: make the thread's cache if it has none yet.  */
@@ -4353,6 +4361,12 @@ tc_make_unlocked (mstate av, pthread_t t)
 		 v, sizeof (v) - 1, 0, 3, &len) == NULL
 	  && len == 1 && v[0] == '0')
 	tc_state = 1;
+      /* (P111) */
+      len = 0;
+      if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2),
+		 "UnixLib$MallocCacheDepth", v, sizeof (v) - 1, 0, 3, &len)
+	  == NULL && len == 1 && v[0] >= '1' && v[0] <= '8')
+	tc_depth = v[0] - '0';
     }
   if (tc_state != 2)
     return NULL;
@@ -4405,7 +4419,7 @@ tc_flush_put_unlocked (mstate av, struct __ul_tcache *tc, int idx,
     }
   /* Over the byte limit: give back from the largest sizes first.  */
   for (int j = TC_BINS + TC_LBINS - 1;
-       j >= 0 && tc->bytes + size > TC_BYTES_CAP; )
+       j >= 0 && tc->bytes + size > TC_BYTES_CAP * tc_depth; )
     {
       void *m = tc_pop (tc, j);
       if (m == NULL)
@@ -4989,10 +5003,12 @@ mst_line (mstate av, char *line, const char *when)
   {
     /* (P54) The own mmap area, since the last line.  */
     extern int __pmp_stats (unsigned int *);
-    static unsigned int prev[8];
-    unsigned int v[8];
+    extern unsigned int __pmp_stats_ahead (void);
+    static unsigned int prev[9];
+    unsigned int v[9];
     if (__pmp_stats (v))
       {
+	v[8] = __pmp_stats_ahead ();
 	p = mst_s (p, "\n  own mmap: maps ");
 	p = mst_u (p, v[0] - prev[0]);
 	p = mst_s (p, " (from the cache ");
@@ -5003,13 +5019,15 @@ mst_line (mstate av, char *line, const char *when)
 	p = mst_u (p, v[3] - prev[3]);
 	p = mst_s (p, " given back ");
 	p = mst_u (p, v[4] - prev[4]);
-	p = mst_s (p, " SWIs ");
+	p = mst_s (p, " (ahead ");
+	p = mst_u (p, v[8] - prev[8]);
+	p = mst_s (p, ") SWIs ");
 	p = mst_u (p, v[5] - prev[5]);
 	p = mst_s (p, "; cached ");
 	p = mst_m (p, v[6] * 4096);
 	p = mst_s (p, ", areas ");
 	p = mst_u (p, v[7]);
-	for (int i = 0; i < 8; i++)
+	for (int i = 0; i < 9; i++)
 	  prev[i] = v[i];
       }
   }
