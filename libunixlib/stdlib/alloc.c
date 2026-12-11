@@ -4504,6 +4504,13 @@ void __free (void *ptr)
 {
   struct ul_global *gbl = &__ul_global;
 
+  /* 2026 (P108): free (NULL) does nothing, without the lock.  It took
+     the (big) lock every time: Strada's stage 2 (11 Dec), 277,318 of
+     534,132 takings on the workers were free (NULL) (WebKit's fastFree
+     of null pointers).  */
+  if (ptr == NULL)
+    return;
+
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   /* (P39) An aux thread keeps a small block in its own cache.  */
   if (ptr != NULL)
