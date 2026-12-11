@@ -3354,6 +3354,43 @@ A change therefore takes effect for every thread's cache from then on. Changing 
 - The full regression set is as for rc68.
 - `freenull` reads 5.6 ms against 3.3 ms, from the same code (`cmp r0, #0; bxeq lr` at `__free`). It moved in the image, so the difference is placement, not the change.
 
+### P115. `pthread_join` of a thread MWC has already ended and freed returns (`pthread/mwcrun.c`) - commit `71a0fce`
+
+**Problem (Octave's gap 27, 11 Dec).** At `Wimp_CloseDown`, and at Service_NewApplication, MWC ends a task's threads on other cores and frees its records of them, state words included. OpenBLAS's library destructor then joined its threads. `pthread_join` watched the freed state word and waited for ever on core 0, which froze the desktop at Octave's exit. Octave worked around it by stopping OpenBLAS's threads before `Wimp_CloseDown`.
+
+**Change.** The join first asks `MWC_ThreadInfo` about the thread, and again on each pass while it waits. An error means MWC no longer knows the thread, so the thread has ended:
+- with its `pthread_exit` value, if it got that far (the value is in its node);
+- otherwise as if cancelled (`PTHREAD_CANCELED`).
+
+Its handle is forgotten, not passed to `MWC_ThreadFree`, because the number may belong to another thread now. Its stack and node are freed as usual.
+- A normal join is unchanged apart from that one `MWC_ThreadInfo` call: the trace shows the usual `ThreadFree`.
+
+**Verification (Pi, MWC 0.46c).** `mwcruntest closedown` (new) does the following, as a Wimp task:
+1. Starts a sleeping thread and one that returns 77.
+2. Calls `Wimp_CloseDown`.
+3. Joins both.
+
+Both joins return within 0.6 ms: the sleeper with `PTHREAD_CANCELED`, the other with 77. The trace shows "join: gone" for both.
+- The full regression set is as for 5.0.3.13.
+- `*MWCInfo` shows 0 live threads after it.
+- I did not run the old library's behaviour; it would hang core 0.
+
+### P116. Anonymous mmaps of 2 GB and more are refused at once (`sys/mman-pmp.c`, `sys/mman-armeabi.c`) - commit `cc76965`
+
+**Problem (OpenJDK, 11 Dec).** A 32-bit HotSpot whose `getrlimit (RLIMIT_AS)` said "no limit" probes for memory:
+- `mmap (PROT_NONE)` of 3800 MB, then halving towards 2 GB, then `munmap`;
+- each probe that fit no existing area made a new area of that size, up to 8.
+
+After such a run, no later program on the Pi could reserve 64 MB until a reboot. Exit removes the areas (`__pmp_mmap_exit`), so what was left behind isn't known. The reproducer wasn't run on the old library, because it may need a reboot afterwards.
+
+**Change.** An anonymous mapping of 2 GB or more fails with ENOMEM before any area is made, and isn't passed on to ARMEABISupport.
+- Half the 32-bit address space can't be given anyway.
+- `(len + PAGE - 1)` would also wrap near 4 GB.
+
+**Verification (Pi, MWC 0.46c).**
+- `mwcruntest bigmap` (new): 3800, 2900 and 2048 MB are refused with ENOMEM in under 5 µs, with no new area. 64 MB `PROT_NONE` still reserves.
+- OpenJDK's `bigmap` reproducer, built with this library: every probe of 2 GB and more fails at once, "allocatable: 2047 MB". `bigmap check` (64 MB) then succeeds.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

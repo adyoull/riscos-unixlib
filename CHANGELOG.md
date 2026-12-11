@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc1 (2026-12-11, pre-release, tag v5.0.3.14-rc1)
+
+5.0.3.13 plus P115, P116. libtool `-version-info` 21:1:16. Tested on the owner's Pi 4 with MWC 0.46c.
+
+- **Fixed: `pthread_join` after `Wimp_CloseDown` never returned** for a thread on another core. MWC ends and frees such threads at `Wimp_CloseDown`, and the join waited on freed memory, which froze the desktop (Octave's exit, through OpenBLAS's destructor). The join now returns: with the thread's value if it had finished, otherwise `PTHREAD_CANCELED` (P115).
+- **Anonymous `mmap` of 2 GB or more fails at once with ENOMEM.** A 32-bit Java's memory probe of 3800 MB and down left the Pi unable to give later programs 64 MB until a reboot; the probe now ends harmlessly (P116).
+
 ## 5.0.3.13 (2026-12-11, tag v5.0.3.13)
 
 The same code as 5.0.3.13-rc69. libtool `-version-info` 21:0:16 (new functions and interfaces since 5.0.3.12).
