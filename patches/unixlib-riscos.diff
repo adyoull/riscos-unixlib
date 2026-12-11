@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..bd71734 100644
+index e887b17..258cb9f 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -622,10 +622,12 @@ netlib_src = \
@@ -300,7 +300,7 @@ index e887b17..bd71734 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 21:0:16 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 21:1:16 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
@@ -533,7 +533,7 @@ index b5e931d..b829a87 100644
  
        if (*in == '<')
 diff --git a/gcc4/recipe/files/gcc/libunixlib/configure.ac b/gcc4/recipe/files/gcc/libunixlib/configure.ac
-index 53fe31c..f8bbec0 100644
+index 53fe31c..87976b0 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/configure.ac
 +++ b/gcc4/recipe/files/gcc/libunixlib/configure.ac
 @@ -5,7 +5,7 @@ dnl Process this file with autoconf to produce a configure script
@@ -541,7 +541,7 @@ index 53fe31c..f8bbec0 100644
  
  AC_PREREQ(2.64)
 -AC_INIT([RISC OS UnixLib C Runtime Library], 5.0, [http://gccsdk.riscos.info/], [libunixlib])
-+AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.13, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
++AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.14, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
  AC_CONFIG_SRCDIR([assert/assert.c])
  AC_CONFIG_HEADER(config.h)
  
@@ -570,12 +570,12 @@ index a16a82f..af58de6 100644
  crt1_data:
  	.word	_init			@ #0
 diff --git a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
-index 7775d56..3245f7e 100644
+index 7775d56..adb4861 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 +++ b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 @@ -1,4 +1,4 @@
 -                                UnixLib 5.0
-+                               UnixLib 5.0.3.13
++                               UnixLib 5.0.3.14
                                  ~~~~~~~~~~~
  
  This document provides a VERY short introduction to UnixLib, and only covers
@@ -8383,10 +8383,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..2a72ff5
+index 0000000..39ef66c
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2420 @@
+@@ -0,0 +1,2451 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -9923,6 +9923,21 @@ index 0000000..2a72ff5
 +  mwc_thread_exit ();
 +}
 +
++/* 2026 (P115, Octave's gap 27): whether MWC no longer knows thread T.
++   At Wimp_CloseDown (and Service_NewApplication) MWC ends a task's
++   threads and frees their records, state words included: a join after
++   that (OpenBLAS's library destructor, at exit) watched freed memory and
++   waited for ever on core 0, which froze the desktop.  MWC_ThreadInfo
++   gives an error for a thread it doesn't know.  */
++static int
++mwc_thread_gone (pthread_t t)
++{
++  int state;
++  return t->mwc_handle == 0
++	 || _swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), t->mwc_handle,
++		   &state) != NULL;
++}
++
 +/* pthread_join for an aux thread TOJOIN, already checked and marked as
 +   joined by the caller.  */
 +int
@@ -9935,8 +9950,24 @@ index 0000000..2a72ff5
 +  trace ("join", (unsigned) tojoin, st ? *st : 0xFFFFFFFF);
 +  if (st == NULL)		/* MWC_ThreadInfo failed when it was made */
 +    return ESRCH;
-+  while (!MWC_ENDED (v = *st))
++  for (;;)
 +    {
++      /* (P115) Gone: ended by MWC with its record (and its state word)
++	 freed.  As it ended: by pthread_exit if it got that far (its
++	 value is in its node), else as if cancelled.  Its handle may be
++	 another thread's now, so it is forgotten, not freed.  */
++      if (mwc_thread_gone (tojoin))
++	{
++	  v = tojoin->mwc_exited ? 3 : 4;
++	  trace ("join: gone", (unsigned) tojoin, v);
++	  __pthread_disable_ints ();
++	  tojoin->mwc_handle = 0;
++	  tojoin->mwc_state = NULL;
++	  __pthread_enable_ints ();
++	  break;
++	}
++      if (MWC_ENDED (v = *st))
++	break;
 +      if (self)
 +	{
 +	  /* MWC wakes waiters on the state word when the thread ends; a
@@ -21336,7 +21367,7 @@ index cdee4d5..7f6e48f 100644
    sulproc->sul_exec (sulproc->pid, cli,
  		     (void *) __ul_memory.stack_limit,
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
-index 14d4f3e..2831637 100644
+index 14d4f3e..0ed5f79 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
 @@ -5,30 +5,279 @@
@@ -21666,7 +21697,7 @@ index 14d4f3e..2831637 100644
  {
    struct ul_global *gbl = &__ul_global;
  
-@@ -111,37 +391,96 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -111,37 +391,98 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
    if (flags & MAP_COPY)
      return (void *) __set_errno (ENOSYS);
  
@@ -21676,7 +21707,9 @@ index 14d4f3e..2831637 100644
 +  if (flags & MAP_ANON)
 +    {
 +      void *own = __pmp_mmap (addr, len, prot, flags);
-+      if (own == (void *) -1 && errno == ENOMEM && !(flags & MAP_FIXED))
++      /* (P116) 2 GB and over: refused, here too (see __pmp_mmap).  */
++      if (own == (void *) -1 && errno == ENOMEM && !(flags & MAP_FIXED)
++	  && len < 0x80000000u)
 +	own = (void *) -2;
 +      if (own != (void *) -2)
 +	return own;
@@ -21770,7 +21803,7 @@ index 14d4f3e..2831637 100644
  
    while (count < mapped_size)
      {
-@@ -150,8 +489,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -150,8 +491,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
        if (size < 0)
  	{
  	  int save_errno = errno;
@@ -21782,7 +21815,7 @@ index 14d4f3e..2831637 100644
  	  return (void *) __set_errno (save_errno);
  	}
        else if (size == 0)
-@@ -159,7 +500,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -159,7 +502,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
  
        count += size;
      }
@@ -21791,7 +21824,7 @@ index 14d4f3e..2831637 100644
  
    /* Ref: http://linux.die.net/man/2/mmap
     * "For a file that is not a multiple of the page size, the remaining memory
-@@ -169,16 +510,24 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -169,16 +512,24 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
    if (mapped_size - len > 0)
      memset (result + len, 0, mapped_size - len);
  
@@ -21819,7 +21852,7 @@ index 14d4f3e..2831637 100644
    _kernel_oserror *err;
    void *mmap_addr;
    size_t size;
-@@ -200,21 +549,34 @@ munmap (void * addr, size_t len)
+@@ -200,21 +551,34 @@ munmap (void * addr, size_t len)
      {
        /* The start of a previously allocated block was passed in, is it a file
         * mapping?  */
@@ -21859,7 +21892,7 @@ index 14d4f3e..2831637 100644
    err = _swix(ARMEABISupport_MMapOp, _INR(0,2), ARMEABISUPPORT_MMAPOP_UNMAP,
  						addr,
  						len);
-@@ -225,15 +587,22 @@ munmap (void * addr, size_t len)
+@@ -225,15 +589,22 @@ munmap (void * addr, size_t len)
  /* Change the memory protection of the region starting at ADDR and
     extending LEN bytes to PROT.  Returns 0 if successful, -1 for errors
     (and sets errno).  */
@@ -21885,7 +21918,7 @@ index 14d4f3e..2831637 100644
  
    _kernel_oserror *err;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,3), ARMEABISUPPORT_MMAPOP_PROTECT,
-@@ -250,7 +619,7 @@ mprotect (void * addr __attribute__ ((__unused__)),
+@@ -250,7 +621,7 @@ mprotect (void * addr __attribute__ ((__unused__)),
     file it maps.  Filesystem operations on a file being mapped are
     unpredictable before this is done.  */
  int
@@ -21894,7 +21927,7 @@ index 14d4f3e..2831637 100644
  {
    const struct ul_global *gbl = &__ul_global;
  
-@@ -262,9 +631,18 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -262,9 +633,18 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
    off_t offset;
    int prot, flags, fd;
  
@@ -21913,7 +21946,7 @@ index 14d4f3e..2831637 100644
    err = _swix(ARMEABISupport_MMapOp, _INR(0,1)|_OUTR(0,5),
  				     ARMEABISUPPORT_MMAPOP_GET_INFO,
  				     addr,
-@@ -282,9 +660,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -282,9 +662,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
    if (addr + len > mmap_addr + size)
      return __set_errno (ENOMEM);
  
@@ -21924,7 +21957,7 @@ index 14d4f3e..2831637 100644
      return __set_errno (EINVAL);
  
    /* If no length specified, flush the whole mapping.  */
-@@ -294,24 +670,49 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -294,24 +672,49 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
        addr = mmap_addr;
      }
  
@@ -21979,7 +22012,7 @@ index 14d4f3e..2831637 100644
    int fd;
    _kernel_oserror *err;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,1)|_OUT(4),
-@@ -334,9 +735,36 @@ madvise (void * addr, size_t len, int advice)
+@@ -334,9 +737,36 @@ madvise (void * addr, size_t len, int advice)
     from ADDR.  The return value is the actual mapping address chosen or
     (void *) -1 for errors (in which case `errno' is set).  */
  
@@ -22018,7 +22051,7 @@ index 14d4f3e..2831637 100644
    _kernel_oserror *err;
    void *result;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,4)|_OUT(0), ARMEABISUPPORT_MMAPOP_MREMAP,
-@@ -349,6 +777,49 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
+@@ -349,6 +779,49 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
    return err ? (void *)__ul_seterr (err, __errno_from_armeabisupport(err->errnum)) : result;
  }
  
@@ -22068,7 +22101,7 @@ index 14d4f3e..2831637 100644
  int shm_open(const char *name, int oflag, mode_t mode)
  {
    _kernel_oserror *err;
-@@ -359,7 +830,10 @@ int shm_open(const char *name, int oflag, mode_t mode)
+@@ -359,7 +832,10 @@ int shm_open(const char *name, int oflag, mode_t mode)
  						       mode,
  						       &fd);
  
@@ -22080,7 +22113,7 @@ index 14d4f3e..2831637 100644
  }
  
  int shm_unlink(const char *name)
-@@ -403,6 +877,9 @@ int __errno_from_armeabisupport (int errnum)
+@@ -403,6 +879,9 @@ int __errno_from_armeabisupport (int errnum)
    case ARMEABISUPPORT_ERROR_ENOMEM:
      error = ENOMEM;
      break;
@@ -22090,7 +22123,7 @@ index 14d4f3e..2831637 100644
    default:
      error = EOPSYS;
      break;
-@@ -410,3 +887,564 @@ int __errno_from_armeabisupport (int errnum)
+@@ -410,3 +889,564 @@ int __errno_from_armeabisupport (int errnum)
  
    return error;
  }
@@ -22657,10 +22690,10 @@ index 14d4f3e..2831637 100644
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
 new file mode 100644
-index 0000000..407d97d
+index 0000000..e3749c7
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
-@@ -0,0 +1,1434 @@
+@@ -0,0 +1,1443 @@
 +/* Anonymous memory mappings in UnixLib's own dynamic area.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -23737,6 +23770,15 @@ index 0000000..407d97d
 +  if (!(flags & MAP_ANON) || !len)
 +    return (void *) -2;
 +  flags &= ~MAP_SHARED;
++  /* 2026 (P116, from OpenJDK, 11 Dec): no mapping of 2 GB or more.  A
++     32-bit HotSpot with no RLIMIT_AS probes 3800 MB, then halves (2 GB
++     and up each tried, each a new area of that size, up to PMP_AREAS);
++     after such a run no later program on the Pi could reserve 64 MB
++     until a reboot.  Half the address space can't be given anyway, and
++     (len + PAGE - 1) would wrap near 4 GB.  ENOMEM at once, before any
++     area is made (nor is it left to ARMEABISupport).  */
++  if (len >= 0x80000000u)
++    return (void *) __set_errno (ENOMEM);
 +  struct pmp *a = NULL;
 +  if ((flags & MAP_FIXED) && !(a = pmp_holds (addr, len)))
 +    return (void *) -2;
