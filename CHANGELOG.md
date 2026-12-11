@@ -5,6 +5,48 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13 (2026-12-11, tag v5.0.3.13)
+
+The same code as 5.0.3.13-rc69. libtool `-version-info` 21:0:16 (new functions and interfaces since 5.0.3.12).
+
+**Tested:** on the owner's Pi 4 (native RISC OS 5.31, MWC 0.46c loaded), the full regression set passes on rc69. The set is the `UnixLibTests.zip` programs, the fork, exit and fault tests, and `mwcruntest`'s modes. Each rc was also run there as it came out, except rc47, which was covered by rc48. Ports built on the rcs include the web browser (Strada), OpenJDK, Octave, riscos-mesa and Lumen.
+
+**Since 5.0.3.12, in short:**
+- **Threads on other cores (needs the Multicore module, MWC; off unless asked for):**
+  - A program can ask for threads on the Pi's other cores with `pthread_attr_setmwc_np`, `pthread_mwc_default_np` or `UnixLib$MWC=1` (P14–P18).
+  - Waits, timed waits, GPU waits and joins sleep instead of spinning (P19–P21, P44, P45).
+  - `pthread_suspend_thread` and friends work for garbage collectors (P22).
+  - Exits from any thread finish and remove the program's areas (P24–P27, P41, P46, P106).
+  - Faults on another core can be handled there, `SIGSEGV` handlers can recover, and nested faults are delivered (P87–P92, P104).
+  - `fork`, `vfork`, `exec` and `posix_spawn` from such a thread fail cleanly with `ENOSYS` (P98).
+  - Data races found by an external audit are fixed (P94).
+- **Faster:**
+  - Mutexes don't take the library lock when free (P74).
+  - malloc and free have per-thread caches on every core (P39, P40, P43, P62, P103, P107, P108). The depth can be set with `UnixLib$MallocCacheDepth` or `__unixlib_malloc_cache_depth` (P111, P113, P114).
+  - malloc doesn't slow down as a heap fragments (P53).
+  - stdio, line-at-a-time text and unbuffered `fprintf` are quicker (P34, P35, P76).
+  - Small `memcpy`, and NEON `memchr`/`memcmp` (C10, C11).
+  - The clocks need fewer SWIs or none (T8, P47, P49, P72).
+- **Memory:**
+  - Anonymous `mmap` uses the program's own areas, removed at exit, with a page cache and pages claimed ahead (P54, P57, P60, P110, P112).
+  - Large blocks get areas of their own (P37).
+  - mmap calls let go of the lock while core 0 maps pages (P77, P78).
+  - Opt-in thread stacks with guard pages (P100).
+  - `mallinfo`, `malloc_stats`, `mallopt`, and `UnixLib$MallocStats` and `UnixLib$MMapTrace` (P52, P54, P56).
+- **New functions and headers:**
+  - **Files:** the `*at` functions (P70); `pread`/`pwrite` (P55); `statvfs`, `fstatvfs` and `fdopendir`, with `statfs` that works (P93).
+  - **System:** `<sys/sysinfo.h>` (P71); `getauxval` and `<sys/auxv.h>` (P109); `__stack_size` for the main stack (P73).
+  - **Processes and network:** `posix_spawn` (P96); `getifaddrs` and `if_nametoindex` and friends (P97, P101); FIONREAD on pipes (P99).
+  - **Headers and misc:** `<stdio_ext.h>` (P65); `<bits/pthreadtypes.h>` for gnulib (P64); `getlocalename_l` (P66); `timespec_get`, `reallocarray`, `getrandom` and others (P68); the `long double` declarations (H4); `errno` through `__errno_location` (P13).
+- **Fixes:**
+  - Microsecond `gettimeofday`, `getrusage` and process CPU time (P82, P84); `clock ()` counting from the program's start (P69); `clock_getres` (T9).
+  - Unix names that look like RISC OS suffixes (`c`, `h`, `.h`) (P83, P85, P86).
+  - Lost redirected output after `popen` or `fork`+`exec` of a failing command (P80, P81); "Bad redirection" at start-up (P102); the `popen` abort with `pthread_atfork` (P79).
+  - vfork child `_exit` (P105); `sigaction` handlers no longer reset (P88).
+  - `sysconf` wrongly marked const (P61); Alt+Break's Stop on a busy program (P59).
+  - `WCHAR_MIN`/`WCHAR_MAX` and `fileno` in C++.
+- **Diagnostics:** `UnixLib$MWCTrace` (exit steps), `UnixLib$LockStats`, `UnixLib$Profile` and `UnixLib$ExitTicker` (P31–P33, P42, P58).
+
 ## 5.0.3.13-rc69 (2026-12-11, pre-release, tag v5.0.3.13-rc69)
 
 5.0.3.13-rc68 plus P114. libtool `-version-info` 21:0:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.46c.
