@@ -4201,6 +4201,11 @@ static const unsigned short tc_lbound[TC_LBINS] =
    the byte cap by N.  Read with UnixLib$MallocCache, when the first
    cache is made.  */
 static unsigned int tc_depth = 1;
+/* (P113) Or the program's own: `int __unixlib_malloc_cache_depth = <n>;',
+   or set at run time before the first thread on another core frees (Strada
+   sets 2 in its stage 2 only); UnixLib$MallocCacheDepth still overrides
+   it.  */
+extern int __unixlib_malloc_cache_depth __attribute__ ((weak));
 
 static __inline unsigned int
 tc_limit (unsigned int idx)
@@ -4362,6 +4367,9 @@ tc_make_unlocked (mstate av, pthread_t t)
 	  && len == 1 && v[0] == '0')
 	tc_state = 1;
       /* (P111) */
+      if (&__unixlib_malloc_cache_depth && __unixlib_malloc_cache_depth >= 1)
+	tc_depth = __unixlib_malloc_cache_depth <= 8
+		   ? (unsigned) __unixlib_malloc_cache_depth : 8;
       len = 0;
       if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2),
 		 "UnixLib$MallocCacheDepth", v, sizeof (v) - 1, 0, 3, &len)
