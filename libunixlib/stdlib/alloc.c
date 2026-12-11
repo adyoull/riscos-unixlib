@@ -4206,6 +4206,26 @@ static unsigned int tc_depth = 1;
    sets 2 in its stage 2 only); UnixLib$MallocCacheDepth still overrides
    it.  */
 extern int __unixlib_malloc_cache_depth __attribute__ ((weak));
+static int tc_depth_var;	/* (P114) set by the variable */
+
+/* 2026 (P114, from Strada, 11 Dec: 2 set in main had no effect, the
+   first cache (core 0's, P62) having been made before main)  The
+   program's int is looked at again whenever the lock is held for the
+   cache (a cache made, a miss's refill, a full size given back), not
+   only for the first cache, so a change at any time takes effect for
+   every thread's cache from then on.  A change is safe: a size above
+   its new limit, or a cache above the byte cap, is given back on its
+   next free.  The variable, if set, still wins.  With the lock held.  */
+static __inline void
+tc_depth_update (void)
+{
+  if (!tc_depth_var && &__unixlib_malloc_cache_depth)
+    {
+      int d = __unixlib_malloc_cache_depth;
+      if (d >= 1)
+	tc_depth = d <= 8 ? (unsigned) d : 8;
+    }
+}
 
 static __inline unsigned int
 tc_limit (unsigned int idx)
@@ -4237,6 +4257,7 @@ __ul_tcache_stats (unsigned int *out)
 {
   for (int i = 0; i < 7; i++)
     out[i] = tc_n[i];
+  out[7] = tc_depth;		/* (P114) */
 }
 
 /* The calling thread, if it has (or may have) a cache.
@@ -4367,15 +4388,16 @@ tc_make_unlocked (mstate av, pthread_t t)
 	  && len == 1 && v[0] == '0')
 	tc_state = 1;
       /* (P111) */
-      if (&__unixlib_malloc_cache_depth && __unixlib_malloc_cache_depth >= 1)
-	tc_depth = __unixlib_malloc_cache_depth <= 8
-		   ? (unsigned) __unixlib_malloc_cache_depth : 8;
       len = 0;
       if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2),
 		 "UnixLib$MallocCacheDepth", v, sizeof (v) - 1, 0, 3, &len)
 	  == NULL && len == 1 && v[0] >= '1' && v[0] <= '8')
-	tc_depth = v[0] - '0';
+	{
+	  tc_depth = v[0] - '0';
+	  tc_depth_var = 1;
+	}
     }
+  tc_depth_update ();
   if (tc_state != 2)
     return NULL;
   struct __ul_tcache *tc = malloc_unlocked (av, sizeof (*tc));
@@ -4392,6 +4414,7 @@ tc_make_unlocked (mstate av, pthread_t t)
 static void
 tc_refill_unlocked (mstate av, struct __ul_tcache *tc, int idx, size_t req)
 {
+  tc_depth_update ();	/* (P114) */
   unsigned int want = tc_limit (idx) / 2;
   for (unsigned int i = 0; i < want; i++)
     {
@@ -4416,6 +4439,7 @@ static void
 tc_flush_put_unlocked (mstate av, struct __ul_tcache *tc, int idx,
 		       void *mem, CHUNK_SIZE_T size)
 {
+  tc_depth_update ();	/* (P114) */
   unsigned int n = (tc->count[idx] + 1) / 2;
   while (n-- > 0)
     {

@@ -740,7 +740,7 @@ __ul_lock_stats_write (void)
       return;
   (void) _swix (OS_Args, _INR(0,1) | _OUT(2), 2, fh, &ext);
   char line[256], *p;
-  unsigned int tc[7];
+  unsigned int tc[8];		/* (P114) [7] the depth */
   __ul_tcache_stats (tc);
   p = line;
   for (const char *t = "lockstats: aux takings "; *t; t++) *p++ = *t;
@@ -764,6 +764,8 @@ __ul_lock_stats_write (void)
       *p++ = ' ';
       p = ls_dec (p, tc[i]);
     }
+  for (const char *t = " depth "; *t; t++) *p++ = *t;	/* (P114) */
+  p = ls_dec (p, tc[7]);
   *p++ = '\n';
   *p = '\0';
   ls_put (fh, &ext, line);
