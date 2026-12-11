@@ -359,6 +359,11 @@ __unixinit (void)
   /* 2026 (P90, the OpenJDK port): the CPU architecture, for uname (),
      found here on core 0; a thread on another core can't find it.  */
   __ul_cpu_arch1 = __get_cpu_arch () + 1;
+  {
+    /* 2026 (P109): getauxval's AT_HWCAP, read here on core 0.  */
+    extern void __ul_auxv_init (void);
+    __ul_auxv_init ();
+  }
 
   /* Calls to 'brk', 'sbrk' or 'malloc' can occur once the call
      to '__resource_initialise' has completed.  */

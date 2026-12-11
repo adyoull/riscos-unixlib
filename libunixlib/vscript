@@ -15,6 +15,7 @@ VERSION {
      __ul_commit_stack;
      __ul_own_stack*;
      __ul_exit_state;
+     __ul_auxv_init;
      __pthread_mwc_wanted;
      __ul_self;
      __ul_mwc_*;

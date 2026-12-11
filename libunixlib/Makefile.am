@@ -1281,6 +1281,7 @@ unix_src = \
 	unix/stat.c \
 	unix/stat64.c \
 	unix/spawn.c \
+	unix/getauxval.c \
 	unix/statvfs.c \
 	unix/sync.c \
 	unix/sysconf.c \
@@ -1459,6 +1460,7 @@ libc_headers = \
 	string.h \
 	strings.h \
 	swis.h \
+	sys/auxv.h \
 	sys/bitypes.h \
 	sys/byteorder.h \
 	sys/cdefs.h \
@@ -1581,7 +1583,7 @@ unixlib_asm_deps = $(top_srcdir)/incl-local/internal/asm_dec.s \
 unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 $(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 
-libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 20:0:15 -Wl,--version-script -Wl,$(top_srcdir)/vscript
+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 21:0:16 -Wl,--version-script -Wl,$(top_srcdir)/vscript
 
 libm_la_SOURCES = libm-support/libm.c
 
