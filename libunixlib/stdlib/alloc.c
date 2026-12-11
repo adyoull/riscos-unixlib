@@ -4516,8 +4516,12 @@ void __free (void *ptr)
 	 (Strada: 277,440 takings at one free).  Not on core 0: there a
 	 finished thread's node is freed while it is still the running
 	 thread (__pthread_cleanup_idle), and a cache made for it then
-	 was written after the node had gone (errnotest).  */
-      if (tc == NULL && t != NULL && t->mwc_aux && tc_state != 1)
+	 was written after the node had gone (errnotest).  2026 (P107):
+	 any thread running on another core, not only those made there
+	 (Strada's stage 2: 278,934 takings at this free with rc64, from
+	 threads on the workers without a cache).  */
+      if (tc == NULL && t != NULL && tc_state != 1
+	  && (t->mwc_aux || __ul_mwc_aux_self ()))
 	{
 	  int lock = gbl->pthread_system_running;
 	  if (lock)
