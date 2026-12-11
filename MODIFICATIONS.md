@@ -3248,6 +3248,50 @@ Results:
 - `mwcruntest freenull`: HWCAP &9B0D6 (NEON, VFP, VFPv3, VFPv4, D32, TLS); platform "v7l"; page size 4096; an unknown type gives 0 and ENOENT.
 - The same HWCAP on an aux thread.
 
+### P110. mmap claims pages ahead into the cache (`sys/mman-pmp.c`) - commit `2ca37e2`
+
+**Problem.** Strada's stage 2 with `UnixLib$MMapCache 256` (11 Dec): about 3,672 of UnixLib's own `OS_DynamicArea` SWIs, nearly all the forwarded ones.
+- Nearly all came from mmaps of fresh pages: two SWIs for each (21 claim, 22 map).
+- A bigger cache didn't help, because those pages had never been in it.
+
+**Change.** When an mmap's fresh claim reaches the end of its range, the free pages just after the range are claimed and mapped by the same two SWIs, up to `UnixLib$MMapAhead` KB in all.
+- The default is 512 KB, one SWI's worth (128 pages). Setting it to 0 turns this off.
+- The extra pages go into the page cache: read/write, and not zeroed. A commit zeroes cached pages before use, as before. Following mmaps then take them with no SWI.
+- Only within the cache's limit, and only where the physical limit allows. If the claim fails with the extra pages, those claimed are given back and the run is claimed alone.
+- Pages are BUSY while the lock is let go of, as for the run itself (P78).
+- `__pmp_stats_ahead ()` counts them. `UnixLib$MallocStats` shows the count as "(ahead N)". `__pmp_stats` is unchanged, because callers' arrays hold 8.
+
+**Verification (Pi, MWC 0.46).** `mwcruntest mapahead` (new) makes 200 fresh 64 KB maps, each checked as zero on arrival, then unmaps and remaps them all:
+
+| `UnixLib$MMapAhead` | SWIs |
+|---|---|
+| 0 | 412 |
+| 256 | 110 |
+| 512 (default) | 60 |
+
+- 0 wrong in every case.
+- `mapcache` is unchanged: 0.03 SWIs a pair.
+- The full regression set is as for rc66.
+
+### P111. `UnixLib$MallocCacheDepth` (`stdlib/alloc.c`) - commit `07c287a`
+
+**Change.** An opt-in multiplier, 1 to 8 (default 1, so as before), of the per-thread malloc cache:
+- each size's limit (capped at 255, the count's range);
+- the byte cap.
+
+It is read when the first cache is made. Strada asked for it, to try depths.
+
+**Verification (Pi, MWC 0.46).** `mwcruntest mallocmix`:
+
+| Depth | Time |
+|---|---|
+| 1 | 122 ms |
+| 2 | 168 ms |
+| 4 | 172 ms |
+
+- 0 wrong at every depth.
+- Deeper is slower here, as with the adaptive batches tried for P107. That is why it is opt-in.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
