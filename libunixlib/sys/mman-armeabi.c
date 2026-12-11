@@ -397,7 +397,9 @@ mmap_offset32_1 (void *addr, size_t len, int prot, int flags, int fd,
   if (flags & MAP_ANON)
     {
       void *own = __pmp_mmap (addr, len, prot, flags);
-      if (own == (void *) -1 && errno == ENOMEM && !(flags & MAP_FIXED))
+      /* (P116) 2 GB and over: refused, here too (see __pmp_mmap).  */
+      if (own == (void *) -1 && errno == ENOMEM && !(flags & MAP_FIXED)
+	  && len < 0x80000000u)
 	own = (void *) -2;
       if (own != (void *) -2)
 	return own;

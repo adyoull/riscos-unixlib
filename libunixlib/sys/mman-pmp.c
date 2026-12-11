@@ -1074,6 +1074,15 @@ __pmp_mmap (void *addr, size_t len, int prot, int flags)
   if (!(flags & MAP_ANON) || !len)
     return (void *) -2;
   flags &= ~MAP_SHARED;
+  /* 2026 (P116, from OpenJDK, 11 Dec): no mapping of 2 GB or more.  A
+     32-bit HotSpot with no RLIMIT_AS probes 3800 MB, then halves (2 GB
+     and up each tried, each a new area of that size, up to PMP_AREAS);
+     after such a run no later program on the Pi could reserve 64 MB
+     until a reboot.  Half the address space can't be given anyway, and
+     (len + PAGE - 1) would wrap near 4 GB.  ENOMEM at once, before any
+     area is made (nor is it left to ARMEABISupport).  */
+  if (len >= 0x80000000u)
+    return (void *) __set_errno (ENOMEM);
   struct pmp *a = NULL;
   if ((flags & MAP_FIXED) && !(a = pmp_holds (addr, len)))
     return (void *) -2;
