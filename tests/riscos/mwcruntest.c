@@ -3942,6 +3942,57 @@ mallocmix_mode (void)
 }
 
 
+/* 2026 (P114): the program's cache depth set late, after caches were
+   made, takes effect.  mallocmix's threads at the start's depth, then
+   with __unixlib_malloc_cache_depth set to 2, then 1 again; the depth
+   in use after each, and the time.  */
+int __unixlib_malloc_cache_depth;	/* 0: not set (all other modes) */
+extern void __ul_tcache_stats (unsigned int *out);
+
+static long long
+dl_round (void)
+{
+  pthread_t t[4];
+  long long t0 = now_ns ();
+  make (&t[0], mm_producer, NULL);
+  make (&t[1], mm_consumer, NULL);
+  make (&t[2], mm_churn, (void *) 1);
+  make (&t[3], mm_churn, (void *) 7);
+  for (int i = 0; i < 4; i++)
+    pthread_join (t[i], NULL);
+  return (now_ns () - t0) / 1000000;
+}
+
+static int
+depthlate_mode (void)
+{
+  unsigned int v[8];
+  const char *e = getenv ("UnixLib$MallocCacheDepth");
+  long long ms0 = dl_round ();
+  __ul_tcache_stats (v);
+  unsigned d0 = v[7];
+  __unixlib_malloc_cache_depth = 2;
+  long long ms1 = dl_round ();
+  __ul_tcache_stats (v);
+  unsigned d1 = v[7];
+  __unixlib_malloc_cache_depth = 1;
+  long long ms2 = dl_round ();
+  __ul_tcache_stats (v);
+  unsigned d2 = v[7];
+  printf ("depthlate (UnixLib$MallocCacheDepth %s): depth %u (%lld ms),"
+	  " set 2: %u (%lld ms), set 1: %u (%lld ms); %d wrong\n",
+	  e ? e : "unset", d0, ms0, d1, ms1, d2, ms2, mm_bad);
+  CHECK (mm_bad == 0, "contents right");
+  if (e && *e >= '1' && *e <= '8')
+    CHECK (d0 == (unsigned) (*e - '0') && d1 == d0 && d2 == d0,
+	   "the variable wins (%u %u %u)", d0, d1, d2);
+  else
+    CHECK (d0 == 1 && d1 == 2 && d2 == 1, "depth followed (%u %u %u)",
+	   d0, d1, d2);
+  printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+  return fails != 0;
+}
+
 /* (P104) After a fault handled by moving the pc (P87's resume), the
    thread may block: OpenJDK's StackOverflowError waited for the VM
    thread and UnixLib aborted ("pthread_yield called with context
@@ -4655,6 +4706,8 @@ main (int argc, char **argv)
     return guard_mode ();
   if (strcmp (mode, "mallocmix") == 0)
     return mallocmix_mode ();
+  if (strcmp (mode, "depthlate") == 0)
+    return depthlate_mode ();
   if (strcmp (mode, "freenull") == 0)
     return freenull_mode ();
   if (strcmp (mode, "ownaux") == 0)
