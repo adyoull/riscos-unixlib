@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc69 (2026-12-11, pre-release, tag v5.0.3.13-rc69)
+
+5.0.3.13-rc68 plus P114. libtool `-version-info` 21:0:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.46c.
+
+- **Fixed: `__unixlib_malloc_cache_depth` set in `main` had no effect,** because the first thread cache, made before `main`, fixed the depth. It is now followed whenever it changes. LockStats shows the depth in use (P114).
+
 ## 5.0.3.13-rc68 (2026-12-11, pre-release, tag v5.0.3.13-rc68)
 
 5.0.3.13-rc67 plus P112, P113. libtool `-version-info` 21:0:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.46c.

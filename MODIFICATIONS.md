@@ -3328,6 +3328,32 @@ It is read when the first cache is made. Strada asked for it, to try depths.
 - Strada sets depth 2 for stage 2 only, as it does its heap sizes.
 - Our `mallocmix` is slower at 2 (123 ms against 168 ms), so no change of default.
 
+### P114. The program's malloc cache depth is followed at any time (`stdlib/alloc.c`, `pthread/mwcrun.c`) - commit `e572f18`
+
+**Problem.** Strada 0.0.0.199 (11 Dec) set `__unixlib_malloc_cache_depth = 2` in the web task's main, and LockStats showed depth 1 still: 263,772 aux takings, the same as depth 1.
+- P113 read the int only when the first thread cache was made.
+- Since P62 core-0 threads have caches too, so the first cache is often made before `main`. That latched the depth.
+
+**Change.** The int is looked at whenever the lock is held for the cache:
+- when a cache is made;
+- on a miss's refill;
+- when a full size is given back.
+
+A change therefore takes effect for every thread's cache from then on. Changing it is safe: a size over its new limit, or a cache over the byte cap, is given back on its next free.
+- `UnixLib$MallocCacheDepth` still wins.
+- LockStats' "malloc cache" line ends with `depth N`.
+
+**Verification (Pi, MWC 0.46c).** `mwcruntest depthlate` (new) runs mallocmix's threads three times, setting the int to 2 and then 1 between runs.
+
+| | Depth after each run | Times |
+|---|---|---|
+| Int set late | 1, 2, 1 | 121, 163, 120 ms |
+| `UnixLib$MallocCacheDepth 4` | 4, 4, 4 | 166 ms each |
+
+- LockStats shows `depth 1` at the end.
+- The full regression set is as for rc68.
+- `freenull` reads 5.6 ms against 3.3 ms, from the same code (`cmp r0, #0; bxeq lr` at `__free`). It moved in the image, so the difference is placement, not the change.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
