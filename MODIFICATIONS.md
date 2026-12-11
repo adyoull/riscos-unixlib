@@ -3116,6 +3116,73 @@ Other programs are unchanged. `MAP_ANONYMOUS` is defined, as `MAP_ANON`.
 
 **Verification.** `mwcruntest ifindex` (Pi): `lo0` 1 and `ege0` 2, both ways.
 
+### P102. The command line ends at its first control character (`unix/unix.c`) - commit `6b4d48b`
+
+**Problem.** Found testing rc62 (10 Dec). In an Obey file, after a program had run a UnixLib child through `vfork` and exec, the next `mwcruntest spawn >>file 2>&1` stopped at start-up with "Bad redirection" (exit 129).
+- **The cause:** OS_GetEnv's command line ended with a CR there, but UnixLib took the line to the first NUL. The next program, with a shorter command line than an earlier one, read the earlier line's tail after its CR, including a `>&`.
+- The new message (below) showed this: `descriptor -1` on a line holding no `&` at all.
+
+**Change.**
+- The command line ends at its first control character, as the PRM has it for OS_GetEnv.
+- The redirection parser no longer steps past the end of the line after a filename at the end.
+- "Bad redirection" now gives the descriptor, the limit and the command line.
+
+**Verification (Pi).**
+- `spawnplain` followed by `spawn`, with `>>file 2>&1`, `>>file` and `2>&1 >>file`: all three now pass (rc62 failed all three).
+- The `spawn` after `workerfork` in W0 passes.
+
+### P103. The malloc caches: a free on a worker makes one; calloc and realloc use them; twice as deep (`stdlib/alloc.c`) - commit `940fc8a`
+
+**Problem.** Strada's stage 2 (10 Dec, rc60's LockStats) took the big lock 846,044 times on the workers, 96% of them malloc's:
+- 277,440 frees by threads with no cache (they free what others made, and never malloc);
+- 247,979 misses;
+- 159,511 frees that found their size full;
+- 77,186 callocs and 53,424 reallocs, which never used the cache.
+
+**Change.**
+- A worker thread gets its cache on its first free, as on its first malloc. Not on core 0: a finished core-0 thread's node is freed while it is still the running thread, and a cache made then was written after the node had gone.
+- `calloc` of up to 16 KB takes from the cache (`malloc` and zeroing).
+- `realloc` of a block up to 16 KB: if it already fits, the block is kept; otherwise there is a new one through `malloc`, a copy, and a `free`, each through the cache.
+- Each size keeps 128, 64 or 16 blocks (it was 64, 32, 8), so the batches moved under the lock are twice as big. The byte cap is unchanged (1 MB).
+
+**Verification.** `mwcruntest mallocmix` (new) on the Pi: a thread mallocs, another frees (400,000 blocks), and two more churn calloc and realloc, with the contents checked.
+- **rc62's library:** 1,328,299 takings of the lock, 446–452 ms.
+- **rc63:** 31,751 takings, 216–222 ms.
+- **The Y0 set** is as before. `mallocs0` is 51 ms on every thread (rc62: 75 ms off the main thread).
+
+### P104. A fault resumed by moving the pc lets go of `__unixlib_raise_signal`'s hold (`signal/post.c`) - commit `85fb4d7`
+
+**Problem.** The OpenJDK port (10 Dec, rc62): after HotSpot's handler moved the pc of a stack overflow (P87's resume), building the StackOverflowError needed a GC. The thread waited for the VM thread, and UnixLib aborted with "pthread_yield called with context switching disabled". This only happened once threads had run on other cores:
+- the error handler takes its hold in SVC mode without the big lock;
+- so `__unixlib_raise_signal`'s `PTHREAD_UNSAFE` took a level of its own, let go of by its diverted return;
+- a resume through `__signal_restart` never returns, so that level stayed.
+
+**Change.**
+- `__unixlib_raise_signal` notes the levels its `PTHREAD_UNSAFE` took.
+- The resume lets go of them before `__signal_restart`.
+- Not for a nested delivery (P89): it takes none, and it doesn't touch the outer delivery's count.
+
+**Verification.** `mwcruntest resumeblock` (new, Pi, MWC 0.46): after a thread on another core has run, 50 faults are resumed by moving the pc. Each is followed by a join, a timed condition wait and a sleep.
+- rc62's library aborted in the first round; rc63 passes twice.
+- `faultresume` and `faultnest` pass as before.
+
+### P105. A vfork child's exit no longer leaves its exit state for the parent (`unix/unix.c`, `sys/vfork.c`) - commit `72e439e`
+
+**Problem.** Found answering the OpenJDK port's question about the vfork child's fail pipe. A child that `_exit`s without exec (a failed exec, in Java) recorded its exit's state in memory it shares with the parent:
+- the exiting process, used by P24 and P27;
+- the exit thread (P41) and P31's exit counts.
+
+Two things then went wrong:
+- **The parent's next vfork child** was often given the same process block, was taken for an exit already begun, and left at once with OS_Exit. That ended the parent with status 127.
+- **The thread switcher** kept to the old child's exit thread.
+
+**Change.** The state is saved before the vfork (`__fork_pre`) and put back in the parent (`__fork_post`), with a few levels for a vfork child that vforks.
+
+**Verification.** `mwcruntest vforkpipe` (new, Pi): three vforks in a row.
+- Each child writes its errno to a pipe and `_exit`s 127; one closes the read end first, one does a `dup2`.
+- The parent reads each value and status 127.
+- rc62's library ended the program at the second vfork.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

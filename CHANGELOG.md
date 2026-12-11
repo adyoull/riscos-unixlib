@@ -5,6 +5,20 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc63 (2026-12-11, pre-release, tag v5.0.3.13-rc63)
+
+5.0.3.13-rc62 plus P102–P105. libtool `-version-info` 20:0:15 (unchanged). Tested on the owner's Pi 4 with MWC 0.46.
+
+- **Fixed: "Bad redirection" at start-up** after a program that ran a UnixLib child through vfork (rc62's known issue): the command line ends at its first control character (P102).
+- **Faster malloc on threads on other cores** (P103):
+  - a thread that only frees gets a cache too;
+  - `calloc` and `realloc` of up to 16 KB use the cache;
+  - the caches are twice as deep.
+
+  A malloc-heavy test took the lock 42 times less, in half the time.
+- **Fixed: a fault resumed by moving the pc left thread switching held** once threads had run on other cores, so the thread's next wait aborted (OpenJDK's StackOverflowError) (P104).
+- **Fixed: after a vfork child `_exit`ed without exec,** the parent's next vfork could end the parent (status 127) (P105).
+
 ## 5.0.3.13-rc62 (2026-12-10, pre-release, tag v5.0.3.13-rc62)
 
 5.0.3.13-rc61 plus P98–P101. libtool `-version-info` 20:0:15 (functions added). Tested on the owner's Pi 4 with MWC 0.45.
