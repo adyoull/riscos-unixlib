@@ -656,12 +656,59 @@ __unixlib_exit_handler (void)
   __exit_status (__W_EXITCODE (0, SIGKILL));
 }
 
+static void exit_status_1 (int return_code) __attribute__ ((__noreturn__));
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P106): call FN (ARG) on the stack whose top is SP; it never
+   returns.  r0 is a clobber, so no input is given in it.  */
+static void __attribute__ ((noreturn, noinline))
+call_on_stack (void (*fn) (int), int arg, void *sp)
+{
+  __asm__ volatile ("mov	sp, %2\n\t"
+		    "mov	fp, #0\n\t"
+		    "mov	r0, %1\n\t"
+		    "blx	%0\n\t"
+		    : : "r" (fn), "r" (arg), "r" (sp)
+		    : "r0", "lr", "memory");
+  __builtin_unreachable ();
+}
+
+extern int __pmp_mmap_holds (const void *addr, size_t len);
+#endif
+
 /* Final process termination. 'return_code' is a 16-bit
    encoded quantity as defined by <sys/wait.h>.
    Also called via __unixlib_fatal() so don't assume too much.
    2026: was _exit.  */
 void
 __exit_status (int return_code)
+{
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P106): an exit from a thread whose stack is in UnixLib's own
+     mmap area (P100's opt-in stacks; riscos-unixlib-web's, W30) ran the
+     area's removal on that stack: the removal faulted, the exit "again"
+     path then found the heap's count already taken down, and the
+     program's heap and mmap areas were left behind (Strada: about 1 GB
+     after two sessions, 11 Dec).  The rest of the exit runs on the
+     signal handler stack instead (nothing returns to this stack).  On
+     another core, core 0 does the exit (first, as before).  */
+  __ul_mwc_exit_if_aux (2, WIFSIGNALED (return_code)
+			   ? 128 + WTERMSIG (return_code)
+			   : WEXITSTATUS (return_code));
+  {
+    char here;
+    void *top = __ul_global.signalhandler_sp;
+    if (top != NULL && __pmp_mmap_holds (&here, 1)
+	&& !__pmp_mmap_holds ((char *) top - 4, 4))
+      call_on_stack (exit_status_1, return_code,
+		     (void *) ((unsigned int) top & ~7u));
+  }
+#endif
+  exit_status_1 (return_code);
+}
+
+static void
+exit_status_1 (int return_code)
 {
   struct ul_global *gbl = &__ul_global;
   struct __sul_process *sulproc = gbl->sulproc;

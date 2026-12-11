@@ -1233,7 +1233,10 @@ __pmp_stats (unsigned int *out)
 void
 __pmp_mmap_exit (void)
 {
-  if (pmp_state <= 0)
+  /* 2026 (P106): areas left by an earlier try (a fault during it) are
+     removed the second time round: an area is marked gone (kind NULL)
+     only once it has been.  */
+  if (pmp_state <= 0 && pmp_count == 0)
     return;
   pmp_state = -1;
   /* W36: every page is mapped out and given back (OS_DynamicArea 22 and
@@ -1246,6 +1249,8 @@ __pmp_mmap_exit (void)
     {
       extern void __ul_mwc_trace (const char *, unsigned int, unsigned int);
       struct pmp *a = &pmps[i];
+      if (a->kind == NULL)
+	continue;		/* (P106) gone already */
       __ul_mwc_trace ("exit: own mmap area: pages, cached", a->pages,
 		      pmp_cached);
       pmp_release (a, 0, a->pages, PG_FREE);

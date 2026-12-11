@@ -992,8 +992,12 @@ __dynamic_area_exit:
 	LDR	a2, [a1]
 	SUBS	a2, a2, #1		@ Decrement __dynamic_area_refcount,
 	STR	a2, [a1]		@ and only remove the areas when the
- PICNE "LDMFDNE	sp!, {pc}"		@ count reaches zero
- PICEQ "LDMFDNE	sp!, {v4, pc}"
+	@ count reaches zero.  2026 (P106): or below it: the exit's
+	@ second time round after a fault during the removal (the count
+	@ was taken down the first time) finishes it, instead of leaving
+	@ the areas.
+ PICNE "LDMFDGT	sp!, {pc}"
+ PICEQ "LDMFDGT	sp!, {v4, pc}"
 
 	BL	__munmap_all
 	BL	__dynamic_area_extra_exit	@ 2026: the heap's other areas
