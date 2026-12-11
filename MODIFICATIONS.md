@@ -3203,6 +3203,21 @@ Results:
 - **rc63:** with the stacks in the mmap area, the exit faulted (code 139) and left its heap and mmap areas (about 250 MB).
 - **rc64:** all ten runs leave none ("areas" lists only the next run's own heap). The trace shows 20 mmap areas removed and the heap freed each time, never "again". Free memory is the same before and after.
 
+### P107. A free on any thread running on another core makes its cache (`stdlib/alloc.c`) - commit `dfa3313`
+
+**Problem.** Strada's stage 2 on rc64 (11 Dec): 278,934 of 553,686 aux takings were at one `free` call site. Those were frees by threads on the workers with no cache. P103 made a cache on a free only for threads made on another core (`mwc_aux`), and these weren't.
+
+**Change.** A free also makes the cache when `__ul_mwc_aux_self ()` says the thread is running on another core. Threads on core 0 still get theirs only from malloc (P103's reason stands).
+
+**Tried and left out:** giving back (and refilling) nearly a whole size at once for threads that only free (or only malloc) a size.
+- `mallocmix` took the lock 39% less often.
+- But it ran 4–11% slower (124–133 ms against 120 ms), because the longer holds made the other side wait.
+
+**Verification (Pi, MWC 0.46).**
+- `mallocmix`: 119–121 ms, as rc64.
+- `ownaux` (new): threads with HotSpot's attribute and `__unixlib_mmap_stacks` 0 and 1 all run on other cores.
+- The full regression set and `areaexit` are as for rc64.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
