@@ -88,6 +88,13 @@ static int exc_worker;
    a handler runs (nested); post_signal takes it.  */
 static int post_nested;
 
+/* 2026 (P104): how many levels of the hold __unixlib_raise_signal's
+   PTHREAD_UNSAFE took (0 or 1), for post_signal: a handler that moves
+   the pc is resumed with __signal_restart, so __unixlib_raise_signal
+   never returns, and the level its diverted return would have let go of
+   is let go of there.  */
+static int raise_unsafe_levels;
+
 /* The value of register N for an address: the pc reads 8 ahead.  */
 static inline unsigned int
 exc_reg (const unsigned int *r, unsigned int n)
@@ -1106,6 +1113,20 @@ death:
 		ss->currently_handling = 0;
 		gbl->executing_signalhandler = 0;
 	      }
+	    /* 2026 (P104, the OpenJDK port): and the level
+	       __unixlib_raise_signal took, whose return (diverted to let
+	       go of it) won't happen.  With threads on other cores the
+	       error handler's level is taken in SVC mode without the big
+	       lock, so __unixlib_raise_signal takes a level of its own
+	       with the lock: left held, the resumed thread could never
+	       wait ("pthread_yield called with context switching
+	       disabled": a StackOverflowError's GC).  */
+	    if (!nested)
+	      {
+		for (int l = raise_unsafe_levels; l > 0; l--)
+		  __pthread_enable_ints ();
+		raise_unsafe_levels = 0;
+	      }
 	    if (gbl->pthread_system_running)
 	      __pthread_enable_ints();
 	    __signal_restart (&uc_own);
@@ -1154,7 +1175,23 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
     return;
 #endif
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* (P104) The levels PTHREAD_UNSAFE takes here (see post_signal).  */
+  const int running = __ul_global.pthread_system_running;
+  const int held_before = running ? __pthread_held () : 0;
+#endif
+
   PTHREAD_UNSAFE
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* Only when it took one: a nested delivery (P89) takes none (the
+     outer one holds the lock), and its resume mustn't lose the outer
+     one's count.  */
+  const int levels_outer = raise_unsafe_levels;
+  const int levels = running ? __pthread_held () - held_before : 0;
+  if (levels > 0)
+    raise_unsafe_levels = levels;
+#endif
 
 #ifdef DEBUG
   __os_nl ();
@@ -1248,6 +1285,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
   debug_printf ("-- __ul_raise_signal: returning\n");
 #endif
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (levels > 0)
+    raise_unsafe_levels = levels_outer;
+#endif
   return;
 
 error:
