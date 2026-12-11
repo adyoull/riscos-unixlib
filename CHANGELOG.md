@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc66 (2026-12-11, pre-release, tag v5.0.3.13-rc66)
+
+5.0.3.13-rc65 plus P108, P109. libtool `-version-info` 21:0:16 (functions added). Tested on the owner's Pi 4 with MWC 0.46.
+
+- **`free (NULL)` no longer takes the lock.** In a web browser's run that was half the remaining takings on the worker cores (P108).
+- **New: `getauxval`** and `<sys/auxv.h>`. `AT_HWCAP` gives the Linux ARM bits (NEON, VFPv3/v4 and others), read once at start-up, so libraries can check for NEON without a SWI (P109).
+
 ## 5.0.3.13-rc65 (2026-12-11, pre-release, tag v5.0.3.13-rc65)
 
 5.0.3.13-rc64 plus P107. libtool `-version-info` 20:0:15 (unchanged). Tested on the owner's Pi 4 with MWC 0.46.

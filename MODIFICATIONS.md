@@ -3218,6 +3218,36 @@ Results:
 - `ownaux` (new): threads with HotSpot's attribute and `__unixlib_mmap_stacks` 0 and 1 all run on other cores.
 - The full regression set and `areaexit` are as for rc64.
 
+### P108. `free (NULL)` returns at once, without the lock (`stdlib/alloc.c`) - commit `c33fa34`
+
+**Problem.** Strada's stage 2 on rc65 (11 Dec): 277,318 of 534,132 takings of the big lock on the workers were at one `free` call site.
+- Mapped against our build's disassembly, that site is the plain path, which `free (NULL)` took: the null pointer went past the cache and through `free_unlocked` under the lock.
+- WebKit frees null pointers often.
+- P107 (a cache on a worker's first free) couldn't help, since these frees never reached the cache.
+
+**Change.** `free (NULL)` returns before anything else.
+
+**Verification (Pi, MWC 0.46).** `mwcruntest freenull` (new): 1,000,000 `free (NULL)` on an aux thread take 3.3 ms, and LockStats counts 3 takings for the whole program. The full regression set is as for rc65.
+
+### P109. `getauxval` (`unix/getauxval.c`, new `<sys/auxv.h>`) - commit `75f745a`
+
+**Problem.** Strada (11 Dec): libraries that check for NEON the Linux way (pixman, libjpeg-turbo, libwebp) have no `getauxval` on RISC OS. Asking RISC OS instead (OS_PlatformFeatures, VFPSupport_Features) from a thread on a worker waits for core 0: about 410 ms each time in stage 2.
+
+**Change.**
+- `getauxval` returns:
+  - `AT_HWCAP` with Linux's 32-bit ARM bits: VFP, VFPv3/D16, VFPv4, VFPD32 and NEON from VFPSupport_Features' MVFR0/MVFR1; TLS, EDSP, HALF, THUMB and FAST_MULT from the architecture; SWP from `__probe_cpu_caps`;
+  - `AT_HWCAP2` (0) and `AT_PAGESZ` (4096);
+  - `AT_CLKTCK` and `AT_PLATFORM` ("v7l", or "v8l" if `__get_cpu_arch` reports 8);
+  - `AT_SECURE` and the user and group ids.
+- Other types give 0 with errno ENOENT.
+- The values are read once in `__unixinit` on core 0, so asking needs no SWI.
+- `<sys/auxv.h>` has the `AT_` numbers, `HWCAP_ARM_*`, and the kernel's `HWCAP_NEON`, `HWCAP_VFP*` names.
+- `-version-info` 21:0:16.
+
+**Verification (Pi 4).**
+- `mwcruntest freenull`: HWCAP &9B0D6 (NEON, VFP, VFPv3, VFPv4, D32, TLS); platform "v7l"; page size 4096; an unknown type gives 0 and ENOENT.
+- The same HWCAP on an aux thread.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
