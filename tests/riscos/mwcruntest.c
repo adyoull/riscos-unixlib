@@ -110,6 +110,10 @@
                netmask, broadcast address and flags.
      workerfork (P98) posix_spawn, execve, vfork and system on an aux
                thread: refused (ENOSYS, -1); posix_spawn from core 0 after.
+     freenull  (P108, P109) 1,000,000 free (NULL) on an aux thread (no
+               lock); getauxval's HWCAP, platform, page size, unknown.
+     ownaux    threads with HotSpot's attribute and mmap stacks run on
+               other cores.
      areas     (P106) this program's dynamic areas still there (1 if any).
      areaexit  (P106) heap and mmap areas used by aux threads, then the
                end ULExitHow says (0-4: return, exit/_exit/abort on an
@@ -4059,6 +4063,53 @@ ownaux_mode (void)
   return fails != 0;
 }
 
+
+/* (P108) free (NULL) on an aux thread: no lock.  (P109) getauxval.  */
+#include <sys/auxv.h>
+static volatile long long fn_ns;
+static unsigned long aux_hw_on_aux;
+
+static void *
+fn_worker (void *arg)
+{
+  (void) arg;
+  long long t0 = now_ns ();
+  void *volatile np = NULL;	/* (or the compiler drops the calls) */
+  for (int i = 0; i < 1000000; i++)
+    free (np);
+  fn_ns = now_ns () - t0;
+  aux_hw_on_aux = getauxval (AT_HWCAP);
+  return NULL;
+}
+
+static int
+freenull_mode (void)
+{
+  unsigned long hw = getauxval (AT_HWCAP);
+  const char *plat = (const char *) getauxval (AT_PLATFORM);
+  errno = 0;
+  unsigned long none = getauxval (9999);
+  int e = errno;
+  printf ("auxv: HWCAP &%lX (NEON %d, VFP %d, VFPv3 %d, VFPv4 %d, D32 %d,"
+	  " TLS %d), platform %s, page %lu, unknown %lu errno %d\n", hw,
+	  !!(hw & HWCAP_ARM_NEON), !!(hw & HWCAP_ARM_VFP),
+	  !!(hw & HWCAP_ARM_VFPv3), !!(hw & HWCAP_ARM_VFPv4),
+	  !!(hw & HWCAP_ARM_VFPD32), !!(hw & HWCAP_ARM_TLS),
+	  plat ? plat : "(null)", getauxval (AT_PAGESZ), none, e);
+  CHECK (hw & HWCAP_ARM_VFP, "VFP");
+  CHECK (plat != NULL && plat[0] == 'v', "platform");
+  CHECK (none == 0 && e == ENOENT, "unknown type: 0, ENOENT");
+  CHECK (getauxval (AT_PAGESZ) == 4096, "page size");
+  pthread_t t;
+  CHECK (make (&t, fn_worker, NULL) == 0 && pthread_join (t, NULL) == 0,
+	 "aux thread");
+  printf ("freenull: 1,000,000 free (NULL) on %s in %lld us; HWCAP there &%lX\n",
+	  mwc ? "an aux thread" : "a thread", fn_ns / 1000, aux_hw_on_aux);
+  CHECK (aux_hw_on_aux == hw, "same HWCAP on the aux thread");
+  printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
+  return fails != 0;
+}
+
 /* ---- P98-P101 (rc62) ------------------------------------------------ */
 #include <net/if.h>
 #include <sys/ioctl.h>
@@ -4418,6 +4469,8 @@ main (int argc, char **argv)
     return guard_mode ();
   if (strcmp (mode, "mallocmix") == 0)
     return mallocmix_mode ();
+  if (strcmp (mode, "freenull") == 0)
+    return freenull_mode ();
   if (strcmp (mode, "ownaux") == 0)
     return ownaux_mode ();
   if (strcmp (mode, "areas") == 0)
