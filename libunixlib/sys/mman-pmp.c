@@ -541,7 +541,11 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
     return 0;
   int ap_fill = pmp_access (prot | PROT_READ | PROT_WRITE);
   int ap = pmp_access (prot);
-  if (ap_fill < 0 || ap < 0)
+  /* (P112) The access cached (and kept) pages have: plain read/write,
+     whatever the mapping that left them had (only read/write pages are
+     cached, P54), and whatever ap_fill is.  */
+  int ap_rw = pmp_access (PROT_READ | PROT_WRITE);
+  if (ap_fill < 0 || ap < 0 || ap_rw < 0)
     {
       snprintf (__pmp_mmap_error, sizeof (__pmp_mmap_error),
 		"no access privilege for prot %d", ap < 0 ? prot : prot | 3);
@@ -615,11 +619,13 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	    }
 	  if (ok)
 	    {
+	      /* (P112) The pages taken ahead are cached, so plain
+		 read/write, not the run's access (with PROT_EXEC, say).  */
 	      for (unsigned k = 0; k < run + extra; k++)
 		{
 		  list[k][0] = first + i + k;
 		  list[k][1] = first + i + k;
-		  list[k][2] = ap_fill;
+		  list[k][2] = k < run ? ap_fill : ap_rw;
 		}
 	      if (!pmp_list (a, 22, list, run + extra))
 		{
@@ -684,7 +690,12 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	    }
 	  int out = pmp_let_go ();
 	  memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
-	  int ok = ap == ap_fill || pmp_list (a, 22, list, run);
+	  /* (P112, from Strada, 11 Dec: a prefetch abort in JIT code)  The
+	     test was ap == ap_fill, which holds for PROT_READ|PROT_WRITE|
+	     PROT_EXEC too: cached pages kept read/write, not executable.
+	     Rarely met before P110, which made cached pages common where
+	     JSC maps its executable memory.  */
+	  int ok = ap == ap_rw || pmp_list (a, 22, list, run);
 	  for (unsigned k = 0; k < run; k++)
 	    {
 	      a->prot[first + i + k] = prot;
