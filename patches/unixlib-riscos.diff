@@ -16735,7 +16735,7 @@ index 169ee9e..0ffdbe0 100644
  	ret = __vfprintf(fp, fmt0, ap);
  	/* FUNLOCKFILE(fp); */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..3512eac 100644
+index 46a40ba..c493629 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -741,20 +741,7 @@ extern "C" {
@@ -17267,7 +17267,7 @@ index 46a40ba..3512eac 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +4109,338 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +4109,352 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -17357,10 +17357,18 @@ index 46a40ba..3512eac 100644
 +   malloc's (245,466 misses, 160,845 frees that found their size full),
 +   with one thread mallocing and another freeing.  The byte cap is
 +   unchanged.  */
++/* 2026 (P111, for Strada, 11 Dec): *Set UnixLib$MallocCacheDepth <n>
++   (1 to 8; default 1, as above) multiplies both, for trying deeper
++   caches: each size's limit by N (at most 255, the count's range), and
++   the byte cap by N.  Read with UnixLib$MallocCache, when the first
++   cache is made.  */
++static unsigned int tc_depth = 1;
++
 +static __inline unsigned int
 +tc_limit (unsigned int idx)
 +{
-+  return idx < 32 ? 128 : idx < TC_BINS ? 64 : 16;
++  unsigned int l = (idx < 32 ? 128 : idx < TC_BINS ? 64 : 16) * tc_depth;
++  return l < 255 ? l : 255;
 +}
 +
 +struct __ul_tcache
@@ -17499,7 +17507,7 @@ index 46a40ba..3512eac 100644
 +tc_room (const struct __ul_tcache *tc, int idx, CHUNK_SIZE_T size)
 +{
 +  return tc->count[idx] < tc_limit (idx)
-+	 && tc->bytes + size <= TC_BYTES_CAP;
++	 && tc->bytes + size <= TC_BYTES_CAP * tc_depth;
 +}
 +
 +/* With the lock held: make the thread's cache if it has none yet.  */
@@ -17515,6 +17523,12 @@ index 46a40ba..3512eac 100644
 +		 v, sizeof (v) - 1, 0, 3, &len) == NULL
 +	  && len == 1 && v[0] == '0')
 +	tc_state = 1;
++      /* (P111) */
++      len = 0;
++      if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2),
++		 "UnixLib$MallocCacheDepth", v, sizeof (v) - 1, 0, 3, &len)
++	  == NULL && len == 1 && v[0] >= '1' && v[0] <= '8')
++	tc_depth = v[0] - '0';
 +    }
 +  if (tc_state != 2)
 +    return NULL;
@@ -17567,7 +17581,7 @@ index 46a40ba..3512eac 100644
 +    }
 +  /* Over the byte limit: give back from the largest sizes first.  */
 +  for (int j = TC_BINS + TC_LBINS - 1;
-+       j >= 0 && tc->bytes + size > TC_BYTES_CAP; )
++       j >= 0 && tc->bytes + size > TC_BYTES_CAP * tc_depth; )
 +    {
 +      void *m = tc_pop (tc, j);
 +      if (m == NULL)
@@ -17606,7 +17620,7 @@ index 46a40ba..3512eac 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4453,44 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4467,44 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -17651,7 +17665,7 @@ index 46a40ba..3512eac 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4504,76 @@ void __free (void *ptr)
+@@ -3930,6 +4518,76 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -17728,7 +17742,7 @@ index 46a40ba..3512eac 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
-@@ -3942,6 +4586,37 @@ void *__realloc (void *ptr, size_t bytes)
+@@ -3942,6 +4600,37 @@ void *__realloc (void *ptr, size_t bytes)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -17766,7 +17780,7 @@ index 46a40ba..3512eac 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = realloc_unlocked (gbl->malloc_state, ptr, bytes);
-@@ -4015,6 +4690,26 @@ void *__calloc (size_t n, size_t elem_size)
+@@ -4015,6 +4704,26 @@ void *__calloc (size_t n, size_t elem_size)
    void *ptr;
    struct ul_global *gbl = &__ul_global;
  
@@ -17793,7 +17807,7 @@ index 46a40ba..3512eac 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = int_calloc (gbl->malloc_state, n, elem_size);
-@@ -4050,6 +4745,444 @@ int __malloc_trim (size_t bytes)
+@@ -4050,6 +4759,448 @@ int __malloc_trim (size_t bytes)
  }
  weak_alias (__malloc_trim, malloc_trim)
  
@@ -18041,10 +18055,12 @@ index 46a40ba..3512eac 100644
 +  {
 +    /* (P54) The own mmap area, since the last line.  */
 +    extern int __pmp_stats (unsigned int *);
-+    static unsigned int prev[8];
-+    unsigned int v[8];
++    extern unsigned int __pmp_stats_ahead (void);
++    static unsigned int prev[9];
++    unsigned int v[9];
 +    if (__pmp_stats (v))
 +      {
++	v[8] = __pmp_stats_ahead ();
 +	p = mst_s (p, "\n  own mmap: maps ");
 +	p = mst_u (p, v[0] - prev[0]);
 +	p = mst_s (p, " (from the cache ");
@@ -18055,13 +18071,15 @@ index 46a40ba..3512eac 100644
 +	p = mst_u (p, v[3] - prev[3]);
 +	p = mst_s (p, " given back ");
 +	p = mst_u (p, v[4] - prev[4]);
-+	p = mst_s (p, " SWIs ");
++	p = mst_s (p, " (ahead ");
++	p = mst_u (p, v[8] - prev[8]);
++	p = mst_s (p, ") SWIs ");
 +	p = mst_u (p, v[5] - prev[5]);
 +	p = mst_s (p, "; cached ");
 +	p = mst_m (p, v[6] * 4096);
 +	p = mst_s (p, ", areas ");
 +	p = mst_u (p, v[7]);
-+	for (int i = 0; i < 8; i++)
++	for (int i = 0; i < 9; i++)
 +	  prev[i] = v[i];
 +      }
 +  }
@@ -18238,7 +18256,7 @@ index 46a40ba..3512eac 100644
  
  /*
     There is exactly one instance of this struct in this malloc.
-@@ -4066,4 +5199,5 @@ void __ul_malloc_init (void)
+@@ -4066,4 +5217,5 @@ void __ul_malloc_init (void)
  {
    __ul_global.malloc_state = (void *) &gbl_state;
    malloc_init_state (__ul_global.malloc_state);
@@ -22605,10 +22623,10 @@ index 14d4f3e..2831637 100644
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
 new file mode 100644
-index 0000000..313f5a0
+index 0000000..09a755a
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
-@@ -0,0 +1,1328 @@
+@@ -0,0 +1,1423 @@
 +/* Anonymous memory mappings in UnixLib's own dynamic area.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -22693,6 +22711,7 @@ index 0000000..313f5a0
 +#define BATCH 128		/* page list entries per SWI */
 +#define DEFAULT_AREA_MB 64
 +#define DEFAULT_CACHE_MB 32
++#define DEFAULT_AHEAD_KB 512	/* (P110) */
 +
 +/* What each logical page of the area is.  */
 +enum
@@ -22762,11 +22781,15 @@ index 0000000..313f5a0
 +/* (P77) Pages PG_STALE now: kept by a PROT_NONE MAP_FIXED, within the
 +   cache's limit (beyond it they're given back, as before).  */
 +static unsigned pmp_stale;
++/* (P110) Pages a fresh claim at the end of a range is filled up to, the
++   extra pages going into the cache: see pmp_commit.  */
++static unsigned pmp_ahead;
 +
 +/* (P54) Counts, for UnixLib$MallocStats (stdlib/alloc.c).  */
 +static struct
 +{
 +  unsigned mmaps, munmaps, hits, pages_in, pages_out, swis;
++  unsigned ahead;		/* (P110) pages claimed ahead */
 +} pst;
 +
 +/* The access privilege for PROT_* bits (OS_Memory 18).  Privileged
@@ -22914,6 +22937,20 @@ index 0000000..313f5a0
 +    }
 +  pmp_cache_max = cmb * (1024 * 1024 / PAGE);
 +
++  /* (P110) UnixLib$MMapAhead <KB> (default 512; 0 turns it off; at most
++     BATCH pages are claimed by one SWI however big).  */
++  const char *ahead = getenv ("UnixLib$MMapAhead");
++  unsigned akb = DEFAULT_AHEAD_KB;
++  if (ahead && *ahead >= '0' && *ahead <= '9')
++    {
++      akb = 0;
++      while (*ahead >= '0' && *ahead <= '9' && akb < 65536)
++	akb = akb * 10 + (*ahead++ - '0');
++    }
++  pmp_ahead = akb / (PAGE / 1024);
++  if (pmp_ahead > BATCH)
++    pmp_ahead = BATCH;
++
 +  void *code;
 +  if (_swix (OS_Module, _IN (0) | _IN (3) | _OUT (2), 6,
 +	     sizeof (pmp_handler_code), &code))
@@ -22999,8 +23036,23 @@ index 0000000..313f5a0
 +char __pmp_mmap_error[96];
 +
 +static int
++pmp_list_done (struct pmp *a, int reason, unsigned (*list)[3], unsigned n,
++	       unsigned *done);
++
++static int
 +pmp_list (struct pmp *a, int reason, unsigned (*list)[3], unsigned n)
 +{
++  unsigned done;
++  return pmp_list_done (a, reason, list, n, &done);
++}
++
++/* (P110) The same, and *DONE: how many entries calls that succeeded
++   dealt with.  */
++static int
++pmp_list_done (struct pmp *a, int reason, unsigned (*list)[3], unsigned n,
++	       unsigned *done)
++{
++  *done = 0;
 +  int *at = (int *) list;
 +  int left = n;
 +  while (left > 0)
@@ -23016,6 +23068,7 @@ index 0000000..313f5a0
 +		    at[2], e->errmess);
 +	  return 0;
 +	}
++      *done = n - left;
 +      /* W47c: no progress on this call (not only the first) ends it; it
 +	 looped for ever before.  */
 +      if (left && at == was)
@@ -23136,7 +23189,29 @@ index 0000000..313f5a0
 +	run++;
 +      if (run)
 +	{
-+	  for (unsigned k = 0; k < run; k++)
++	  /* (P110, from Strada's MallocStats, 11 Dec: nearly every
++	     OS_DynamicArea call in stage 2 was this pair, about two SWIs
++	     for each mmap of fresh pages)  When the run ends the range,
++	     free pages just after it are claimed and mapped by the same
++	     two SWIs, up to pmp_ahead pages in all, and go into the cache
++	     (read/write, not zeroed: a commit zeroes cached pages), so the
++	     next mmaps take them with no SWI.  Only within the cache's
++	     limit, and only if they fit the physical limit already or it
++	     can grow; if the claim fails with them, it is made again
++	     without them.  They are BUSY meanwhile, like the run.  */
++	  unsigned extra = 0;
++	  if (i + run == n && pmp_cache_max && run < pmp_ahead)
++	    {
++	      unsigned end = first + n;
++	      while (run + extra < pmp_ahead && end + extra < a->pages
++		     && a->kind[end + extra] == PG_FREE
++		     && pmp_cached + pmp_stale + extra < pmp_cache_max)
++		extra++;
++	      if (extra && !pmp_grow_phys (a, end + extra))
++		extra = 0;
++	    }
++	again:
++	  for (unsigned k = 0; k < run + extra; k++)
 +	    {
 +	      pmp_set (a, first + i + k, PG_BUSY);
 +	      list[k][0] = first + i + k;
@@ -23144,24 +23219,45 @@ index 0000000..313f5a0
 +	      list[k][2] = 0;
 +	    }
 +	  int out = pmp_let_go ();
-+	  int claimed = pmp_list (a, 21, list, run);
++	  unsigned done;
++	  int claimed = pmp_list_done (a, 21, list, run + extra, &done);
 +	  int ok = claimed;
++	  if (!claimed && extra)
++	    {
++	      /* Perhaps too few pages for the extra ones: those claimed are
++		 given back, and the run is claimed alone.  */
++	      if (done)
++		{
++		  for (unsigned k = 0; k < done; k++)
++		    {
++		      list[k][0] = first + i + k;
++		      list[k][1] = (unsigned) -1;
++		      list[k][2] = 0;
++		    }
++		  pmp_list (a, 21, list, done);
++		}
++	      pmp_back (out, a, first + i + run, n - i - run);
++	      for (unsigned k = run; k < run + extra; k++)
++		pmp_set (a, first + i + k, PG_FREE);
++	      extra = 0;
++	      goto again;
++	    }
 +	  if (ok)
 +	    {
-+	      for (unsigned k = 0; k < run; k++)
++	      for (unsigned k = 0; k < run + extra; k++)
 +		{
 +		  list[k][0] = first + i + k;
 +		  list[k][1] = first + i + k;
 +		  list[k][2] = ap_fill;
 +		}
-+	      if (!pmp_list (a, 22, list, run))
++	      if (!pmp_list (a, 22, list, run + extra))
 +		{
 +		  /* (P54) Claimed but not mapped: give them back (the
 +		     caller's release only gives back pages it knows are
 +		     mapped).  */
-+		  for (unsigned k = 0; k < run; k++)
++		  for (unsigned k = 0; k < run + extra; k++)
 +		    list[k][1] = (unsigned) -1, list[k][2] = 0;
-+		  pmp_list (a, 21, list, run);
++		  pmp_list (a, 21, list, run + extra);
 +		  ok = claimed = 0;
 +		}
 +	      else
@@ -23181,9 +23277,18 @@ index 0000000..313f5a0
 +	      a->prot[first + i + k] = claimed ? prot : PROT_NONE;
 +	      pmp_set (a, first + i + k, claimed ? PG_MAPPED : PG_RESERVED);
 +	    }
++	  for (unsigned k = run; k < run + extra; k++)
++	    {
++	      a->prot[first + i + k] = PROT_NONE;
++	      pmp_set (a, first + i + k, claimed ? PG_CACHED : PG_FREE);
++	    }
 +	  pmp_back (out, a, first + i + run, n - i - run);
 +	  if (claimed)
-+	    pst.pages_in += run;
++	    {
++	      pst.pages_in += run + extra;
++	      pmp_cached += extra;
++	      pst.ahead += extra;
++	    }
 +	  if (!ok)
 +	    return 0;
 +	  i += run;
@@ -23837,6 +23942,14 @@ index 0000000..313f5a0
 +  out[6] = pmp_cached;
 +  out[7] = pmp_count;
 +  return 1;
++}
++
++/* (P110) Pages taken ahead into the cache (counted in [3] above too);
++   apart, as callers' arrays hold 8.  */
++unsigned int
++__pmp_stats_ahead (void)
++{
++  return pst.ahead;
 +}
 +
 +/* At exit (from __munmap_all, also after a fatal signal): the areas and
