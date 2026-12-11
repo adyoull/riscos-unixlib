@@ -16735,7 +16735,7 @@ index 169ee9e..0ffdbe0 100644
  	ret = __vfprintf(fp, fmt0, ap);
  	/* FUNLOCKFILE(fp); */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..c493629 100644
+index 46a40ba..64534cf 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -741,20 +741,7 @@ extern "C" {
@@ -17267,7 +17267,7 @@ index 46a40ba..c493629 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +4109,352 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +4109,360 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -17363,6 +17363,11 @@ index 46a40ba..c493629 100644
 +   the byte cap by N.  Read with UnixLib$MallocCache, when the first
 +   cache is made.  */
 +static unsigned int tc_depth = 1;
++/* (P113) Or the program's own: `int __unixlib_malloc_cache_depth = <n>;',
++   or set at run time before the first thread on another core frees (Strada
++   sets 2 in its stage 2 only); UnixLib$MallocCacheDepth still overrides
++   it.  */
++extern int __unixlib_malloc_cache_depth __attribute__ ((weak));
 +
 +static __inline unsigned int
 +tc_limit (unsigned int idx)
@@ -17524,6 +17529,9 @@ index 46a40ba..c493629 100644
 +	  && len == 1 && v[0] == '0')
 +	tc_state = 1;
 +      /* (P111) */
++      if (&__unixlib_malloc_cache_depth && __unixlib_malloc_cache_depth >= 1)
++	tc_depth = __unixlib_malloc_cache_depth <= 8
++		   ? (unsigned) __unixlib_malloc_cache_depth : 8;
 +      len = 0;
 +      if (_swix (OS_ReadVarVal, _INR(0,4) | _OUT(2),
 +		 "UnixLib$MallocCacheDepth", v, sizeof (v) - 1, 0, 3, &len)
@@ -17620,7 +17628,7 @@ index 46a40ba..c493629 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4467,44 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4475,44 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -17665,7 +17673,7 @@ index 46a40ba..c493629 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4518,76 @@ void __free (void *ptr)
+@@ -3930,6 +4526,76 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -17742,7 +17750,7 @@ index 46a40ba..c493629 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
-@@ -3942,6 +4600,37 @@ void *__realloc (void *ptr, size_t bytes)
+@@ -3942,6 +4608,37 @@ void *__realloc (void *ptr, size_t bytes)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -17780,7 +17788,7 @@ index 46a40ba..c493629 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = realloc_unlocked (gbl->malloc_state, ptr, bytes);
-@@ -4015,6 +4704,26 @@ void *__calloc (size_t n, size_t elem_size)
+@@ -4015,6 +4712,26 @@ void *__calloc (size_t n, size_t elem_size)
    void *ptr;
    struct ul_global *gbl = &__ul_global;
  
@@ -17807,7 +17815,7 @@ index 46a40ba..c493629 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = int_calloc (gbl->malloc_state, n, elem_size);
-@@ -4050,6 +4759,448 @@ int __malloc_trim (size_t bytes)
+@@ -4050,6 +4767,448 @@ int __malloc_trim (size_t bytes)
  }
  weak_alias (__malloc_trim, malloc_trim)
  
@@ -18256,7 +18264,7 @@ index 46a40ba..c493629 100644
  
  /*
     There is exactly one instance of this struct in this malloc.
-@@ -4066,4 +5217,5 @@ void __ul_malloc_init (void)
+@@ -4066,4 +5225,5 @@ void __ul_malloc_init (void)
  {
    __ul_global.malloc_state = (void *) &gbl_state;
    malloc_init_state (__ul_global.malloc_state);
@@ -22623,10 +22631,10 @@ index 14d4f3e..2831637 100644
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
 new file mode 100644
-index 0000000..09a755a
+index 0000000..407d97d
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
-@@ -0,0 +1,1423 @@
+@@ -0,0 +1,1434 @@
 +/* Anonymous memory mappings in UnixLib's own dynamic area.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -23170,7 +23178,11 @@ index 0000000..09a755a
 +    return 0;
 +  int ap_fill = pmp_access (prot | PROT_READ | PROT_WRITE);
 +  int ap = pmp_access (prot);
-+  if (ap_fill < 0 || ap < 0)
++  /* (P112) The access cached (and kept) pages have: plain read/write,
++     whatever the mapping that left them had (only read/write pages are
++     cached, P54), and whatever ap_fill is.  */
++  int ap_rw = pmp_access (PROT_READ | PROT_WRITE);
++  if (ap_fill < 0 || ap < 0 || ap_rw < 0)
 +    {
 +      snprintf (__pmp_mmap_error, sizeof (__pmp_mmap_error),
 +		"no access privilege for prot %d", ap < 0 ? prot : prot | 3);
@@ -23244,11 +23256,13 @@ index 0000000..09a755a
 +	    }
 +	  if (ok)
 +	    {
++	      /* (P112) The pages taken ahead are cached, so plain
++		 read/write, not the run's access (with PROT_EXEC, say).  */
 +	      for (unsigned k = 0; k < run + extra; k++)
 +		{
 +		  list[k][0] = first + i + k;
 +		  list[k][1] = first + i + k;
-+		  list[k][2] = ap_fill;
++		  list[k][2] = k < run ? ap_fill : ap_rw;
 +		}
 +	      if (!pmp_list (a, 22, list, run + extra))
 +		{
@@ -23313,7 +23327,12 @@ index 0000000..09a755a
 +	    }
 +	  int out = pmp_let_go ();
 +	  memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
-+	  int ok = ap == ap_fill || pmp_list (a, 22, list, run);
++	  /* (P112, from Strada, 11 Dec: a prefetch abort in JIT code)  The
++	     test was ap == ap_fill, which holds for PROT_READ|PROT_WRITE|
++	     PROT_EXEC too: cached pages kept read/write, not executable.
++	     Rarely met before P110, which made cached pages common where
++	     JSC maps its executable memory.  */
++	  int ok = ap == ap_rw || pmp_list (a, 22, list, run);
 +	  for (unsigned k = 0; k < run; k++)
 +	    {
 +	      a->prot[first + i + k] = prot;
