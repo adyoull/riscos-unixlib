@@ -3292,6 +3292,42 @@ It is read when the first cache is made. Strada asked for it, to try depths.
 - 0 wrong at every depth.
 - Deeper is slower here, as with the adaptive batches tried for P107. That is why it is opt-in.
 
+### P112. Executable maps served from the page cache get execute access (`sys/mman-pmp.c`) - commit `711dfb1`
+
+**Problem.** Strada 0.0.0.198 on rc67 (11 Dec): stage 2's web task took a prefetch abort in JIT code on a worker, at pc = address &A60DBC40, and Octane never drew. With `UnixLib$MMapAhead 0` the page loaded normally.
+
+**Cause.** A commit of cached (or kept) pages gave them the asked-for access only when `ap != ap_fill`, on the assumption that they were already `ap_fill`. But cached pages are plain read/write. For `PROT_READ|PROT_WRITE|PROT_EXEC`, `ap == ap_fill`, so they stayed read/write, without execute. Code written there and jumped to aborted.
+- The bug dates from P54, but it was met rarely: cached pages came only from munmap.
+- P110 put pages ahead into the cache, right where JSC maps its executable memory, so it showed at once.
+- On core 0 the same test with rc67 hung in the abort; it took Alt+Break to stop.
+
+**Change.**
+- The cached/kept run is compared with the read/write access (`ap_rw`), so a different access, execute included, is set by OS_DynamicArea 22.
+- Pages taken ahead are mapped read/write, not with the run's access, so they match what the cache assumes.
+
+**Verification (Pi, MWC 0.46c).**
+- `mwcruntest mapexec` (new) makes read/write maps, then read/write/execute maps that take cached pages, then writes and runs code in each, on this core and on another. Result: 0 wrong, with `UnixLib$MMapAhead` unset and with 0.
+- The rc67 build of the same test hangs.
+- `mapahead` is unchanged (60 and 412 SWIs). The full regression set is as for rc67.
+
+### P113. `__unixlib_malloc_cache_depth` (`stdlib/alloc.c`) - commit `8192d55`
+
+**Change.** A program's own cache depth: `int __unixlib_malloc_cache_depth = <1-8>;`, or the same int set at run time before the first cache is made.
+- It is read when the first thread cache is made.
+- `UnixLib$MallocCacheDepth` still overrides it.
+- The default stays 1.
+
+**Why.** Strada's stage 2 on rc67 (Octane):
+
+| Depth | Octane | Aux takings |
+|---|---|---|
+| 1 | 4969 | 264,578 |
+| 2 | 5123 | 157,403 |
+| 4 | 4867 | 142,670 |
+
+- Strada sets depth 2 for stage 2 only, as it does its heap sizes.
+- Our `mallocmix` is slower at 2 (123 ms against 168 ms), so no change of default.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

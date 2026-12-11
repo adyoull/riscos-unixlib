@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc68 (2026-12-11, pre-release, tag v5.0.3.13-rc68)
+
+5.0.3.13-rc67 plus P112, P113. libtool `-version-info` 21:0:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.46c.
+
+- **Fixed: executable mmaps served from the page cache weren't executable.** JIT code there took a prefetch abort. This was rare before rc67, whose map-ahead made it common: a web browser's script engine broke at once. **Use rc68 rather than rc67** (P112).
+- **New: `int __unixlib_malloc_cache_depth`**, a program's own setting for the per-thread malloc cache depth (P113).
+
 ## 5.0.3.13-rc67 (2026-12-11, pre-release, tag v5.0.3.13-rc67)
 
 5.0.3.13-rc66 plus P110, P111. libtool `-version-info` 21:0:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.46.
