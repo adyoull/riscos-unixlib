@@ -82,6 +82,7 @@ extern const char *const __dynamic_da_name __attribute__ ((weak));
 #define BATCH 128		/* page list entries per SWI */
 #define DEFAULT_AREA_MB 64
 #define DEFAULT_CACHE_MB 32
+#define DEFAULT_AHEAD_KB 512	/* (P110) */
 
 /* What each logical page of the area is.  */
 enum
@@ -151,11 +152,15 @@ static unsigned pmp_cached;	/* pages PG_CACHED now */
 /* (P77) Pages PG_STALE now: kept by a PROT_NONE MAP_FIXED, within the
    cache's limit (beyond it they're given back, as before).  */
 static unsigned pmp_stale;
+/* (P110) Pages a fresh claim at the end of a range is filled up to, the
+   extra pages going into the cache: see pmp_commit.  */
+static unsigned pmp_ahead;
 
 /* (P54) Counts, for UnixLib$MallocStats (stdlib/alloc.c).  */
 static struct
 {
   unsigned mmaps, munmaps, hits, pages_in, pages_out, swis;
+  unsigned ahead;		/* (P110) pages claimed ahead */
 } pst;
 
 /* The access privilege for PROT_* bits (OS_Memory 18).  Privileged
@@ -303,6 +308,20 @@ pmp_open (void)
     }
   pmp_cache_max = cmb * (1024 * 1024 / PAGE);
 
+  /* (P110) UnixLib$MMapAhead <KB> (default 512; 0 turns it off; at most
+     BATCH pages are claimed by one SWI however big).  */
+  const char *ahead = getenv ("UnixLib$MMapAhead");
+  unsigned akb = DEFAULT_AHEAD_KB;
+  if (ahead && *ahead >= '0' && *ahead <= '9')
+    {
+      akb = 0;
+      while (*ahead >= '0' && *ahead <= '9' && akb < 65536)
+	akb = akb * 10 + (*ahead++ - '0');
+    }
+  pmp_ahead = akb / (PAGE / 1024);
+  if (pmp_ahead > BATCH)
+    pmp_ahead = BATCH;
+
   void *code;
   if (_swix (OS_Module, _IN (0) | _IN (3) | _OUT (2), 6,
 	     sizeof (pmp_handler_code), &code))
@@ -388,8 +407,23 @@ pmp_grow_phys (struct pmp *a, unsigned top)
 char __pmp_mmap_error[96];
 
 static int
+pmp_list_done (struct pmp *a, int reason, unsigned (*list)[3], unsigned n,
+	       unsigned *done);
+
+static int
 pmp_list (struct pmp *a, int reason, unsigned (*list)[3], unsigned n)
 {
+  unsigned done;
+  return pmp_list_done (a, reason, list, n, &done);
+}
+
+/* (P110) The same, and *DONE: how many entries calls that succeeded
+   dealt with.  */
+static int
+pmp_list_done (struct pmp *a, int reason, unsigned (*list)[3], unsigned n,
+	       unsigned *done)
+{
+  *done = 0;
   int *at = (int *) list;
   int left = n;
   while (left > 0)
@@ -405,6 +439,7 @@ pmp_list (struct pmp *a, int reason, unsigned (*list)[3], unsigned n)
 		    at[2], e->errmess);
 	  return 0;
 	}
+      *done = n - left;
       /* W47c: no progress on this call (not only the first) ends it; it
 	 looped for ever before.  */
       if (left && at == was)
@@ -525,7 +560,29 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	run++;
       if (run)
 	{
-	  for (unsigned k = 0; k < run; k++)
+	  /* (P110, from Strada's MallocStats, 11 Dec: nearly every
+	     OS_DynamicArea call in stage 2 was this pair, about two SWIs
+	     for each mmap of fresh pages)  When the run ends the range,
+	     free pages just after it are claimed and mapped by the same
+	     two SWIs, up to pmp_ahead pages in all, and go into the cache
+	     (read/write, not zeroed: a commit zeroes cached pages), so the
+	     next mmaps take them with no SWI.  Only within the cache's
+	     limit, and only if they fit the physical limit already or it
+	     can grow; if the claim fails with them, it is made again
+	     without them.  They are BUSY meanwhile, like the run.  */
+	  unsigned extra = 0;
+	  if (i + run == n && pmp_cache_max && run < pmp_ahead)
+	    {
+	      unsigned end = first + n;
+	      while (run + extra < pmp_ahead && end + extra < a->pages
+		     && a->kind[end + extra] == PG_FREE
+		     && pmp_cached + pmp_stale + extra < pmp_cache_max)
+		extra++;
+	      if (extra && !pmp_grow_phys (a, end + extra))
+		extra = 0;
+	    }
+	again:
+	  for (unsigned k = 0; k < run + extra; k++)
 	    {
 	      pmp_set (a, first + i + k, PG_BUSY);
 	      list[k][0] = first + i + k;
@@ -533,24 +590,45 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	      list[k][2] = 0;
 	    }
 	  int out = pmp_let_go ();
-	  int claimed = pmp_list (a, 21, list, run);
+	  unsigned done;
+	  int claimed = pmp_list_done (a, 21, list, run + extra, &done);
 	  int ok = claimed;
+	  if (!claimed && extra)
+	    {
+	      /* Perhaps too few pages for the extra ones: those claimed are
+		 given back, and the run is claimed alone.  */
+	      if (done)
+		{
+		  for (unsigned k = 0; k < done; k++)
+		    {
+		      list[k][0] = first + i + k;
+		      list[k][1] = (unsigned) -1;
+		      list[k][2] = 0;
+		    }
+		  pmp_list (a, 21, list, done);
+		}
+	      pmp_back (out, a, first + i + run, n - i - run);
+	      for (unsigned k = run; k < run + extra; k++)
+		pmp_set (a, first + i + k, PG_FREE);
+	      extra = 0;
+	      goto again;
+	    }
 	  if (ok)
 	    {
-	      for (unsigned k = 0; k < run; k++)
+	      for (unsigned k = 0; k < run + extra; k++)
 		{
 		  list[k][0] = first + i + k;
 		  list[k][1] = first + i + k;
 		  list[k][2] = ap_fill;
 		}
-	      if (!pmp_list (a, 22, list, run))
+	      if (!pmp_list (a, 22, list, run + extra))
 		{
 		  /* (P54) Claimed but not mapped: give them back (the
 		     caller's release only gives back pages it knows are
 		     mapped).  */
-		  for (unsigned k = 0; k < run; k++)
+		  for (unsigned k = 0; k < run + extra; k++)
 		    list[k][1] = (unsigned) -1, list[k][2] = 0;
-		  pmp_list (a, 21, list, run);
+		  pmp_list (a, 21, list, run + extra);
 		  ok = claimed = 0;
 		}
 	      else
@@ -570,9 +648,18 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	      a->prot[first + i + k] = claimed ? prot : PROT_NONE;
 	      pmp_set (a, first + i + k, claimed ? PG_MAPPED : PG_RESERVED);
 	    }
+	  for (unsigned k = run; k < run + extra; k++)
+	    {
+	      a->prot[first + i + k] = PROT_NONE;
+	      pmp_set (a, first + i + k, claimed ? PG_CACHED : PG_FREE);
+	    }
 	  pmp_back (out, a, first + i + run, n - i - run);
 	  if (claimed)
-	    pst.pages_in += run;
+	    {
+	      pst.pages_in += run + extra;
+	      pmp_cached += extra;
+	      pst.ahead += extra;
+	    }
 	  if (!ok)
 	    return 0;
 	  i += run;
@@ -1226,6 +1313,14 @@ __pmp_stats (unsigned int *out)
   out[6] = pmp_cached;
   out[7] = pmp_count;
   return 1;
+}
+
+/* (P110) Pages taken ahead into the cache (counted in [3] above too);
+   apart, as callers' arrays hold 8.  */
+unsigned int
+__pmp_stats_ahead (void)
+{
+  return pst.ahead;
 }
 
 /* At exit (from __munmap_all, also after a fatal signal): the areas and
