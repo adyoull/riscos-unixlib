@@ -3183,6 +3183,26 @@ Two things then went wrong:
 - The parent reads each value and status 127.
 - rc62's library ended the program at the second vfork.
 
+### P106. An exit on a thread whose stack is in the mmap area no longer leaves the areas behind (`unix/unix.c`, `sys/_syslib.s`, `sys/mman-pmp.c`) - commit `e0f33d6`
+
+**Problem.** Strada (11 Dec, MWC 0.46): after two stage-2 sessions, about 1 GB of its dynamic areas were left after it quit (`MiniBrowser Heap`, `Heap 2`…`8`, `Heap Block`, `mmap`…`mmap 8`), one set per session. The cause:
+- **The fault:** the exit removes the program's mmap areas while running on the exiting thread's stack. If that stack is in one of those areas, the removal faults. Those are P100's opt-in stacks, and riscos-unixlib-web's W30 thread stacks; with MWC the exit is done on core 0 for the thread that asked.
+- **Why everything was left:** the fault sent the exit round its second-time path (P24, P27). `__dynamic_area_exit` had already taken the heap's share count down to 0 the first time, so the second call took it below 0 and removed nothing.
+
+**Change.**
+- **Exiting on such a stack:** `__exit_status` runs the rest of the exit on the signal handler stack. On another core, core 0 still does the exit, first, as before.
+- **A second time round finishes the removal:** `__dynamic_area_exit` carries on at a count of 0 or below, and `__pmp_mmap_exit` removes the areas not yet removed (each is marked gone once it is).
+
+**Verification.** `mwcruntest areaexit` (new) on the Pi: heap and mmap areas in use by three aux threads. It ends in five ways, each with the thread stacks in the mmap area and without:
+- returning from `main`;
+- `exit` and `_exit` on an aux thread;
+- `pthread_exit` on the main thread;
+- `abort` on an aux thread.
+
+Results:
+- **rc63:** with the stacks in the mmap area, the exit faulted (code 139) and left its heap and mmap areas (about 250 MB).
+- **rc64:** all ten runs leave none ("areas" lists only the next run's own heap). The trace shows 20 mmap areas removed and the heap freed each time, never "again". Free memory is the same before and after.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

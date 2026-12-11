@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.13-rc64 (2026-12-11, pre-release, tag v5.0.3.13-rc64)
+
+5.0.3.13-rc63 plus P106. libtool `-version-info` 20:0:15 (unchanged). Tested on the owner's Pi 4 with MWC 0.46.
+
+- **Fixed: a program's heap and mmap dynamic areas left behind after it ended,** when the exit ran on a thread whose stack is in the mmap area: OpenJDK's opt-in stacks, and the web tree's thread stacks (Strada: about 1 GB after two sessions) (P106).
+
 ## 5.0.3.13-rc63 (2026-12-11, pre-release, tag v5.0.3.13-rc63)
 
 5.0.3.13-rc62 plus P102–P105. libtool `-version-info` 20:0:15 (unchanged). Tested on the owner's Pi 4 with MWC 0.46.
