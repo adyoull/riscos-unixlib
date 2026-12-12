@@ -5200,6 +5200,10 @@ main (int argc, char **argv)
 	  printf ("suspend: MWC level %u: %d\n", mwc ? __ul_mwc.level : 0, e);
 	  if (mwc)
 	    CHECK (e == ENOTSUP, "before level 6: ENOTSUP (%d)", e);
+	  /* Without MWC a thread on this core can be suspended: let it go
+	     again, or the join below deadlocks (no runnable threads).  */
+	  if (e == 0)
+	    pthread_resume_thread (t[0]);
 	  sus_stop = 1;
 	  pthread_join (t[0], NULL);
 	  printf ("%d checks, %d wrong\n%s\n", checks, fails, fails ? "FAIL" : "PASS");
