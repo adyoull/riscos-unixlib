@@ -3391,6 +3391,31 @@ After such a run, no later program on the Pi could reserve 64 MB until a reboot.
 - `mwcruntest bigmap` (new): 3800, 2900 and 2048 MB are refused with ENOMEM in under 5 µs, with no new area. 64 MB `PROT_NONE` still reserves.
 - OpenJDK's `bigmap` reproducer, built with this library: every probe of 2 GB and more fails at once, "allocatable: 2047 MB". `bigmap check` (64 MB) then succeeds.
 
+### P117. pread and pwrite remember the position instead of setting it back (`unix/dev.c`) - commit `4251c67`
+
+**Problem (OpenJDK, 12 Dec).** Java's font test took 38.2 s on worker cores against 11.1 s on core 0. MWCInfo showed 18,139 `OS_Args` calls, which waited 26.9 s for core 0 to do 3 ms of work. Each `pread` was four SWIs:
+1. `OS_Args` GetFilePtr;
+2. `OS_Args` GetExtent;
+3. `OS_GBPB 3`;
+4. `OS_Args` SetFilePtr, to put the pointer back.
+
+From a worker, each of these is a round trip to core 0.
+
+**Change.** The descriptor's position goes into the table of remembered positions instead of being set back. That table is already used for a position past the end (W28): it is set as the file pointer by the next read, write or exec, and lseek and the next pread read it with no SWI. A run of preads is two SWIs each (GetExtent and `OS_GBPB 3`). `pwrite` is the same, with one SWI each.
+- A handle that stays open after close (one from the OS, such as a redirection's) gets the position back as its pointer at close, as before.
+- The extent check stays, so a read past the end never reaches the filing system.
+
+**Verification (Pi, MWC 0.46c).** `mwcruntest preadmix` (new) checks that the position other calls see doesn't change: read and lseek after preads, a dup's position, write after pwrite, end of file, and past the end with the gap of zeros. It then times 2,000 preads of 512 bytes on a worker.
+
+| Build | `OS_Args` calls (MWCInfo) | Time |
+|---|---|---|
+| 5.0.3.14-rc1 | 6,000 | 670 µs a pread |
+| This change | 2,001 | 629 µs a pread |
+
+- The `OS_Args` waits fall from 0.94 s to 0.07 s.
+- On a quiet machine `OS_GBPB` dominates. On a busy core 0, where OpenJDK's `OS_Args` waited 15–20 ms each, the saving is the waits.
+- `preadtest` passes, and the full regression set is as for 5.0.3.14-rc1.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

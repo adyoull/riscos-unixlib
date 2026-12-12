@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc2 (2026-12-12, pre-release, tag v5.0.3.14-rc2)
+
+5.0.3.14-rc1 plus P117. libtool `-version-info` 21:1:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.46c.
+
+- **`pread` is two SWIs instead of four, and `pwrite` one instead of three, for a run of them.** The file position is remembered and set only when something needs it, instead of being read and put back around every call. On a thread on another core each SWI waits for core 0. 2,000 preads used to need 6,000 `OS_Args` calls and now need 2,001 (OpenJDK's font scan: `OS_Args` waited 26.9 s) (P117).
+
 ## 5.0.3.14-rc1 (2026-12-11, pre-release, tag v5.0.3.14-rc1)
 
 5.0.3.13 plus P115, P116. libtool `-version-info` 21:1:16. Tested on the owner's Pi 4 with MWC 0.46c.
