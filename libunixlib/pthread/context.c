@@ -77,7 +77,16 @@ __pthread_cleanup_idle (pthread_t node)
 #if __UNIXLIB_CHUNKED_STACK
       __free_stack_chain (node->stack);
 #else
-      _swix(ARMEABISupport_StackOp, _INR(0,1), ARMEABISUPPORT_STACKOP_FREE, node->stack);
+      /* 2026 (P119): not the main thread's stack (its node has the main
+	 stack's handle, pthinit.c __get_main_stack): SharedUnixLibrary
+	 frees that one at the program's exit (PROC_STACK).  A program
+	 whose main thread called pthread_exit had it freed here first, and
+	 the exit freed it again: an abort in ARMEABISupport at the end
+	 (mwcruntest exitmain without MWC, 12 Dec).  It stays until the
+	 exit, as the main stack always did.  */
+      struct __sul_process *sp = gbl->sulproc;
+      if (sp == NULL || (void *) node->stack != sp->stack_handle)
+	_swix(ARMEABISupport_StackOp, _INR(0,1), ARMEABISUPPORT_STACKOP_FREE, node->stack);
 #endif
       node->stack = NULL;
     }
