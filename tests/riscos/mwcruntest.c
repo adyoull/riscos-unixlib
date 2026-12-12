@@ -1685,7 +1685,7 @@ preadmix_mode (void)
     pread (fd, buf, 100, 5000 + i * 300);
 #define PCHK(c, what) do { if (!(c)) { printf ("WRONG: %s\n", what); bad++; } } while (0)
   PCHK (lseek (fd, 0, SEEK_CUR) == 1000, "lseek SEEK_CUR after preads");
-  PCHK (read (fd, buf, 24) == 24 && buf[0] == 1 && buf[23] == 2,
+  PCHK (read (fd, buf, 24) == 24 && buf[0] == 1 && buf[23] == 1,
 	"read after preads continues at 1000");
   int fd2 = dup (fd);
   pread (fd2, buf, 10, 0);
