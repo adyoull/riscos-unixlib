@@ -3442,6 +3442,21 @@ From a worker, each of these is a round trip to core 0.
 - **Not this change:** `Clock`'s "reads between OS_ReadMonotonicTime's" check fails with MWC 0.47b (27–38 of 100,000 reads late). The 5.0.3.14-rc2 `clocktest` fails the same way, and it passed with MWC 0.46/0.47a, so the cause is MWC 0.47b. Reported to Multicore.
 - A test fix found on the way: `mwcruntest suspend` without MWC suspended a core-0 thread and never resumed it, so its join deadlocked.
 
+### P120. Core 0's counter clock agrees with OS_ReadMonotonicTime near a centisecond (`time/clk_gettime.c`) - commit `c42fa78`
+
+**Problem.** `clocktest` check 5 with MWC 0.47b: 27–38 of 100,000 `clock_gettime (CLOCK_MONOTONIC)` reads on core 0 were "late", a few microseconds into a centisecond that OS_ReadMonotonicTime, read just after, hadn't reached. The rc2 `clocktest` did the same, and it passed with MWC 0.46/0.47a, so the timing had changed, not UnixLib. 30 in 100,000 is a lead of about 3 us.
+- **Cause:** since P72, core 0 reads MWC's counter (CNTVCT) directly, from an anchor taken once. The anchor's time is read just after its counter value, so it is a moment late. The OS's centisecond also goes up only when core 0 takes the tick interrupt, some microseconds after the timer reloads. ARMv7/v8 can take a pending interrupt lazily: an ISB, a SWI or another exception makes it happen (ROOL forum, "HAL timer issues", Jeffrey Lee, Dec 2026). ROOL's proposed nanosecond timer also says OS_ReadMonotonicTime64 and OS_ReadMonotonicTime aren't guaranteed to always agree. So a counter-only clock can't promise the OS's centisecond at a boundary.
+
+**Change.**
+- **Away from a centisecond:** if the counter's time is more than 250 us (`C0_BAND`) from one, it is used as before, with no SWI. That is about 95% of reads.
+- **Near one:** the counter is read, then OS_ReadMonotonicTime (whose SWI takes any pending tick interrupt first), and the time is clamped into that centisecond. A time that only goes up, clamped into a centisecond that only goes up, still only goes up.
+- **If they disagree by more than 2 ms (`C0_LIMIT`):** core 0 goes back to the HAL way (T8). The last time given is first raised to the counter's time, so the clock can't go back.
+- **Unchanged:** aux threads, the anchor itself, and everything without MWC.
+
+**Verification (Pi 4, MWC 0.47b).**
+- **`clocktest`:** 6 runs, check 5 "0 early, 0 late" each time; reads still cost 0.15–0.20 us.
+- **The rest of the set:** the core-0 set (LockKeys … ITimer), MWCRun, MWCModes, MWCStack, MWCAsk, UpCall6, ExitJoin, the fork and Stage2 sets, 19 mwcruntest modes, `core0fromaux` and `exitmain` ×3 behaved as in rc3.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

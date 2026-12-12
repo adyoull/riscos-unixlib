@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc4 (2026-12-12, pre-release, tag v5.0.3.14-rc4)
+
+5.0.3.14-rc3 plus P120. libtool `-version-info` 21:1:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.47b.
+
+- **Fixed: `clock_gettime (CLOCK_MONOTONIC)` on core 0 with MWC could be a few microseconds into a centisecond OS_ReadMonotonicTime hadn't reached yet** (`Clock` failed with MWC 0.47b, about 30 reads in 100,000). Near a centisecond, the time is now kept within OS_ReadMonotonicTime's; elsewhere reads are as cheap as before (P120).
+
 ## 5.0.3.14-rc3 (2026-12-12, pre-release, tag v5.0.3.14-rc3)
 
 5.0.3.14-rc2 plus P118, P119. libtool `-version-info` 21:1:16 (unchanged). Tested on the owner's Pi 4, with and without MWC (0.47b). `Clock`'s check against OS_ReadMonotonicTime fails with MWC 0.47b in rc2 too, so the cause is MWC 0.47b, not this release.
