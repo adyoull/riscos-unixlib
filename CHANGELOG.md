@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc3 (2026-12-12, pre-release, tag v5.0.3.14-rc3)
+
+5.0.3.14-rc2 plus P118, P119. libtool `-version-info` 21:1:16 (unchanged). Tested on the owner's Pi 4, with and without MWC (0.47b). `Clock`'s check against OS_ReadMonotonicTime fails with MWC 0.47b in rc2 too, so the cause is MWC 0.47b, not this release.
+
+- **Fixed: a program whose main thread called `pthread_exit` crashed at its exit without MWC** ("Application may have gone wrong", an abort in ARMEABISupport). The main thread's stack was freed twice (P119).
+- **`UnixLib$MWCTrace` now notes when a thread asking for core 0 is made from a thread on another core,** which makes it a worker thread whatever the attribute says (OpenJDK's Wimp thread) (P118).
+
 ## 5.0.3.14-rc2 (2026-12-12, pre-release, tag v5.0.3.14-rc2)
 
 5.0.3.14-rc1 plus P117. libtool `-version-info` 21:1:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.46c.

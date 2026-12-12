@@ -3416,6 +3416,32 @@ From a worker, each of these is a round trip to core 0.
 - On a quiet machine `OS_GBPB` dominates. On a busy core 0, where OpenJDK's `OS_Args` waited 15–20 ms each, the saving is the waits.
 - `preadtest` passes, and the full regression set is as for 5.0.3.14-rc1.
 
+### P118. `UnixLib$MWCTrace` notes a core-0 thread asked for from an aux thread (`pthread/create.c`, `pthread/mwcrun.c`) - commit `5fe5b75`
+
+**Problem (OpenJDK, 12 Dec).** A thread made by an aux thread is an aux thread, whatever its attribute says. OpenJDK's AWT Wimp thread was made from a Java thread on a worker with `pthread_attr_setmwc_np (&a, 0)`. So it ran on a worker, and its forwarded `Wimp_PollIdle` stalled the program (MWC 0.47b now refuses it). Nothing showed that the attribute had been overruled.
+
+**Change.**
+- `pthread_create` on an aux thread with an attribute asking for core 0 counts it, and remembers the start routine.
+- The next `UnixLib$MWCTrace` line written from core 0 is preceded by `create: core 0 asked from an aux thread: aux (times, fn)`. The trace can't be written from aux threads, so `trace_line` was split out of `__ul_mwc_trace`.
+- Behaviour is unchanged.
+
+**Verification (Pi, MWC 0.47b).** `mwcruntest core0fromaux` (new): an aux thread makes a thread asking for core 0, and it is an aux thread (PASS). The trace reads `create: core 0 asked from an aux thread: aux (times, fn) 00000001 00010D28`, which is the test's `c0a_child`.
+
+### P119. The main thread's stack isn't freed when its node is cleaned up (`pthread/context.c`) - commit `d11f6f1`
+
+**Problem.** `mwcruntest exitmain` without MWC: the main thread calls `pthread_exit`, three threads finish, and the program's exit ends in "Internal error: abort on data transfer" in ARMEABISupport (+&1228), shown as "Application may have gone wrong". 5.0.3.14-rc1 does the same, so it is old.
+- **Cause:** a double free. `__pthread_cleanup_idle` freed the main thread's ARMEABISupport stack, whose handle is in its node from `__get_main_stack`. SharedUnixLibrary then freed the same handle (`PROC_STACK`) at the exit.
+- **Why MWC hid it:** with MWC, the program ends from the idle thread by another path.
+
+**Change.** The stack whose handle is the process's main stack handle (`sulproc->stack_handle`) is left for the exit to free, as the main stack always was. Other threads' stacks are freed as before.
+
+**Verification (Pi).**
+- **Without MWC:** `exitmain` ended cleanly 3 times out of 3, with no error box.
+- **With MWC 0.47b:** also 3 out of 3.
+- **The rest of the set,** with and without MWC: the core-0 sets (LockKeys … ITimer), MWCModes, MWCStack, MWCAsk, UpCall6, ExitJoin, the fork, exit and Stage2 sets, and 19 mwcruntest modes behaved as before.
+- **Not this change:** `Clock`'s "reads between OS_ReadMonotonicTime's" check fails with MWC 0.47b (27–38 of 100,000 reads late). The 5.0.3.14-rc2 `clocktest` fails the same way, and it passed with MWC 0.46/0.47a, so the cause is MWC 0.47b. Reported to Multicore.
+- A test fix found on the way: `mwcruntest suspend` without MWC suspended a core-0 thread and never resumed it, so its join deadlocked.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
