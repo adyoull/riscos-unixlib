@@ -167,6 +167,12 @@ __ul_monotonic_res_ns (void)
    cores give the same time for the same counter value.  Set once, on
    core 0, with the switcher held off.  */
 static int c0_anchored;
+/* (P120) Within this of a centisecond (ns) core 0's counter read is
+   checked against OS_ReadMonotonicTime; if they ever disagree by more
+   than C0_LIMIT, core 0 stops using the counter.  */
+#define C0_BAND 250000u
+#define C0_LIMIT 2000000u
+static int c0_fast_off;
 static uint64_t c0_anchor_cnt, c0_anchor_ns;
 uint64_t __ul_monotonic_ns (void);
 
@@ -211,16 +217,71 @@ monotonic_now (unsigned int *sec_out, unsigned int *nsec_out)
      the anchor from the time the usual way, below.  */
   if (__ul_mwc_core0_counter (&c0_cnt))
     {
-      if (c0_anchored)
+      if (c0_anchored && !c0_fast_off)
 	{
 	  ns = c0_anchor_ns + __ul_mwc_ticks_ns (c0_cnt > c0_anchor_cnt
 						 ? c0_cnt - c0_anchor_cnt : 0);
+	  unsigned int ns_lo = (unsigned int) (ns % 1000000000u);
+	  unsigned int p = ns_lo % 10000000u;
+	  if (p >= C0_BAND && p < 10000000u - C0_BAND)
+	    {
+	      *sec_out = (unsigned int) (ns / 1000000000u);
+	      *nsec_out = ns_lo;
+	      return;
+	    }
+	  /* (P120) Near a centisecond: the counter's time is clamped into
+	     the centisecond OS_ReadMonotonicTime gives now, read after the
+	     counter (a SWI: any pending tick interrupt is taken first, the
+	     ROOL forum's "HAL timer issues", Dec 2026).  Without this a read
+	     could be a few us into the next centisecond before the OS had
+	     taken the tick (the anchor is a moment late, and the tick
+	     interrupt is taken some us after the timer reloads): clocktest
+	     check 5, about 30 reads in 100000 with MWC 0.47b.  Clamping a
+	     time that only goes up into a centisecond that only goes up
+	     still only goes up.  Away from a centisecond (more than
+	     C0_BAND from one) the counter's centisecond is the OS's, so no
+	     SWI is needed there (95% of reads).  */
+	  unsigned int cs;
+	  uint64_t lo, hi, adj = 0;
+	  _swix (OS_ReadMonotonicTime, _OUT(0), &cs);
+	  lo = (uint64_t) cs * 10000000u;
+	  hi = lo + 9999999u;
+	  if (ns < lo)
+	    adj = lo - ns, ns = lo;
+	  else if (ns > hi)
+	    adj = ns - hi, ns = hi;
+	  if (adj > C0_LIMIT)
+	    {
+	      /* The counter and the OS's tick disagree by more than the
+		 band: the counter's centisecond can't be trusted away from
+		 one either.  From now on core 0 uses the HAL way (it can't
+		 go back past anything given: the last time given is made
+		 at least the counter's time).  */
+	      uint64_t c = c0_anchor_ns + __ul_mwc_ticks_ns (c0_cnt > c0_anchor_cnt
+								 ? c0_cnt - c0_anchor_cnt : 0);
+	      HR_LOCK ();
+	      if (!c0_fast_off)
+		{
+		  if (c / 1000000000u > hr_last_sec
+		      || (c / 1000000000u == hr_last_sec
+			  && (unsigned int) (c % 1000000000u) > hr_last_nsec))
+		    {
+		      hr_last_sec = (unsigned int) (c / 1000000000u);
+		      hr_last_nsec = (unsigned int) (c % 1000000000u);
+		    }
+		  c0_fast_off = 1;
+		}
+	      HR_UNLOCK ();
+	      goto hal_way;
+	    }
 	  *sec_out = (unsigned int) (ns / 1000000000u);
 	  *nsec_out = (unsigned int) (ns % 1000000000u);
 	  return;
 	}
-      c0_anchor_now = 1;
+      if (!c0_anchored)
+	c0_anchor_now = 1;
     }
+hal_way:
 #endif
 
   switch (hr_init ())
