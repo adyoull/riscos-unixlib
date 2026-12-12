@@ -6949,7 +6949,7 @@ index dc80526..c19fecb 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..5b4055b 100644
+index 4343190..b5da647 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -2,7 +2,13 @@
@@ -7000,7 +7000,21 @@ index 4343190..5b4055b 100644
        /* Free the memory if it wasn't stack allocated */
        if (!(context & 1))
          free_unlocked (gbl->malloc_state, (void *)context);
-@@ -61,6 +81,11 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -57,10 +77,24 @@ __pthread_cleanup_idle (pthread_t node)
+ #if __UNIXLIB_CHUNKED_STACK
+       __free_stack_chain (node->stack);
+ #else
+-      _swix(ARMEABISupport_StackOp, _INR(0,1), ARMEABISUPPORT_STACKOP_FREE, node->stack);
++      /* 2026 (P119): not the main thread's stack (its node has the main
++	 stack's handle, pthinit.c __get_main_stack): SharedUnixLibrary
++	 frees that one at the program's exit (PROC_STACK).  A program
++	 whose main thread called pthread_exit had it freed here first, and
++	 the exit freed it again: an abort in ARMEABISupport at the end
++	 (mwcruntest exitmain without MWC, 12 Dec).  It stays until the
++	 exit, as the main stack always did.  */
++      struct __sul_process *sp = gbl->sulproc;
++      if (sp == NULL || (void *) node->stack != sp->stack_handle)
++	_swix(ARMEABISupport_StackOp, _INR(0,1), ARMEABISUPPORT_STACKOP_FREE, node->stack);
  #endif
        node->stack = NULL;
      }
@@ -7012,7 +7026,7 @@ index 4343190..5b4055b 100644
  
    /* Free the node if it is detached.  If it is not detached, then we
       cannot do anything until another thread joins with it.  */
-@@ -74,6 +99,163 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -74,6 +108,163 @@ __pthread_cleanup_idle (pthread_t node)
  #endif
  }
  
@@ -7176,7 +7190,7 @@ index 4343190..5b4055b 100644
  /* Round robin scheduler.
     Occurs under a callback from the call_every interrupt.  */
  void
-@@ -89,8 +271,42 @@ __pthread_context_switch (void)
+@@ -89,8 +280,42 @@ __pthread_context_switch (void)
    __pthread_running_thread->thread_errno = errno;
  #endif
  
@@ -7219,7 +7233,7 @@ index 4343190..5b4055b 100644
    /* Loop around the list looking for a thread that is running.  */
    int iter = 0;
    do
-@@ -113,7 +329,9 @@ __pthread_context_switch (void)
+@@ -113,7 +338,9 @@ __pthread_context_switch (void)
        next = __pthread_running_thread->next;
  
        /* Free up any idle threads that are found */
@@ -7230,7 +7244,7 @@ index 4343190..5b4055b 100644
          {
            if (__pthread_thread_list->state == STATE_IDLE)
              {
-@@ -130,16 +348,34 @@ __pthread_context_switch (void)
+@@ -130,16 +357,34 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -7267,7 +7281,7 @@ index 4343190..5b4055b 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +393,9 @@ __pthread_context_switch (void)
+@@ -157,6 +402,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -7277,7 +7291,7 @@ index 4343190..5b4055b 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,7 +404,14 @@ __pthread_context_switch (void)
+@@ -165,7 +413,14 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -7294,7 +7308,7 @@ index 4343190..5b4055b 100644
  #if ! __UNIXLIB_ERRNO_THREADED
    /* For a thread-based 'errno' we don't need this.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
-index 1315ba7..cde9682 100644
+index 1315ba7..6f8db99 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 @@ -12,12 +12,24 @@
@@ -7376,7 +7390,7 @@ index 1315ba7..cde9682 100644
  int
  pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
  		void * (*start_routine) (void *), void *arg)
-@@ -52,6 +111,46 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -52,6 +111,60 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
    if (! gbl->pthread_system_running)
      gbl->pthread_system_running = 1;
  
@@ -7387,7 +7401,21 @@ index 1315ba7..cde9682 100644
 +     is made instead.  */
 +  int mwc;
 +  if (__ul_mwc_on && __ul_mwc_thread () != NULL)
-+    return create_aux (threadin, attr, start_routine, arg);
++    {
++      /* 2026 (P118, from OpenJDK, 12 Dec): an attribute asking for core 0
++	 (pthread_attr_setmwc_np (attr, 0)) can't be honoured from here:
++	 say so in UnixLib$MWCTrace (OpenJDK's Wimp thread, made from a
++	 worker, ran as one and stalled in a forwarded Wimp_PollIdle).
++	 What happens is unchanged.  */
++      if (attr != NULL && __PTHREAD_ATTR_NO_MWC (attr->detachstate))
++	{
++	  extern volatile unsigned int __ul_mwc_core0_from_aux;
++	  extern unsigned int __ul_mwc_core0_from_aux_fn;
++	  __ul_mwc_core0_from_aux_fn = (unsigned int) start_routine;
++	  __atomic_fetch_add (&__ul_mwc_core0_from_aux, 1, __ATOMIC_RELEASE);
++	}
++      return create_aux (threadin, attr, start_routine, arg);
++    }
 +  mwc = __pthread_mwc_wanted (attr) && !__ul_mwc_parked ();
 +  if (mwc && __ul_mwc_activate ())
 +    {
@@ -7423,7 +7451,7 @@ index 1315ba7..cde9682 100644
    __pthread_disable_ints ();
  
  #ifdef PTHREAD_DEBUG
-@@ -73,9 +172,28 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -73,9 +186,28 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
    thread->stack_size = attr ? attr->stacksize : PTHREAD_DEFAULT_MAX_STACK_SIZE;
  #endif
  
@@ -7453,7 +7481,7 @@ index 1315ba7..cde9682 100644
      {
  #if __UNIXLIB_CHUNKED_STACK
        if (thread->stack != NULL)
-@@ -83,6 +201,9 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -83,6 +215,9 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
  #else
        if (thread->stack != 0)
  	_swix(ARMEABISupport_StackOp, _INR(0,1), ARMEABISUPPORT_STACKOP_FREE, thread->stack);
@@ -7463,7 +7491,7 @@ index 1315ba7..cde9682 100644
  #endif
  
        if (thread->saved_context != NULL)
-@@ -98,7 +219,7 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -98,7 +233,7 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
      }
  
    if (attr != NULL)
@@ -7472,7 +7500,7 @@ index 1315ba7..cde9682 100644
  
    __pthread_init_save_area (thread->saved_context);
  
-@@ -117,10 +238,25 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -117,10 +252,25 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
    thread->saved_context->r[13] = (int)((char *)thread->stack
  				       + thread->stack_size);
  #else
@@ -8383,10 +8411,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..39ef66c
+index 0000000..6252be6
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2451 @@
+@@ -0,0 +1,2477 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -8520,8 +8548,34 @@ index 0000000..39ef66c
 +#define trace __ul_mwc_trace
 +void __ul_mwc_trace (const char *what, unsigned int a, unsigned int b);
 +
++/* 2026 (P118, from OpenJDK, 12 Dec): pthread_create on an aux thread
++   with an attribute asking for core 0 (pthread_attr_setmwc_np (attr, 0))
++   makes an aux thread all the same; counted here, and noted in the trace
++   from core 0.  */
++volatile unsigned int __ul_mwc_core0_from_aux;
++unsigned int __ul_mwc_core0_from_aux_fn;
++
++static void trace_line (const char *, unsigned int, unsigned int);
++
 +void
 +__ul_mwc_trace (const char *what, unsigned int a, unsigned int b)
++{
++  /* (P118) Notes made on aux threads (which can't write the trace),
++     written by the next core-0 line.  */
++  if (__ul_mwc_thread () == NULL
++      && __atomic_load_n (&__ul_mwc_core0_from_aux, __ATOMIC_ACQUIRE))
++    {
++      unsigned int n = __atomic_exchange_n (&__ul_mwc_core0_from_aux, 0,
++					    __ATOMIC_ACQ_REL);
++      if (n)
++	trace_line ("create: core 0 asked from an aux thread: aux (times, fn)",
++		    n, __ul_mwc_core0_from_aux_fn);
++    }
++  trace_line (what, a, b);
++}
++
++static void
++trace_line (const char *what, unsigned int a, unsigned int b)
 +{
 +  if (trace_state == 0)
 +    {
