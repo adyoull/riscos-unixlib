@@ -1728,6 +1728,47 @@ preadmix_mode (void)
   return bad;
 }
 
+/* 2026 (P118): an aux thread making a thread with an attribute asking
+   for core 0: it is an aux thread all the same (as before), and with
+   UnixLib$MWCTrace set the trace says so.  */
+extern int __ul_mwc_aux_self (void);
+static void *
+c0a_child (void *arg)
+{
+  (void) arg;
+  return __ul_mwc_aux_self () ? (void *) 1 : (void *) 2;
+}
+
+static void *
+c0a_parent (void *arg)
+{
+  (void) arg;
+  pthread_attr_t a;
+  pthread_attr_init (&a);
+  pthread_attr_setmwc_np (&a, 0);
+  pthread_t t;
+  void *r = NULL;
+  if (pthread_create (&t, &a, c0a_child, NULL) != 0)
+    return (void *) 3;
+  pthread_join (t, &r);
+  return r;
+}
+
+static int
+core0fromaux_mode (void)
+{
+  pthread_t t;
+  void *r = NULL;
+  make (&t, c0a_parent, NULL);
+  pthread_join (t, &r);
+  printf ("core0fromaux: the child of an aux thread asking for core 0 is %s"
+	  " (c0a_child at %p)\n", r == (void *) 1 ? "an aux thread"
+	  : r == (void *) 2 ? "a core-0 thread" : "not made", (void *) c0a_child);
+  int bad = r != (void *) 1;
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 static int
 mapahead_mode (void)
 {
@@ -4860,6 +4901,8 @@ main (int argc, char **argv)
     return bigmap_mode ();
   if (strcmp (mode, "preadmix") == 0)
     return preadmix_mode ();
+  if (strcmp (mode, "core0fromaux") == 0)
+    return core0fromaux_mode ();
   if (strcmp (mode, "closedown") == 0)
     return closedown_mode ();
   if (strcmp (mode, "pmpmt") == 0)
