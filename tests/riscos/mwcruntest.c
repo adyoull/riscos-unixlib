@@ -1637,6 +1637,97 @@ closedown_mode (void)
   return bad;
 }
 
+/* 2026 (P117): pread and pwrite leave the position remembered, not set
+   back at once.  The position other calls see must be unchanged:
+   read after preads, lseek SEEK_CUR, a dup's position, write after
+   pwrite, the end of file, a position past the end.  Then 2,000 preads
+   of 512 bytes on another core, timed (each SWI there waits for core 0).  */
+static int pr_fd;
+static long long pr_us;
+
+static void *
+pr_worker (void *arg)
+{
+  (void) arg;
+  char buf[512];
+  long bad = 0;
+  long long t0 = now_ns ();
+  for (int i = 0; i < 2000; i++)
+    {
+      off_t off = (off_t) ((i * 7919) % 120) * 512;
+      if (pread (pr_fd, buf, 512, off) != 512
+	  || buf[0] != (char) (off / 512) || buf[511] != (char) (off / 512))
+	bad++;
+    }
+  pr_us = (now_ns () - t0) / 1000;
+  return (void *) bad;
+}
+
+static int
+preadmix_mode (void)
+{
+  int bad = 0;
+  const char *name = "<Wimp$ScrapDir>.ULPreadMix";
+  int fd = open (name, O_RDWR | O_CREAT | O_TRUNC, 0644);
+  if (fd < 0)
+    {
+      printf ("WRONG: can't open %s\nFAIL\n", name);
+      return 1;
+    }
+  char blk[512], buf[512];
+  for (int i = 0; i < 128; i++)
+    {
+      memset (blk, i, sizeof blk);
+      write (fd, blk, sizeof blk);
+    }
+  lseek (fd, 1000, SEEK_SET);
+  for (int i = 0; i < 50; i++)
+    pread (fd, buf, 100, 5000 + i * 300);
+#define PCHK(c, what) do { if (!(c)) { printf ("WRONG: %s\n", what); bad++; } } while (0)
+  PCHK (lseek (fd, 0, SEEK_CUR) == 1000, "lseek SEEK_CUR after preads");
+  PCHK (read (fd, buf, 24) == 24 && buf[0] == 1 && buf[23] == 2,
+	"read after preads continues at 1000");
+  int fd2 = dup (fd);
+  pread (fd2, buf, 10, 0);
+  PCHK (lseek (fd2, 0, SEEK_CUR) == 1024, "a dup's position after its pread");
+  PCHK (pwrite (fd, "ABCD", 4, 64) == 4, "pwrite");
+  PCHK (write (fd, "WXYZ", 4) == 4, "write after pwrite");
+  PCHK (pread (fd, buf, 4, 1024) == 4 && memcmp (buf, "WXYZ", 4) == 0,
+	"write went to the position (1024)");
+  PCHK (pread (fd, buf, 4, 64) == 4 && memcmp (buf, "ABCD", 4) == 0,
+	"pwrite went to 64");
+  lseek (fd, 0, SEEK_END);
+  pread (fd, buf, 10, 0);
+  PCHK (read (fd, buf, 10) == 0, "read at the end after a pread: end of file");
+  lseek (fd, 70000, SEEK_SET);
+  pread (fd, buf, 10, 100);
+  PCHK (read (fd, buf, 10) == 0, "read past the end after a pread: end of file");
+  PCHK (write (fd, "Q", 1) == 1, "write past the end after a pread");
+  PCHK (pread (fd, buf, 1, 70000) == 1 && buf[0] == 'Q', "it went to 70000");
+  PCHK (pread (fd, buf, 1, 66000) == 1 && buf[0] == 0, "the gap is zeros");
+  close (fd2);
+  /* Timing on another core.  */
+  lseek (fd, 0, SEEK_SET);
+  for (int i = 0; i < 128; i++)
+    {
+      memset (blk, i, sizeof blk);
+      write (fd, blk, sizeof blk);
+    }
+  pr_fd = fd;
+  pthread_t t;
+  void *res;
+  make (&t, pr_worker, NULL);
+  pthread_join (t, &res);
+  printf ("preadmix: 2000 preads of 512 bytes on another core: %lld us"
+	  " (%lld us each); %ld wrong\n", pr_us, pr_us / 2000, (long) res);
+  if (res != NULL)
+    bad++;
+  close (fd);
+  remove (name);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 static int
 mapahead_mode (void)
 {
@@ -4767,6 +4858,8 @@ main (int argc, char **argv)
     return mapexec_mode ();
   if (strcmp (mode, "bigmap") == 0)
     return bigmap_mode ();
+  if (strcmp (mode, "preadmix") == 0)
+    return preadmix_mode ();
   if (strcmp (mode, "closedown") == 0)
     return closedown_mode ();
   if (strcmp (mode, "pmpmt") == 0)
