@@ -190,8 +190,11 @@ __ul_exception_from_error (unsigned int errnum)
   /* The dump's pc is 8 past the instruction for a data abort and for a
      prefetch abort (checked on a Pi 4: a data abort's error says "at"
      pc - 8, and a jump into a PROT_NONE page gave the page + 8), and 4
-     past an undefined instruction.  */
-  exc_regs[15] = d[15] - (kind == 0 ? 4 : 8);
+     past an undefined instruction in ARM code.  (P121) In Thumb code
+     the CPU gives an undefined instruction's address + 2, whether it is
+     a 16-bit or a 32-bit one, as the handler path above already allows
+     for (P87); this path took 4 off, 2 bytes before the instruction.  */
+  exc_regs[15] = d[15] - (kind == 0 ? ((exc_regs[16] & 0x20) ? 2 : 4) : 8);
   exc_addr = exc_regs[15];
   if (kind == 2 && !(exc_regs[16] & 0x20)
       && __valid_address ((void *) exc_regs[15], (void *) (exc_regs[15] + 4)))

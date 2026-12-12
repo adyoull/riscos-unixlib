@@ -1,0 +1,5 @@
+| illpctest: a SIGILL handler gets the undefined instruction's own
+| address as arm_pc, in ARM and in Thumb code (P121). Prints PASSED.
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 8000K
+Run <UST$Dir>.illpctest
