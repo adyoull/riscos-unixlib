@@ -13463,7 +13463,7 @@ index 2109ed1..5756172 100644
  @ The fp at the time when __h_cback_common is executed.  This value
  @ will be used during write_backtrace() to know when we can dump the CPSR
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/post.c b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
-index cb0fc62..39f6c51 100644
+index cb0fc62..bbf8241 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 @@ -18,6 +18,9 @@
@@ -13494,7 +13494,7 @@ index cb0fc62..39f6c51 100644
  };
  #endif
  
-@@ -55,6 +60,197 @@ __signal_have_saved_regs (int signo)
+@@ -55,6 +60,200 @@ __signal_have_saved_regs (int signo)
    return signo == SIGSEGV || signo == SIGBUS || signo == SIGILL;
  }
  
@@ -13628,8 +13628,11 @@ index cb0fc62..39f6c51 100644
 +  /* The dump's pc is 8 past the instruction for a data abort and for a
 +     prefetch abort (checked on a Pi 4: a data abort's error says "at"
 +     pc - 8, and a jump into a PROT_NONE page gave the page + 8), and 4
-+     past an undefined instruction.  */
-+  exc_regs[15] = d[15] - (kind == 0 ? 4 : 8);
++     past an undefined instruction in ARM code.  (P121) In Thumb code
++     the CPU gives an undefined instruction's address + 2, whether it is
++     a 16-bit or a 32-bit one, as the handler path above already allows
++     for (P87); this path took 4 off, 2 bytes before the instruction.  */
++  exc_regs[15] = d[15] - (kind == 0 ? ((exc_regs[16] & 0x20) ? 2 : 4) : 8);
 +  exc_addr = exc_regs[15];
 +  if (kind == 2 && !(exc_regs[16] & 0x20)
 +      && __valid_address ((void *) exc_regs[15], (void *) (exc_regs[15] + 4)))
@@ -13692,7 +13695,7 @@ index cb0fc62..39f6c51 100644
  /* Given an address to the approximate start of a function, try
     to obtain an embedded function name.  */
  static const char *
-@@ -111,7 +307,7 @@ extract_name (const unsigned int *pc,
+@@ -111,7 +310,7 @@ extract_name (const unsigned int *pc,
     Return 0 on sucess, 1 on fail.  */
  static int
  sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
@@ -13701,7 +13704,7 @@ index cb0fc62..39f6c51 100644
  {
    struct ul_memory *mem = &__ul_memory;
  
-@@ -122,21 +318,17 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
+@@ -122,21 +321,17 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
    /* Perform an address validation on the user supplied handler address.
       We select a reasonable range of 16 instructions.  */
  
@@ -13732,7 +13735,7 @@ index cb0fc62..39f6c51 100644
      {
  #ifdef DEBUG
        debug_printf ("-- sigsetup: handler %08x points to an invalid address\n",
-@@ -180,7 +372,7 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
+@@ -180,7 +375,7 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
        debug_printf ("-- sigsetup: will execute signal off a normal stack\n");
  #endif
        /* For one argument signals, the last two arguments will be ignored.  */
@@ -13741,7 +13744,7 @@ index cb0fc62..39f6c51 100644
  #ifdef DEBUG
        debug_printf ("-- sigsetup: signal handler successfully executed\n");
  #endif
-@@ -310,16 +502,16 @@ __write_backtrace_thread (const unsigned int *fp)
+@@ -310,16 +505,16 @@ __write_backtrace_thread (const unsigned int *fp)
        const unsigned int * const lr = (unsigned int *)fp[LR_OFFSET];
        fprintf (stderr, "  (%8x) lr: %8x",
  	       (unsigned int)fp, (unsigned int)lr);
@@ -13762,7 +13765,7 @@ index cb0fc62..39f6c51 100644
  	fputc('\n', stderr);
  #else
        /* Retrieve PC counter.
-@@ -458,6 +650,27 @@ __write_backtrace (int signo)
+@@ -458,6 +653,27 @@ __write_backtrace (int signo)
  	  fprintf(stderr, abort_msg[0], abort_error_code);
        }
    }
@@ -13790,7 +13793,7 @@ index cb0fc62..39f6c51 100644
  #endif
  
  #ifndef __SOFTFP__
-@@ -524,9 +737,16 @@ __write_backtrace (int signo)
+@@ -524,9 +740,16 @@ __write_backtrace (int signo)
  static void __attribute__ ((noreturn))
  __signal_restart (struct sigcontext *ctx)
  {
@@ -13809,7 +13812,7 @@ index cb0fc62..39f6c51 100644
    abort (); /* Never reached.  */
  }
  
-@@ -656,8 +876,10 @@ post_signal:
+@@ -656,8 +879,10 @@ post_signal:
        act = term;
      }
  
@@ -13822,7 +13825,7 @@ index cb0fc62..39f6c51 100644
        || (signo != SIGKILL && __u->stopped))
      {
        sigaddset (&ss->pending, signo);
-@@ -706,11 +928,56 @@ death:
+@@ -706,11 +931,56 @@ death:
  	    __os_swi (Wimp_CommandWindow, regs);
  	  }
  
@@ -13880,7 +13883,7 @@ index cb0fc62..39f6c51 100644
  	if (act == term)
  	  write_termination (signo);
  	else if (act == core)
-@@ -723,7 +990,7 @@ death:
+@@ -723,7 +993,7 @@ death:
  	  }
  
  	/* Die, returning information about how we died.  */
@@ -13889,7 +13892,7 @@ index cb0fc62..39f6c51 100644
  	/* Never reached.  */
  	break;
        }
-@@ -744,29 +1011,77 @@ death:
+@@ -744,29 +1014,77 @@ death:
  	int flags = ss->actions[signo].sa_flags;
  	/* Re-instate the default signal handler.  We do this before executing
  	   the signal handler because a new handler might be setup whilst
@@ -13980,7 +13983,7 @@ index cb0fc62..39f6c51 100644
  	  {
  	    /* We got a fault setting up the stack frame for the handler.
  	       Nothing to do but die.  */
-@@ -782,13 +1097,39 @@ death:
+@@ -782,13 +1100,39 @@ death:
  
  	/* If the signal handler changed the PC of the saved registers, then
  	   restore all registers and pass control to the new location. */
@@ -14024,7 +14027,7 @@ index cb0fc62..39f6c51 100644
  	  }
  	break;
        }
-@@ -827,8 +1168,31 @@ post_pending:
+@@ -827,8 +1171,31 @@ post_pending:
  void
  __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
  {
@@ -14056,7 +14059,7 @@ index cb0fc62..39f6c51 100644
  #ifdef DEBUG
    __os_nl ();
    if (signo == 0)
-@@ -876,6 +1240,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -876,6 +1243,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
        ss->currently_handling = 1;
        post_signal (ss, signo);
      }
@@ -14088,7 +14091,7 @@ index cb0fc62..39f6c51 100644
    else
      {
        /* We could be looping on a segfault.  Something bad may have
-@@ -896,6 +1285,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -896,6 +1288,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
    debug_printf ("-- __ul_raise_signal: returning\n");
  #endif
  
@@ -14099,7 +14102,7 @@ index cb0fc62..39f6c51 100644
    return;
  
  error:
-@@ -903,5 +1296,5 @@ error:
+@@ -903,5 +1299,5 @@ error:
    __os_print (err);
    __os_print ("  Exiting.");
    __os_nl ();
