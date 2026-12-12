@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc5 (2026-12-12, pre-release, tag v5.0.3.14-rc5)
+
+5.0.3.14-rc4 plus P121. libtool `-version-info` 21:1:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.47b.
+
+- **Fixed: for an undefined instruction in Thumb code that RISC OS reports as an error, the pc a SIGILL handler (and the "Fatal signal" report) got was 2 bytes before the instruction** (P121). New test `illpctest`.
+
 ## 5.0.3.14-rc4 (2026-12-12, pre-release, tag v5.0.3.14-rc4)
 
 5.0.3.14-rc3 plus P120. libtool `-version-info` 21:1:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.47b.

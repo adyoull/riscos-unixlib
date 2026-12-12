@@ -3457,6 +3457,18 @@ From a worker, each of these is a round trip to core 0.
 - **`clocktest`:** 6 runs, check 5 "0 early, 0 late" each time; reads still cost 0.15–0.20 us.
 - **The rest of the set:** the core-0 set (LockKeys … ITimer), MWCRun, MWCModes, MWCStack, MWCAsk, UpCall6, ExitJoin, the fork and Stage2 sets, 19 mwcruntest modes, `core0fromaux` and `exitmain` ×3 behaved as in rc3.
 
+### P121. A Thumb undefined instruction's pc, when RISC OS reports it as an error (`signal/post.c`) - commit `120f650`
+
+**Problem.** Found while answering Strada's TaskWindow report. `__ul_exception_from_error`, the path for a hardware exception that RISC OS reports as an error (&80000000), took 4 off the dump's pc for an undefined instruction. That is right for ARM code. In Thumb state the CPU's return address for an undefined instruction is the instruction + 2, whether it is a 16-bit or a 32-bit instruction. So a handler's `arm_pc`, and the "Fatal signal" registers, would be 2 bytes before the instruction. The other path, the environment's undefined-instruction handler, already took 2 off in Thumb state (P87).
+
+**Change.** Take 2 off when the dump's CPSR has the T bit, and 4 otherwise. Prefetch and data aborts (8) are the same in both states and are unchanged.
+
+**Verification (Pi 4, MWC 0.47b).**
+- **New test `illpctest`:** an ARM `udf`, a Thumb 16-bit `udf` and a Thumb 32-bit `udf.w`, each with a SA_SIGINFO handler that checks `arm_pc` and carries on after the instruction. All three gave the instruction's own address.
+- **The fix itself isn't exercised:** on this Pi the signal came through the handler path. A build without P121 gave the same, right result, and the test can't make RISC OS take the error path. The handler path's Thumb rule, which P121 copies, is confirmed by the test.
+- **The rest of the set:** faulttest, the core-0 set (Clock included), the fork, Stage2 and exitmain sets, 19 mwcruntest modes, `core0fromaux`, and the MWC set (whose `fault` mode raised its usual box) behaved as in rc4.
+- **One unexplained hang:** the first version of the test (all cases in one run, no guard) froze the desktop once, and the owner restarted the Pi. Since then the test runs one case per argument, with unbuffered output, a guard against more than 10 signals, and nops before each Thumb `udf`. That version, and the full run, passed.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
