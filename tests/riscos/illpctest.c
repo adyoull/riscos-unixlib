@@ -8,11 +8,17 @@
      1. ARM udf (4 bytes)
      2. Thumb 16-bit udf (2 bytes)
      3. Thumb 32-bit udf.w (4 bytes)
-   "PASSED" at the end if all three were right.  */
+   "PASSED" at the end if all three were right.  An argument (arm, t16,
+   t32) runs just that case.  Output is unbuffered; more than 10 signals
+   ends the program (rc 3) instead of looping.  Each Thumb udf has nops
+   before it, so a restart 2 bytes early (VFPSupport's Thumb bug) runs a
+   nop, not the end of the function before.  */
 
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <ucontext.h>
 
 static volatile unsigned long want_pc, skip;
@@ -32,7 +38,8 @@ ill_arm (void)
 static void __attribute__ ((noinline, target ("thumb")))
 ill_t16 (void)
 {
-  __asm__ volatile (".global ill_t16_insn\n"
+  __asm__ volatile ("nop\n\tnop\n\t"
+		    ".global ill_t16_insn\n"
 		    ".thumb_func\n"
 		    "ill_t16_insn:\n\t"
 		    ".short 0xde00\n\t"		/* udf #0 */
@@ -42,7 +49,8 @@ ill_t16 (void)
 static void __attribute__ ((noinline, target ("thumb")))
 ill_t32 (void)
 {
-  __asm__ volatile (".global ill_t32_insn\n"
+  __asm__ volatile ("nop\n\tnop\n\t"
+		    ".global ill_t32_insn\n"
 		    ".thumb_func\n"
 		    "ill_t32_insn:\n\t"
 		    ".short 0xf7f0, 0xa000\n\t"	/* udf.w #0 */
@@ -53,7 +61,12 @@ static void
 handler (int sig, siginfo_t *si, void *ctx)
 {
   struct sigcontext *uc = ctx;
-  count++;
+  if (++count > 10)
+    {
+      printf ("  LOOP: more than 10 signals (last pc %lx), giving up\n",
+	      uc->arm_pc);
+      _exit (3);
+    }
   if (sig != SIGILL || uc->arm_pc != want_pc)
     {
       bad++;
@@ -82,8 +95,10 @@ one (const char *what, void (*fn) (void), const char *insn, unsigned long len)
 }
 
 int
-main (void)
+main (int argc, char **argv)
 {
+  const char *only = argc > 1 ? argv[1] : NULL;
+  setvbuf (stdout, NULL, _IONBF, 0);
   struct sigaction sa;
   memset (&sa, 0, sizeof (sa));
   sa.sa_sigaction = handler;
@@ -91,9 +106,12 @@ main (void)
   sigemptyset (&sa.sa_mask);
   sigaction (SIGILL, &sa, NULL);
 
-  one ("ARM udf", ill_arm, ill_arm_insn, 4);
-  one ("Thumb udf (16-bit)", ill_t16, ill_t16_insn, 2);
-  one ("Thumb udf.w (32-bit)", ill_t32, ill_t32_insn, 4);
+  if (!only || !strcmp (only, "arm"))
+    one ("ARM udf", ill_arm, ill_arm_insn, 4);
+  if (!only || !strcmp (only, "t16"))
+    one ("Thumb udf (16-bit)", ill_t16, ill_t16_insn, 2);
+  if (!only || !strcmp (only, "t32"))
+    one ("Thumb udf.w (32-bit)", ill_t32, ill_t32_insn, 4);
 
   if (bad)
     {
