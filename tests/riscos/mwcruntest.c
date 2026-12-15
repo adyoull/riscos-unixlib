@@ -1728,6 +1728,152 @@ preadmix_mode (void)
   return bad;
 }
 
+/* 2026 (P122): on another core, lseek only remembers the position and
+   read reads at it (OS_GBPB 3), and a read into memory UnixLib knows
+   isn't a stack (an anonymous mmap, the heap) doesn't ask ARMEABISupport
+   (Multicore, 15 Dec: four SWIs to core 0 per lseek + read, now one).
+   The positions every other call sees must be as before: checked on the
+   aux thread, with a read-only and a read/write descriptor, then
+   lseek + read of 4 KB at scattered places for 2 s, into an anonymous
+   mmap and into a stack buffer, every byte checked.  */
+#define LR_SZ (256 * 1024)
+static const char *lr_name = "<Wimp$ScrapDir>.ULLseekRead";
+static long lr_reads_map, lr_reads_stack;
+
+static unsigned char
+lr_byte (unsigned pos)
+{
+  return (unsigned char) (pos * 13 + (pos >> 9));
+}
+
+static void *
+lr_worker (void *arg)
+{
+  (void) arg;
+  long bad = 0;
+  char b[64];
+#define LCHK(c, what) do { if (!(c)) { printf ("WRONG: %s\n", what); bad++; } } while (0)
+  /* Read-only.  */
+  int fd = open (lr_name, O_RDONLY);
+  LCHK (fd >= 0, "open read-only");
+  LCHK (lseek (fd, 1000, SEEK_SET) == 1000, "lseek 1000");
+  LCHK (lseek (fd, 0, SEEK_CUR) == 1000, "SEEK_CUR after lseek");
+  LCHK (read (fd, b, 10) == 10 && (unsigned char) b[0] == lr_byte (1000)
+	&& (unsigned char) b[9] == lr_byte (1009), "read at 1000");
+  LCHK (read (fd, b, 10) == 10 && (unsigned char) b[0] == lr_byte (1010),
+	"next read continues at 1010");
+  LCHK (lseek (fd, 0, SEEK_CUR) == 1020, "SEEK_CUR after reads");
+  LCHK (lseek (fd, 5, SEEK_CUR) == 1025, "SEEK_CUR +5");
+  LCHK (read (fd, b, 1) == 1 && (unsigned char) b[0] == lr_byte (1025),
+	"read after SEEK_CUR");
+  LCHK (lseek (fd, -10, SEEK_END) == LR_SZ - 10, "SEEK_END - 10");
+  LCHK (read (fd, b, 64) == 10 && (unsigned char) b[0] == lr_byte (LR_SZ - 10),
+	"short read at the end");
+  LCHK (read (fd, b, 64) == 0, "then end of file");
+  LCHK (lseek (fd, LR_SZ + 5000, SEEK_SET) == LR_SZ + 5000, "lseek past the end");
+  LCHK (read (fd, b, 10) == 0, "read past the end: end of file");
+  LCHK (lseek (fd, 0, SEEK_CUR) == LR_SZ + 5000, "still past the end");
+  LCHK (lseek (fd, LR_SZ, SEEK_SET) == LR_SZ && read (fd, b, 10) == 0,
+	"read at the end: end of file");
+  LCHK (lseek (fd, 7, SEEK_SET) == 7 && pread (fd, b, 4, 2000) == 4
+	&& (unsigned char) b[0] == lr_byte (2000), "pread after lseek");
+  LCHK (read (fd, b, 2) == 2 && (unsigned char) b[0] == lr_byte (7),
+	"read after pread continues at 7");
+  int fd2 = dup (fd);
+  LCHK (lseek (fd2, 3000, SEEK_SET) == 3000 && lseek (fd, 0, SEEK_CUR) == 3000,
+	"a dup shares the position");
+  close (fd2);
+  close (fd);
+  /* Read/write: past the end is only remembered; a write there fills
+     the gap with zeros.  */
+  fd = open (lr_name, O_RDWR);
+  LCHK (fd >= 0, "open read/write");
+  LCHK (lseek (fd, LR_SZ + 100, SEEK_SET) == LR_SZ + 100 && read (fd, b, 4) == 0,
+	"read/write: read past the end: end of file");
+  struct stat st;
+  LCHK (fstat (fd, &st) == 0 && st.st_size == LR_SZ, "not extended by it");
+  LCHK (lseek (fd, 500, SEEK_SET) == 500 && write (fd, "WXYZ", 4) == 4,
+	"write after lseek");
+  LCHK (lseek (fd, 0, SEEK_CUR) == 504, "position after the write");
+  LCHK (lseek (fd, 498, SEEK_SET) == 498 && read (fd, b, 8) == 8
+	&& memcmp (b + 2, "WXYZ", 4) == 0 && (unsigned char) b[0] == lr_byte (498)
+	&& (unsigned char) b[7] == lr_byte (505), "read back around it");
+  LCHK (lseek (fd, LR_SZ + 100, SEEK_SET) == LR_SZ + 100 && write (fd, "Q", 1) == 1,
+	"write past the end");
+  LCHK (fstat (fd, &st) == 0 && st.st_size == LR_SZ + 101, "extended to it");
+  LCHK (lseek (fd, LR_SZ + 50, SEEK_SET) == LR_SZ + 50 && read (fd, b, 51) == 51
+	&& b[0] == 0 && b[49] == 0 && b[50] == 'Q', "the gap is zeros");
+  LCHK (ftruncate (fd, LR_SZ) == 0, "truncate back");
+  LCHK (lseek (fd, 500, SEEK_SET) == 500, "lseek 500");
+  {
+    char put[4] = { (char) lr_byte (500), (char) lr_byte (501),
+		    (char) lr_byte (502), (char) lr_byte (503) };
+    LCHK (write (fd, put, 4) == 4, "put the bytes back");
+  }
+  close (fd);
+  /* lseek + read for 2 s each, into an anonymous mmap, then a stack
+     buffer.  */
+  fd = open (lr_name, O_RDONLY);
+  unsigned char *map = mmap (0, 4096, PROT_READ | PROT_WRITE,
+			     MAP_PRIVATE | MAP_ANON, -1, 0);
+  unsigned char stk[4096];
+  for (int which = 0; which < 2; which++)
+    {
+      unsigned char *buf = which ? stk : map;
+      long n = 0;
+      unsigned pos = 0;
+      long long t0 = now_ns ();
+      while (now_ns () - t0 < 2000000000LL)
+	{
+	  pos = (pos + 7 * 4096 + 123) % (LR_SZ - 4096);
+	  if (lseek (fd, pos, SEEK_SET) != (off_t) pos
+	      || read (fd, buf, 4096) != 4096)
+	    {
+	      bad++;
+	      continue;
+	    }
+	  for (int i = 0; i < 4096; i += 97)
+	    if (buf[i] != lr_byte (pos + i))
+	      {
+		bad++;
+		break;
+	      }
+	  n++;
+	}
+      if (which)
+	lr_reads_stack = n;
+      else
+	lr_reads_map = n;
+    }
+  munmap (map, 4096);
+  close (fd);
+  return (void *) bad;
+}
+
+static int
+lseekread_mode (void)
+{
+  FILE *f = fopen (lr_name, "wb");
+  if (f == NULL)
+    {
+      printf ("WRONG: can't make %s\nFAIL\n", lr_name);
+      return 1;
+    }
+  for (unsigned i = 0; i < LR_SZ; i++)
+    fputc (lr_byte (i), f);
+  fclose (f);
+  pthread_t t;
+  void *res = (void *) 1;
+  if (make (&t, lr_worker, NULL) == 0)
+    pthread_join (t, &res);
+  remove (lr_name);
+  printf ("lseekread: on another core, lseek + read of 4 KB in 2 s: %ld into"
+	  " an mmap, %ld into a stack buffer; %ld wrong\n", lr_reads_map,
+	  lr_reads_stack, (long) res);
+  printf ("%s\n", res ? "FAIL" : "PASS");
+  return res != NULL;
+}
+
 /* 2026 (P118): an aux thread making a thread with an attribute asking
    for core 0: it is an aux thread all the same (as before), and with
    UnixLib$MWCTrace set the trace says so.  */
@@ -4901,6 +5047,8 @@ main (int argc, char **argv)
     return bigmap_mode ();
   if (strcmp (mode, "preadmix") == 0)
     return preadmix_mode ();
+  if (strcmp (mode, "lseekread") == 0)
+    return lseekread_mode ();
   if (strcmp (mode, "core0fromaux") == 0)
     return core0fromaux_mode ();
   if (strcmp (mode, "closedown") == 0)

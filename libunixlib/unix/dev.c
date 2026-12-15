@@ -22,6 +22,9 @@
 #include <internal/swiparams.h>
 #include <internal/unix.h>
 #include <internal/symlinks.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/identity.h>
+#endif
 
 /* #define DEBUG */
 #ifdef DEBUG
@@ -224,6 +227,19 @@ fs_set_ptr_ (int handle, unsigned long pos, int neg)
 {
   const _kernel_oserror *err;
   __off_t extent;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* (P122) On a thread on another core (MWC) every SWI here is a round
+     trip to core 0, and an lseek made two (GetExtent, SetFilePtr): the
+     position is only remembered, inside the file or past it, and used by
+     the next read (OS_GBPB 3 at it) or write, as a pread's is (P117).
+     Multicore, 15 Dec: filet2's lseek + read sent four SWIs to core 0.
+     On core 0 the pointer is set at once, as before.  */
+  if (!neg && (unsigned) handle < 256 && __ul_mwc_thread () != NULL)
+    {
+      fs_past_end[handle] = (unsigned long long) pos + 1;
+      return NULL;
+    }
+#endif
   if (!neg && (unsigned) handle < 256
       && (err = SWI_OS_Args_GetExtent (handle, &extent)) == NULL
       && pos > (unsigned long) extent)
@@ -567,6 +583,9 @@ __fsclose (struct __unixlib_fd *file_desc)
    that aren't in a stack (heap, dynamic areas) aren't touched at all.
    ARMEABISupport is asked about every buffer: one that is in another
    thread's stack can be anywhere, below this thread's stack pointer too.  */
+#if !defined(__TARGET_SCL__)
+extern int __pmp_mmap_holds (const void *addr, size_t len);
+#endif
 static void
 touch_stack_pages (const void *data, size_t nbyte)
 {
@@ -575,6 +594,23 @@ touch_stack_pages (const void *data, size_t nbyte)
 
   if (nbyte == 0)
     return;
+#if !defined(__TARGET_SCL__)
+  /* (P122) Memory UnixLib knows isn't a stack: the program and its heap
+     in application space, the heap's dynamic area, and UnixLib's own
+     mmap area (anonymous mmaps).  ARMEABISupport's stacks are never in
+     these.  Asking ARMEABISupport is a SWI: on another core, a round trip
+     to core 0 on every read (Multicore, 15 Dec: filet2's buffer is an
+     anonymous mmap).  Anything else is asked about as before.  */
+  {
+    const struct ul_memory *mem = &__ul_memory;
+    unsigned a = (unsigned) lo, e = a + nbyte;
+    if (e > a
+	&& ((a >= mem->robase && e <= mem->rwbreak)
+	    || (mem->dalomem != 0 && a >= mem->dalomem && e <= mem->dabreak)
+	    || __pmp_mmap_holds (lo, nbyte)))
+      return;
+  }
+#endif
   if (_swix (ARMEABISupport_StackOp, _INR(0,1)|_OUT(1),
 	     ARMEABISUPPORT_STACKOP_GET_STACK, lo, &stack) != NULL
       || stack == 0
@@ -615,16 +651,51 @@ __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
     {
       const _kernel_oserror *err;
       unsigned not_read;
-      if (fs_past_end_settle ((int) file_desc->devicehandle->handle, 1, &err))
-	return 0;		/* past the end: end of file */
-      if (err)
-	return __ul_seterr (err, EOPSYS);
+      int handle = (int) file_desc->devicehandle->handle;
 #ifdef __ARM_EABI__
       if (nbyte > 0)
 	touch_stack_pages (data, nbyte);
 #endif
-      if ((err = SWI_OS_GBPB_ReadBytes ((int) file_desc->devicehandle->handle,
-					data, nbyte, &not_read)) != NULL)
+      /* (P122) A remembered position (an lseek on another core, a pread,
+	 one past the end): read at it with OS_GBPB 3, one SWI, instead of
+	 setting the pointer first (with GetExtent, three).  OS_GBPB 3
+	 leaves the pointer after the bytes read; if none were read, the
+	 position stays remembered.  A handle open for writing could be
+	 extended by a pointer past its extent, so there the extent is read
+	 first (two SWIs); a read-only one can't be, and an error there
+	 (a position past the end, say) is left to the usual way below.  */
+      if (nbyte > 0 && (unsigned) handle < 256 && fs_past_end[handle] != 0)
+	{
+	  unsigned long pos = (unsigned long) (fs_past_end[handle] - 1);
+	  /* (Opened here with OPENIN; a handle from the OS, such as a
+	     redirection's, may be open for writing whatever the fd says.)  */
+	  int rdonly = (file_desc->fflag & O_ACCMODE) == O_RDONLY
+		       && !(file_desc->dflag & FILE_HANDLE_FROM_OS);
+	  __off_t extent;
+	  if (!rdonly)
+	    {
+	      if ((err = SWI_OS_Args_GetExtent (handle, &extent)) != NULL)
+		return __ul_seterr (err, EOPSYS);
+	      if (pos >= (unsigned long) extent)
+		return 0;	/* past the end: end of file */
+	    }
+	  if ((err = _swix (OS_GBPB, _INR (0, 4) | _OUT (3), 3, handle, data,
+			    (unsigned) nbyte, (unsigned) pos, &not_read))
+	      == NULL)
+	    {
+	      if (not_read < (unsigned) nbyte)
+		fs_past_end[handle] = 0;	/* the pointer is after them */
+	      return nbyte - not_read;
+	    }
+	  if (!rdonly)
+	    return __ul_seterr (err, EOPSYS);
+	}
+      if (fs_past_end_settle (handle, 1, &err))
+	return 0;		/* past the end: end of file */
+      if (err)
+	return __ul_seterr (err, EOPSYS);
+      if ((err = SWI_OS_GBPB_ReadBytes (handle, data, nbyte, &not_read))
+	  != NULL)
 	return __ul_seterr (err, EOPSYS);
 
       return nbyte - not_read;
