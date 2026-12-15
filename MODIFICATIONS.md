@@ -3469,6 +3469,32 @@ From a worker, each of these is a round trip to core 0.
 - **The rest of the set:** faulttest, the core-0 set (Clock included), the fork, Stage2 and exitmain sets, 19 mwcruntest modes, `core0fromaux`, and the MWC set (whose `fault` mode raised its usual box) behaved as in rc4.
 - **One unexplained hang:** the first version of the test (all cases in one run, no guard) froze the desktop once, and the owner restarted the Pi. Since then the test runs one case per argument, with unbuffered output, a guard against more than 10 signals, and nops before each Thumb `udf`. That version, and the full run, passed.
 
+### P122. One SWI to core 0 for lseek + read on another core, not four (`unix/dev.c`) - commit `d6eb7ba`
+
+**Problem.** Multicore, 15 Dec: on a thread on another core (MWC), each `lseek` + 4 KB `read` sent four SWIs to core 0. Every forwarded SWI is a round trip, however little work core 0 does for it. On the ARMX6, the OS_Args and ARMEABISupport_StackOp calls cost 4.1 s of filet2's 10 s.
+- **`lseek` (SEEK_SET):** OS_Args GetExtent, to decide whether the position is past the end, then OS_Args SetFilePtr.
+- **`read`:** ARMEABISupport_StackOp, from `touch_stack_pages` asking whether the buffer is in a stack, even for filet2's anonymous mmap; then OS_GBPB 4.
+
+**Change.**
+- **`lseek` on another core:** the position is only remembered, inside the file or past it, as a pread's already is (P117). It uses no SWI. On core 0 the pointer is set at once, as before. Everything already treats a remembered position as the descriptor's position: SEEK_CUR, read, write, pread, exec, and close (P117).
+- **`read` at a remembered position, on any core:** OS_GBPB 3 reads at the position, one SWI. If no bytes were read, the position stays remembered; otherwise the pointer is after them, as OS_GBPB 3 leaves it.
+  - **A handle open for writing:** the extent is read first, so a position past the end is never set as the pointer (which would extend the file). That's two SWIs.
+  - **A read-only handle** (opened here with OPENIN, so it can't be extended): an error, such as a position past the end, falls back to the old way, which gives end of file.
+  - **A handle from the OS** (a redirection's) always counts as writable.
+- **`touch_stack_pages`:** no SWI for memory UnixLib knows isn't a stack: the program and its heap in application space, the heap's dynamic area, and UnixLib's own mmap area. Other buffers are asked about as before.
+
+**Verification (Pi 4, MWC 0.47b level 15).**
+- **New `mwcruntest lseekread` (on an aux thread),** checking:
+  - read-only: lseek and SEEK_CUR, reads that continue, short reads at the end and end of file;
+  - past the end: end of file, with the position kept;
+  - pread after lseek, and a dup's shared position;
+  - read/write: a read past the end doesn't extend the file, a write after lseek lands in place, and a write past the end fills the gap with zeros;
+  - then 2 s each of lseek + read of 4 KB into an anonymous mmap and into a stack buffer, every 97th byte checked.
+  - Result: PASS, 0 wrong.
+- **`*MWCInfo` over one run:** 3,187 reads gave OS_GBPB +3,201, OS_Args +21 (set-up only) and StackOp +1,601 (the stack-buffer half only). rc5 gave 1 OS_GBPB, 2 OS_Args and 1 StackOp per read.
+- **Speed on the Pi is unchanged** at about 800 reads a second: core 0's SD card read (about 530 us each) is most of it there. The waits saved are what dominated Multicore's ARMX6 figures.
+- **The rest of the set** behaved as in rc5: the core-0 set (LSeek, Clock), the fork, Stage2 and exitmain sets, 19 mwcruntest modes (`preadmix` included), `core0fromaux`, faulttest, illpctest, and the MWC set (with its usual fault box).
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

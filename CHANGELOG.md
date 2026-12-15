@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc6 (2026-12-15, pre-release, tag v5.0.3.14-rc6)
+
+5.0.3.14-rc5 plus P122. libtool `-version-info` 21:1:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.47b (level 15).
+
+- **Faster file reads on another core (MWC): `lseek` + `read` sends one SWI to core 0, not four.** `lseek` there only remembers the position; `read` reads at it with OS_GBPB 3; a read into the heap or an mmap no longer asks ARMEABISupport whether the buffer is a stack (P122).
+
 ## 5.0.3.14-rc5 (2026-12-12, pre-release, tag v5.0.3.14-rc5)
 
 5.0.3.14-rc4 plus P121. libtool `-version-info` 21:1:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.47b.
