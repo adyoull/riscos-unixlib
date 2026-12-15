@@ -25612,10 +25612,20 @@ index 0000000..d50ca18
 +  return buf;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c b/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
-index de312db..d4f988b 100644
+index de312db..370be8a 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
-@@ -41,7 +41,7 @@ const struct dev __dev[NDEV] = {
+@@ -22,6 +22,9 @@
+ #include <internal/swiparams.h>
+ #include <internal/unix.h>
+ #include <internal/symlinks.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  include <internal/identity.h>
++#endif
+ 
+ /* #define DEBUG */
+ #ifdef DEBUG
+@@ -41,7 +44,7 @@ const struct dev __dev[NDEV] = {
  
    /* DEV_PIPE */
    {__pipeopen, __pipeclose, __piperead, __pipewrite,
@@ -25624,7 +25634,7 @@ index de312db..d4f988b 100644
     __nullstat},
  
    /* DEV_NULL */
-@@ -78,6 +78,11 @@ const struct dev __dev[NDEV] = {
+@@ -78,6 +81,11 @@ const struct dev __dev[NDEV] = {
    /* DEV_EVENTFD */
    {__nullopen, __eventfd_close, __eventfd_read, __eventfd_write,
     __nulllseek, __nullioctl, __eventfd_select, __nullstat, __nullfstat,
@@ -25636,7 +25646,7 @@ index de312db..d4f988b 100644
     __nullstat}
  };
  
-@@ -105,6 +110,9 @@ static const struct sfile __sfile[] = {
+@@ -105,6 +113,9 @@ static const struct sfile __sfile[] = {
    {"random", DEV_RANDOM},
    {"urandom", DEV_RANDOM},
    {"dsp", DEV_DSP},
@@ -25646,7 +25656,7 @@ index de312db..d4f988b 100644
    {"custom", DEV_CUSTOM},
  /*   {"pipe", DEV_PIPE}, does open on /dev/pipe make sense ?  */
  /*   {"socket", DEV_SOCKET}, does open on /dev/socket make sense ?  */
-@@ -151,6 +159,141 @@ __getdevtype (const char *filename, int ro_control)
+@@ -151,6 +162,154 @@ __getdevtype (const char *filename, int ro_control)
    return DEV_RISCOS;
  }
  
@@ -25715,6 +25725,19 @@ index de312db..d4f988b 100644
 +{
 +  const _kernel_oserror *err;
 +  __off_t extent;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* (P122) On a thread on another core (MWC) every SWI here is a round
++     trip to core 0, and an lseek made two (GetExtent, SetFilePtr): the
++     position is only remembered, inside the file or past it, and used by
++     the next read (OS_GBPB 3 at it) or write, as a pread's is (P117).
++     Multicore, 15 Dec: filet2's lseek + read sent four SWIs to core 0.
++     On core 0 the pointer is set at once, as before.  */
++  if (!neg && (unsigned) handle < 256 && __ul_mwc_thread () != NULL)
++    {
++      fs_past_end[handle] = (unsigned long long) pos + 1;
++      return NULL;
++    }
++#endif
 +  if (!neg && (unsigned) handle < 256
 +      && (err = SWI_OS_Args_GetExtent (handle, &extent)) == NULL
 +      && pos > (unsigned long) extent)
@@ -25788,7 +25811,7 @@ index de312db..d4f988b 100644
  void *
  __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
  {
-@@ -339,12 +482,30 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
+@@ -339,12 +498,30 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
        return (void *) __set_errno (EAGAIN);
      }
  
@@ -25819,7 +25842,7 @@ index de312db..d4f988b 100644
    /* If we got the RISC OS file handle from OS, we don't close it.  */
    if (file_desc->dflag & FILE_HANDLE_FROM_OS)
      return 0;
-@@ -367,7 +528,10 @@ __fsclose (struct __unixlib_fd *file_desc)
+@@ -367,7 +544,10 @@ __fsclose (struct __unixlib_fd *file_desc)
      return __ul_seterr (err, EOPSYS);
  
    char *buffer;
@@ -25831,7 +25854,7 @@ index de312db..d4f988b 100644
      buffer = __canonicalise_handle (fhandle);
    else
      buffer = NULL;
-@@ -390,6 +554,43 @@ __fsclose (struct __unixlib_fd *file_desc)
+@@ -390,6 +570,63 @@ __fsclose (struct __unixlib_fd *file_desc)
    return (!err) ? 0 : __ul_seterr (err, EOPSYS);
  }
  
@@ -25848,6 +25871,9 @@ index de312db..d4f988b 100644
 +   that aren't in a stack (heap, dynamic areas) aren't touched at all.
 +   ARMEABISupport is asked about every buffer: one that is in another
 +   thread's stack can be anywhere, below this thread's stack pointer too.  */
++#if !defined(__TARGET_SCL__)
++extern int __pmp_mmap_holds (const void *addr, size_t len);
++#endif
 +static void
 +touch_stack_pages (const void *data, size_t nbyte)
 +{
@@ -25856,6 +25882,23 @@ index de312db..d4f988b 100644
 +
 +  if (nbyte == 0)
 +    return;
++#if !defined(__TARGET_SCL__)
++  /* (P122) Memory UnixLib knows isn't a stack: the program and its heap
++     in application space, the heap's dynamic area, and UnixLib's own
++     mmap area (anonymous mmaps).  ARMEABISupport's stacks are never in
++     these.  Asking ARMEABISupport is a SWI: on another core, a round trip
++     to core 0 on every read (Multicore, 15 Dec: filet2's buffer is an
++     anonymous mmap).  Anything else is asked about as before.  */
++  {
++    const struct ul_memory *mem = &__ul_memory;
++    unsigned a = (unsigned) lo, e = a + nbyte;
++    if (e > a
++	&& ((a >= mem->robase && e <= mem->rwbreak)
++	    || (mem->dalomem != 0 && a >= mem->dalomem && e <= mem->dabreak)
++	    || __pmp_mmap_holds (lo, nbyte)))
++      return;
++  }
++#endif
 +  if (_swix (ARMEABISupport_StackOp, _INR(0,1)|_OUT(1),
 +	     ARMEABISUPPORT_STACKOP_GET_STACK, lo, &stack) != NULL
 +      || stack == 0
@@ -25875,22 +25918,61 @@ index de312db..d4f988b 100644
  int
  __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
  {
-@@ -414,6 +615,14 @@ __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
+@@ -414,8 +651,51 @@ __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
      {
        const _kernel_oserror *err;
        unsigned not_read;
-+      if (fs_past_end_settle ((int) file_desc->devicehandle->handle, 1, &err))
-+	return 0;		/* past the end: end of file */
-+      if (err)
-+	return __ul_seterr (err, EOPSYS);
+-      if ((err = SWI_OS_GBPB_ReadBytes ((int) file_desc->devicehandle->handle,
+-					data, nbyte, &not_read)) != NULL)
++      int handle = (int) file_desc->devicehandle->handle;
 +#ifdef __ARM_EABI__
 +      if (nbyte > 0)
 +	touch_stack_pages (data, nbyte);
 +#endif
-       if ((err = SWI_OS_GBPB_ReadBytes ((int) file_desc->devicehandle->handle,
- 					data, nbyte, &not_read)) != NULL)
++      /* (P122) A remembered position (an lseek on another core, a pread,
++	 one past the end): read at it with OS_GBPB 3, one SWI, instead of
++	 setting the pointer first (with GetExtent, three).  OS_GBPB 3
++	 leaves the pointer after the bytes read; if none were read, the
++	 position stays remembered.  A handle open for writing could be
++	 extended by a pointer past its extent, so there the extent is read
++	 first (two SWIs); a read-only one can't be, and an error there
++	 (a position past the end, say) is left to the usual way below.  */
++      if (nbyte > 0 && (unsigned) handle < 256 && fs_past_end[handle] != 0)
++	{
++	  unsigned long pos = (unsigned long) (fs_past_end[handle] - 1);
++	  /* (Opened here with OPENIN; a handle from the OS, such as a
++	     redirection's, may be open for writing whatever the fd says.)  */
++	  int rdonly = (file_desc->fflag & O_ACCMODE) == O_RDONLY
++		       && !(file_desc->dflag & FILE_HANDLE_FROM_OS);
++	  __off_t extent;
++	  if (!rdonly)
++	    {
++	      if ((err = SWI_OS_Args_GetExtent (handle, &extent)) != NULL)
++		return __ul_seterr (err, EOPSYS);
++	      if (pos >= (unsigned long) extent)
++		return 0;	/* past the end: end of file */
++	    }
++	  if ((err = _swix (OS_GBPB, _INR (0, 4) | _OUT (3), 3, handle, data,
++			    (unsigned) nbyte, (unsigned) pos, &not_read))
++	      == NULL)
++	    {
++	      if (not_read < (unsigned) nbyte)
++		fs_past_end[handle] = 0;	/* the pointer is after them */
++	      return nbyte - not_read;
++	    }
++	  if (!rdonly)
++	    return __ul_seterr (err, EOPSYS);
++	}
++      if (fs_past_end_settle (handle, 1, &err))
++	return 0;		/* past the end: end of file */
++      if (err)
++	return __ul_seterr (err, EOPSYS);
++      if ((err = SWI_OS_GBPB_ReadBytes (handle, data, nbyte, &not_read))
++	  != NULL)
  	return __ul_seterr (err, EOPSYS);
-@@ -431,6 +640,10 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+ 
+       return nbyte - not_read;
+@@ -431,6 +711,10 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
  #endif
    const _kernel_oserror *err;
    unsigned not_written;
@@ -25901,7 +25983,7 @@ index de312db..d4f988b 100644
    if ((err = SWI_OS_GBPB_WriteBytes ((int) file_desc->devicehandle->handle,
  				     data, nbyte, &not_written)) != NULL)
      return __ul_seterr (err, EOPSYS);
-@@ -438,6 +651,84 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+@@ -438,6 +722,84 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
    return nbyte - not_written;
  }
  
@@ -25986,7 +26068,7 @@ index de312db..d4f988b 100644
  __off_t
  __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
  {
-@@ -446,18 +737,19 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
+@@ -446,18 +808,19 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
  
    const _kernel_oserror *err;
    int handle = (int) file_desc->devicehandle->handle;
@@ -26011,7 +26093,7 @@ index de312db..d4f988b 100644
  	}
      }
    else if (whence == SEEK_END)
-@@ -466,7 +758,7 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
+@@ -466,7 +829,7 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
        if ((err = SWI_OS_Args_GetExtent (handle, &extent)) == NULL)
  	{
  	  lpos += extent;
@@ -26020,7 +26102,7 @@ index de312db..d4f988b 100644
  	}
      }
    else
-@@ -475,6 +767,48 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
+@@ -475,6 +838,48 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
    return !err ? lpos : __ul_seterr (err, EOPSYS);
  }
  
@@ -26069,7 +26151,7 @@ index de312db..d4f988b 100644
  int
  __fsstat (const char *ux_filename, struct stat *buf)
  {
-@@ -658,6 +992,29 @@ __pipewrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+@@ -658,6 +1063,29 @@ __pipewrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
    return __ul_seterr (err, EPIPE);
  }
  
