@@ -3526,6 +3526,24 @@ From the GNU Octave port's gaps 28, 30 and 32 (`Octave/work/UNIXLIB-GAPS.md`, it
   - Result: PASSED.
 - **On the same machine** (no sound modules), an `O_WRONLY` open of `/dev/dsp` now gives ENODEV.
 
+### P124. getenv of a RISC OS variable keeps a buffer per thread (`unix/ul_getenv.c`) - commit `6cca29b`
+
+**Problem.** `getenv` of a name with a `$` (a RISC OS variable) put the value in a malloc'd buffer kept in one static variable, and the next call freed it. With threads, two calls at once freed each other's buffer, or the same one twice, corrupting the heap. A thread switch on core 0 between the `free` and the store could do it too.
+- **How it was found:** with the new `mwcruntest regcheck` on the ARMX6 (MWC), three threads on other cores reading `Wimp$ScrapDir`. The program died at `pthread_join`, with a data abort freeing a worker's malloc cache and the bytes "SCSI" (the start of the value) in a freed block's links.
+
+**Change.**
+- **Before any thread exists:** the one buffer is used as before.
+- **Once threads exist:** each thread has its own buffer (thread-specific data from a key made once, freed when the thread ends), so a value stays valid until the same thread's next call. That is what a single-threaded program always had.
+- **If the key can't be made:** values are not freed, a small leak rather than a race.
+
+**Verification.**
+- **ARMX6 (MWC 0.47 A9, level 15),** `regcheck 60`: 3 core-0 threads plus the main thread checking r0–r12 at every step (503M steps), and 3 worker threads doing getenv + lseek + read (about 40,000 rounds). 0 wrong, no crash. Before the fix, the 20 s run crashed.
+- **RISC OS on Linux (5.31-39, one core),** `regcheck 10`: 6 threads switched by the ticker, 235,301 getenv rounds, 0 wrong.
+- **The core-0 set on RISC OS on Linux:** LockKeys through ITimer, Fenv and FirstTouch all pass. Procs "fails" there only because it asks for 2, 3 and 64 cores on a 1-core machine.
+- **Found on the way, not UnixLib:** `illpctest`'s 32-bit Thumb `udf.w` shuts RISC OS on Linux down; the ARM and 16-bit Thumb cases are fine. Reported to the ROL test bed.
+
+**`regcheck`** was written for riscos-mesa's 0 A.D. M5b report (core 0's r2 took r10's value). It didn't reproduce that.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
