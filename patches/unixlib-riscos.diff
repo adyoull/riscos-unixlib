@@ -2249,7 +2249,7 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..76b6ccc 100644
+index eed3e61..e369bc3 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 @@ -99,8 +99,19 @@ struct __pthread_thread
@@ -2393,7 +2393,21 @@ index eed3e61..76b6ccc 100644
  /* Print lots of general debugging info */
  /*#define PTHREAD_DEBUG*/
  /* Print debug info for the context switcher */
-@@ -180,10 +299,55 @@ struct __pthread_callevery_block
+@@ -149,6 +268,13 @@ struct __pthread_saved_context
+   int fpstatus; /* Floating point status register */
+ #  endif
+ #endif
++  /* 2026 (P126): UnixLib$CtxCheck: a checksum and copy of r[0..15] and
++     spsr made when the thread was switched out, checked before it is
++     switched back in (pthread/context.c).  Internal, after everything the
++     assembler uses.  */
++  unsigned int ul_sum;
++  unsigned int ul_sumset;
++  int ul_copy[17];
+ };
+ 
+ /* A pointer to this structure (allocated from RMA) is passed to
+@@ -180,10 +306,55 @@ struct __pthread_callevery_block
    volatile int pthread_callback_semaphore; /* Prevent a callback being set
      whilst servicing another callback.  */
    char filter_name[20];
@@ -2449,7 +2463,7 @@ index eed3e61..76b6ccc 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -199,6 +363,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
+@@ -199,6 +370,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
  extern int __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype, const int trylock);
  extern int __pthread_lock_unlock (pthread_mutex_t *mutex, const int yield);
  
@@ -2475,7 +2489,7 @@ index eed3e61..76b6ccc 100644
  /* Call all cleanup handlers registered for the current thread */
  extern void __pthread_cleanup_callhandlers (void);
  
-@@ -215,6 +398,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -215,6 +405,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
  
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
@@ -7040,7 +7054,7 @@ index dc80526..c19fecb 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..b5da647 100644
+index 4343190..f9fa007 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -2,7 +2,13 @@
@@ -7117,7 +7131,7 @@ index 4343190..b5da647 100644
  
    /* Free the node if it is detached.  If it is not detached, then we
       cannot do anything until another thread joins with it.  */
-@@ -74,6 +108,163 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -74,8 +108,301 @@ __pthread_cleanup_idle (pthread_t node)
  #endif
  }
  
@@ -7280,14 +7294,164 @@ index 4343190..b5da647 100644
 +
  /* Round robin scheduler.
     Occurs under a callback from the call_every interrupt.  */
++
++/* 2026 (P126, for riscos-mesa, Multicore and 0AD: 0 A.D.'s M5b, core 0's
++   r2 took r10's value while its task pool ran on other cores): with
++   UnixLib$CtxCheck set (not 0), a thread's saved registers are summed
++   and copied when it is switched out, and checked before it is switched
++   back in.  A difference means its saved context was written while it
++   wasn't running (no UnixLib path does that).  Then the changes go to
++   <Wimp$ScrapDir>.ULCtxCheck (written with SWIs here: no stdio, no heap)
++   and the thread is sent to ctx_check_stop, which says so on stderr and
++   aborts.  Nothing is printed on the screen.  */
++static int ctx_check = -1;
++
++static unsigned int
++ctx_sum (const struct __pthread_saved_context *c)
++{
++  unsigned int s = 0x5A17C0DEu;
++  for (int i = 0; i < 16; i++)
++    s = ((s << 5) | (s >> 27)) ^ (unsigned int) c->r[i];
++  return ((s << 5) | (s >> 27)) ^ (unsigned int) c->spsr;
++}
++
++static void
++ctx_store (struct __pthread_saved_context *c)
++{
++  for (int i = 0; i < 16; i++)
++    c->ul_copy[i] = c->r[i];
++  c->ul_copy[16] = c->spsr;
++  c->ul_sum = ctx_sum (c);
++  c->ul_sumset = 1;
++}
++
++static char ctx_report[1024];
++static int ctx_len;
++
++static void
++ctx_put (const char *s)
++{
++  while (*s && ctx_len < (int) sizeof (ctx_report) - 1)
++    ctx_report[ctx_len++] = *s++;
++}
++
++static void
++ctx_hex (unsigned int v)
++{
++  char h[10];
++  h[0] = '&';
++  for (int i = 0; i < 8; i++)
++    h[1 + i] = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 15];
++  h[9] = '\0';
++  ctx_put (h);
++}
++
++static void
++ctx_dec (unsigned int v)
++{
++  char d[12];
++  int n = 0;
++  do
++    d[n++] = (char) ('0' + v % 10);
++  while ((v /= 10) != 0 && n < 11);
++  while (n > 0)
++    {
++      char c[2] = { d[--n], '\0' };
++      ctx_put (c);
++    }
++}
++
++void __attribute__ ((noreturn)) __ul_ctx_check_stop (void);
++
++static void
++ctx_mismatch (pthread_t t)
++{
++  struct __pthread_saved_context *c = t->saved_context;
++  static const char *const names[17] = {
++    "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10",
++    "r11", "r12", "sp", "lr", "pc", "cpsr" };
++  ctx_len = 0;
++  ctx_put ("UnixLib (UnixLib$CtxCheck): the saved registers of thread ");
++  ctx_hex ((unsigned int) t);
++  ctx_put (" changed while it was switched out.\n");
++  for (int i = 0; i < 17; i++)
++    {
++      unsigned int was = (unsigned int) c->ul_copy[i];
++      unsigned int now = (unsigned int) (i < 16 ? c->r[i] : c->spsr);
++      if (was == now)
++	continue;
++      ctx_put ("  ");
++      ctx_put (names[i]);
++      ctx_put (" (word ");
++      ctx_dec ((unsigned int) i);
++      ctx_put (" at ");
++      ctx_hex ((unsigned int) (i < 16 ? (void *) &c->r[i] : (void *) &c->spsr));
++      ctx_put ("): saved ");
++      ctx_hex (was);
++      ctx_put (", now ");
++      ctx_hex (now);
++      for (int j = 0; j < 17; j++)
++	if (j != i && (unsigned int) c->ul_copy[j] == now)
++	  {
++	    ctx_put (" (the saved ");
++	    ctx_put (names[j]);
++	    ctx_put ("'s value)");
++	    break;
++	  }
++      ctx_put ("\n");
++    }
++  ctx_put ("  saved r0-r15, cpsr:");
++  for (int i = 0; i < 17; i++)
++    {
++      ctx_put (" ");
++      ctx_hex ((unsigned int) c->ul_copy[i]);
++    }
++  ctx_put ("\n");
++  unsigned int fh = 0;
++  if (_swix (OS_Find, _INR (0, 1) | _OUT (0), 0x83,
++	     "<Wimp$ScrapDir>.ULCtxCheck", &fh) == NULL && fh != 0)
++    {
++      (void) _swix (OS_GBPB, _INR (0, 3), 2, fh, ctx_report, ctx_len);
++      (void) _swix (OS_Find, _INR (0, 1), 0, fh);
++    }
++  /* Don't run on with registers that can't be trusted: the thread goes
++     to __ul_ctx_check_stop, in ARM state, on its own stack.  */
++  c->r[15] = (int) __ul_ctx_check_stop;
++  c->spsr &= ~0x20;
++}
++
++void
++__ul_ctx_check_stop (void)
++{
++  static const char msg[] =
++    "UnixLib: a thread's saved registers changed while it was switched out"
++    " (UnixLib$CtxCheck); details in <Wimp$ScrapDir>.ULCtxCheck\n";
++  (void) write (2, msg, sizeof (msg) - 1);
++  abort ();
++}
++
  void
-@@ -89,8 +280,42 @@ __pthread_context_switch (void)
+ __pthread_context_switch (void)
+ {
+@@ -89,8 +416,54 @@ __pthread_context_switch (void)
    __pthread_running_thread->thread_errno = errno;
  #endif
  
 +  /* 2026 (P58): the profile, if one is being made.  */
 +  if (prof_table != NULL && __pthread_running_thread->saved_context != NULL)
 +    prof_sample (__pthread_running_thread->saved_context);
++
++  /* 2026 (P126): UnixLib$CtxCheck, read once.  */
++  if (ctx_check < 0)
++    {
++      char v[4];
++      int len = 0;
++      ctx_check = _swix (OS_ReadVarVal, _INR (0, 4) | _OUT (2),
++			 "UnixLib$CtxCheck", v, sizeof (v) - 1, 0, 3, &len)
++		  == NULL && len >= 1 && v[0] != '0';
++    }
++  if (ctx_check && __pthread_running_thread->saved_context != NULL)
++    ctx_store (__pthread_running_thread->saved_context);
 +
 +  /* 2026: every 64 switches (about 1.3 s), check that the Wimp filters
 +     are registered for the task we are now (pthread/ticker.c).  */
@@ -7324,7 +7488,7 @@ index 4343190..b5da647 100644
    /* Loop around the list looking for a thread that is running.  */
    int iter = 0;
    do
-@@ -113,7 +338,9 @@ __pthread_context_switch (void)
+@@ -113,7 +486,9 @@ __pthread_context_switch (void)
        next = __pthread_running_thread->next;
  
        /* Free up any idle threads that are found */
@@ -7335,7 +7499,7 @@ index 4343190..b5da647 100644
          {
            if (__pthread_thread_list->state == STATE_IDLE)
              {
-@@ -130,16 +357,34 @@ __pthread_context_switch (void)
+@@ -130,16 +505,34 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -7372,7 +7536,7 @@ index 4343190..b5da647 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +402,9 @@ __pthread_context_switch (void)
+@@ -157,6 +550,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -7382,7 +7546,7 @@ index 4343190..b5da647 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,7 +413,14 @@ __pthread_context_switch (void)
+@@ -165,13 +561,30 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -7398,8 +7562,24 @@ index 4343190..b5da647 100644
  
  #if ! __UNIXLIB_ERRNO_THREADED
    /* For a thread-based 'errno' we don't need this.  */
+   errno = __pthread_running_thread->thread_errno;
+ #endif
+ 
++  /* (P126) Checked before the cancellation below changes it.  */
++  if (ctx_check)
++    {
++      struct __pthread_saved_context *c = __pthread_running_thread->saved_context;
++      if (c != NULL && c->ul_sumset && ctx_sum (c) != c->ul_sum)
++	ctx_mismatch (__pthread_running_thread);
++      if (c != NULL)
++	c->ul_sumset = 0;
++    }
++
+   if (__pthread_running_thread->cancelpending
+       && __pthread_running_thread->cancelstate == PTHREAD_CANCEL_ENABLE
+       && __pthread_running_thread->canceltype == PTHREAD_CANCEL_ASYNCHRONOUS)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
-index 1315ba7..6f8db99 100644
+index 1315ba7..16cb89e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 @@ -12,12 +12,24 @@
@@ -7582,7 +7762,7 @@ index 1315ba7..6f8db99 100644
  #endif
  
        if (thread->saved_context != NULL)
-@@ -98,7 +233,7 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+@@ -98,9 +233,10 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
      }
  
    if (attr != NULL)
@@ -7590,8 +7770,11 @@ index 1315ba7..6f8db99 100644
 +    thread->detachstate = attr->detachstate & PTHREAD_CREATE_DETACHED;
  
    __pthread_init_save_area (thread->saved_context);
++  thread->saved_context->ul_sumset = 0;	/* (P126) nothing saved yet */
  
-@@ -117,10 +252,25 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
+   /* Initialise stack frame registers, ready for the first context switch.  */
+ 
+@@ -117,10 +253,25 @@ pthread_create (pthread_t *threadin, const pthread_attr_t *attr,
    thread->saved_context->r[13] = (int)((char *)thread->stack
  				       + thread->stack_size);
  #else
@@ -8502,10 +8685,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..6252be6
+index 0000000..9ea9ffd
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2477 @@
+@@ -0,0 +1,2483 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -9024,13 +9207,19 @@ index 0000000..6252be6
 +  int handle = t->mwc_handle;
 +  if (handle == 0)
 +    return 0;
-+  if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), handle, &state)
-+      != NULL)
-+    return 0;
++  /* 2026 (P125): an error means MWC no longer knows the thread: at
++     Wimp_CloseDown (and Service_NewApplication) it ends a task's threads
++     and frees their records (P115, for joins).  One that held the lock
++     then never lets go, and core 0 waited for ever (found on the ARMX6:
++     mwcruntest regcheckwimp, a Wimp task closing down while its worker
++     threads were in forwarded SWIs; the desktop stopped, "core 0 still
++     waiting for the big lock").  It's as dead as a killed one.  */
++  int gone = _swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), handle,
++		    &state) != NULL;
 +  if (__atomic_load_n (&bkl.owner, __ATOMIC_ACQUIRE) != owner
 +      || t->mwc_handle != handle || t->magic != PTHREAD_MAGIC)
 +    return 0;
-+  return state == 4 || state == 5;
++  return gone || state == 4 || state == 5;
 +}
 +
 +/* Take the lock for core 0 (if it hasn't got it), at semaphore DEPTH.  */
@@ -10984,10 +11173,18 @@ index 0000000..6252be6
 +	 && !__ul_mwc_on;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-index 37f75aa..6299390 100644
+index 37f75aa..5b9c0a7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/newnode.c
-@@ -69,13 +69,41 @@ __pthread_new_node (pthread_t node)
+@@ -57,6 +57,7 @@ __pthread_new_node (pthread_t node)
+           free_unlocked (gbl->malloc_state, node);
+           return NULL;
+         }
++      node->saved_context->ul_sumset = 0;	/* (P126) */
+     }
+ 
+   /* Ensure the magic number is invalid until the thread is ready to run.  */
+@@ -69,13 +70,41 @@ __pthread_new_node (pthread_t node)
    node->next = NULL;
    node->stack = NULL;
    node->keys = NULL;
@@ -11239,7 +11436,7 @@ index 3c9205e..5ea6c17 100644
  
    pthread_mutex_unlock (&once_mutex);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c b/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
-index 9457494..7f9d160 100644
+index 9457494..5a257a6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
 @@ -2,6 +2,9 @@
@@ -11374,7 +11571,7 @@ index 9457494..7f9d160 100644
  /* Called once, at program initialisation.  */
  void
  __pthread_prog_init (void)
-@@ -52,6 +160,9 @@ __pthread_prog_init (void)
+@@ -52,15 +160,20 @@ __pthread_prog_init (void)
    if (__pthread_running_thread == NULL)
      __unixlib_fatal ("pthreads initialisation error: out of memory");
  
@@ -11384,7 +11581,10 @@ index 9457494..7f9d160 100644
    mainthread.saved_context =
      malloc_unlocked (gbl->malloc_state,
  		     sizeof (struct __pthread_saved_context));
-@@ -61,6 +172,7 @@ __pthread_prog_init (void)
+   if (mainthread.saved_context == NULL)
+     __unixlib_fatal ("pthreads initialisation error: out of memory");
++  mainthread.saved_context->ul_sumset = 0;	/* (P126) */
+ 
  #if !defined(__SOFTFP__) && defined(__VFP_FP__)
    /* Store the ID of the VFP context that was created earlier on */
    _swi(VFPSupport_ActiveContext, _OUT(0), &mainthread.saved_context->vfpcontext);
@@ -11392,7 +11592,7 @@ index 9457494..7f9d160 100644
    /* Set the bottom bit to flag that it wasn't malloc'd */
    mainthread.saved_context->vfpcontext |= 1;
  #endif
-@@ -68,8 +180,21 @@ __pthread_prog_init (void)
+@@ -68,8 +181,21 @@ __pthread_prog_init (void)
    mainthread.magic = PTHREAD_MAGIC;
    __get_main_stack (&mainthread);
  
@@ -11414,7 +11614,7 @@ index 9457494..7f9d160 100644
    __pthread_thread_list = __pthread_running_thread;
    gbl->pthread_num_running_threads = 1;
  }
-@@ -83,12 +208,44 @@ __pthread_prog_fini (void)
+@@ -83,12 +209,44 @@ __pthread_prog_fini (void)
    debug_printf ("-- __pthread_prog_fini: Program finalisation\n");
  #endif
  
