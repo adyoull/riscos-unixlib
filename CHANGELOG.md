@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc10 (2026-12-16, pre-release, tag v5.0.3.14-rc10)
+
+5.0.3.14-rc9 plus P127. libtool `-version-info` 21:1:16 (unchanged). Tested on the ARMX6 (MWC) and on RISC OS on Linux.
+
+- **Fixed: on RISC OS on Linux, an `OS_UpCall 6` (V3DRender's GPU wait) in a threaded program gave "Illegal Instruction".** UnixLib's UpCall 6 handler is no longer installed there; that system has no V3DRender (P127).
+
 ## 5.0.3.14-rc9 (2026-12-16, pre-release, tag v5.0.3.14-rc9)
 
 5.0.3.14-rc8 plus P125, P126. libtool `-version-info` 21:1:16 (unchanged). Tested on the ARMX6 with MWC (0.47, A9 build).

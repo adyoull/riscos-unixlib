@@ -3571,6 +3571,16 @@ From the GNU Octave port's gaps 28, 30 and 32 (`Octave/work/UNIXLIB-GAPS.md`, it
 - **No false alarms:** with the check on, `regcheck 20` and `regcheckwimp 20` pass, 0 wrong.
 - **The core-0 set, native on the ARMX6:** LockKeys … ITimer, Fenv, IllPC (all three cases) and Fault behaved as before.
 
+### P127. No UpCall 6 handler on RISC OS for Linux (`pthread/upcall6.c`) - commit `138f6ae`
+
+**Problem.** Multicore, 16 Dec: on RISC OS on Linux (5.31-39, the Pi 4), a program making `OS_UpCall 6` with r2 = "V3DR" got "Illegal Instruction" in SVC mode, in the RMA. That is UnixLib's UpCall 6 handler (P21). It is copied into the RMA and uses `MRS`/`MSR` on the CPSR, which code loaded from disc can't use on RISC OS for Linux. That's why UnixLib's other mode changes go through its HAL there (`__ul_global.pvops`, O1).
+
+**Change.** UpCallV isn't claimed when `__ul_global.pvops` is set. RISC OS for Linux has no V3DRender to make these UpCalls, so nothing is lost.
+
+**Verification.**
+- **RISC OS on Linux:** `up6test off` passes, and plain `up6test` runs with no Illegal Instruction. Its three "wrong" lines are only that nothing claims the UpCalls there now, as intended.
+- **ARMX6 (native, MWC):** `up6test`, `up6test off` and `up6test fwd` all pass, as before.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
