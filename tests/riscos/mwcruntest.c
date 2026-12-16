@@ -150,6 +150,11 @@
      fatalmap  (P130) writes to a PROT_NONE page of its own mapping with
                no handler: the fatal report must name the data address,
                UnixLib's mmap area and the page's state.  Ends the program.
+     tickersolo (P132) with UnixLib$TickerSolo 1 (TickerSolo sets it):
+               while the main thread is the only core-0 thread the ticker
+               is off; a second core-0 thread starts it (both progress);
+               it stops again when that thread ends; a condition wait on
+               core 0 woken by an aux thread still works.
      pmprace   (P78) 2 aux threads mprotect, and MAP_FIXED, the same
                pages at the same moment: every call succeeds, zeros after.
      eprintf   (P76) fprintf to an unbuffered file: return values, %n,
@@ -3506,6 +3511,125 @@ fatalmap_mode (void)
   return 1;
 }
 
+/* (P132) UnixLib$TickerSolo.  */
+extern unsigned int __pthread_ticker_state (int *running, int *held);
+static volatile int ts_stop;
+static volatile unsigned long ts_aux_work[2], ts_c0_work;
+static pthread_mutex_t ts_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ts_c = PTHREAD_COND_INITIALIZER;
+static volatile int ts_flag;
+
+static void *
+ts_aux (void *arg)
+{
+  int id = (int) (long) arg;
+  while (!ts_stop)
+    {
+      ts_aux_work[id]++;
+      if (id == 1 && ts_flag == 1)
+	{
+	  struct timespec d = { 0, 200000000 };
+	  nanosleep (&d, NULL);
+	  pthread_mutex_lock (&ts_m);
+	  ts_flag = 2;
+	  pthread_cond_signal (&ts_c);
+	  pthread_mutex_unlock (&ts_m);
+	}
+    }
+  return NULL;
+}
+
+static void *
+ts_core0 (void *arg)
+{
+  long long end = now_ns () + 1000000000LL;
+  (void) arg;
+  while (now_ns () < end)
+    ts_c0_work++;
+  return NULL;
+}
+
+/* Spin for MS milliseconds; returns the ticker calls meanwhile.  */
+static unsigned int
+ts_spin (int ms, int *running, int *held, unsigned long *loops)
+{
+  int r, h;
+  unsigned int t0 = __pthread_ticker_state (&r, &h);
+  long long end = now_ns () + (long long) ms * 1000000;
+  unsigned long n = 0;
+  while (now_ns () < end)
+    n++;
+  unsigned int t1 = __pthread_ticker_state (running, held);
+  *loops = n;
+  return t1 - t0;
+}
+
+static int
+tickersolo_mode (void)
+{
+  const char *v = getenv ("UnixLib$TickerSolo");
+  int bad = 0, r, h;
+  unsigned long n;
+  printf ("tickersolo: UnixLib$TickerSolo %s\n", v ? v : "(unset)");
+  pthread_t a[2], c;
+  for (int i = 0; i < 2; i++)
+    make (&a[i], ts_aux, (void *) (long) i);
+  /* Long enough for the switcher's recheck (every 64 switches).  */
+  unsigned int k = ts_spin (2000, &r, &h, &n);
+  printf ("tickersolo: main alone on core 0, first 2 s: %u ticks, running %d,"
+	  " held %d\n", k, r, h);
+  k = ts_spin (1000, &r, &h, &n);
+  printf ("tickersolo: main alone on core 0, next 1 s: %u ticks, running %d,"
+	  " held %d\n", k, r, h);
+  if (k > 2 || r || !h)
+    {
+      printf ("WRONG: the ticker should be off\n");
+      bad++;
+    }
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  if (pthread_create (&c, &c0, ts_core0, NULL) != 0)
+    {
+      printf ("WRONG: no core-0 thread\nFAIL\n");
+      return 1;
+    }
+  k = ts_spin (500, &r, &h, &n);
+  printf ("tickersolo: with a second core-0 thread, 0.5 s: %u ticks,"
+	  " running %d, held %d; main %lu loops, the other %lu\n", k, r, h, n,
+	  ts_c0_work);
+  if (k < 5 || !r || h || n == 0 || ts_c0_work == 0)
+    {
+      printf ("WRONG: the ticker should run, and both threads progress\n");
+      bad++;
+    }
+  pthread_join (c, NULL);
+  k = ts_spin (1000, &r, &h, &n);
+  printf ("tickersolo: that thread ended, 1 s: %u ticks, running %d, held %d\n",
+	  k, r, h);
+  if (k > 2 || r || !h)
+    {
+      printf ("WRONG: the ticker should be off again\n");
+      bad++;
+    }
+  long long t0 = now_ns ();
+  pthread_mutex_lock (&ts_m);
+  ts_flag = 1;
+  while (ts_flag != 2)
+    pthread_cond_wait (&ts_c, &ts_m);
+  pthread_mutex_unlock (&ts_m);
+  printf ("tickersolo: a condition wait woken by an aux thread: %lld ms\n",
+	  (now_ns () - t0) / 1000000);
+  ts_stop = 1;
+  for (int i = 0; i < 2; i++)
+    pthread_join (a[i], NULL);
+  printf ("tickersolo: aux work %lu and %lu\n", ts_aux_work[0], ts_aux_work[1]);
+  if (!ts_aux_work[0] || !ts_aux_work[1])
+    bad++;
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
 /* (P79) Octave's gap 23: a pthread_atfork prepare handler that joins a
    thread on another core (as OpenBLAS's does), run by popen's vfork.
    popen held thread switching off across the call, so the join's wait
@@ -5560,6 +5684,8 @@ main (int argc, char **argv)
     return trimrace_mode (argc, argv);
   if (strcmp (mode, "fatalmap") == 0)
     return fatalmap_mode ();
+  if (strcmp (mode, "tickersolo") == 0)
+    return tickersolo_mode ();
   if (strcmp (mode, "pmprace") == 0)
     return pmprace_mode ();
   if (strcmp (mode, "popenfork") == 0)

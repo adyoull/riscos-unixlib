@@ -1,0 +1,9 @@
+| P132: UnixLib$TickerSolo: no ticker while the main thread is the only
+| core-0 thread (threads on other cores running). Needs MWC. Must print
+| PASS. Sets UnixLib$TickerSolo for the run and unsets it after.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+Set UnixLib$TickerSolo 1
+WimpSlot -min 16000K
+Run <UST$Dir>.mwcruntest tickersolo
+Unset UnixLib$TickerSolo
