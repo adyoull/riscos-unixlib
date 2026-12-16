@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc7 (2026-12-16, pre-release, tag v5.0.3.14-rc7)
+
+5.0.3.14-rc6 plus P123, from the GNU Octave port's gaps 28-32. libtool `-version-info` 21:1:16 (unchanged; two functions added that the header already declared). Tested on RISC OS on Linux (5.31-39) and on the host.
+
+- **Added: `fegetexceptflag` and `feupdateenv`** (C99 `<fenv.h>`, needed by HDF5). The header declared them but the library didn't have them; both now return `int`, as C99 says.
+- **`/dev/dsp` opened for reading alone now fails with ENODEV** (it only plays; PortAudio used to list an input device that never recorded).
+- **`/dev/dsp` with no sound modules now fails with ENODEV,** not the RISC OS error "File 'System:Modules.DRenderer' not found".
+
 ## 5.0.3.14-rc6 (2026-12-15, pre-release, tag v5.0.3.14-rc6)
 
 5.0.3.14-rc5 plus P122. libtool `-version-info` 21:1:16 (unchanged). Tested on the owner's Pi 4 with MWC 0.47b (level 15).

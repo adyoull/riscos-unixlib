@@ -3495,6 +3495,37 @@ From a worker, each of these is a round trip to core 0.
 - **Speed on the Pi is unchanged** at about 800 reads a second: core 0's SD card read (about 530 us each) is most of it there. The waits saved are what dominated Multicore's ARMX6 figures.
 - **The rest of the set** behaved as in rc5: the core-0 set (LSeek, Clock), the fork, Stage2 and exitmain sets, 19 mwcruntest modes (`preadmix` included), `core0fromaux`, faulttest, illpctest, and the MWC set (with its usual fault box).
 
+### P123. fegetexceptflag and feupdateenv; /dev/dsp gives ENODEV for a read-only open and with no DigitalRenderer (`fenv/`, `include/fenv.h`, `sound/dsp.c`) - commit `d4a77cf`
+
+From the GNU Octave port's gaps 28, 30 and 32 (`Octave/work/UNIXLIB-GAPS.md`, its riscos9 work: HDF5, libsndfile, PortAudio, curl).
+
+**Gap 28.** `<fenv.h>` declared `fegetexceptflag` and `feupdateenv`, but `libunixlib.a` didn't have them, and both were declared returning `void` (C99: `int`). HDF5's `H5Tinit_float.c` uses `if (feupdateenv (&e) < 0)`.
+- **Change:** both added (new code, `fenv/fegetexcptflg.c` and `fenv/feupdateenv.c`), and both now declared `int`.
+  - `fegetexceptflag` stores the flags `fetestexcept` reads.
+  - `feupdateenv` keeps the exceptions raised now, installs ENVP with `fesetenv`, then raises them again with `feraiseexcept`.
+- **Compatibility:** the SCL already provided both as `int`. A caller that ignored a `void` result is unaffected.
+
+**Gap 30.** `/dev/dsp` only plays (reads return nothing). An open for reading alone succeeded, so PortAudio's OSS host API listed an input device that never recorded.
+- **Change:** an `O_RDONLY` open fails with ENODEV. Write and read/write opens are unchanged.
+
+**Gap 32.** With no SharedSoundBuffer and no DigitalRenderer (RISC OS on Linux, ROL), the open failed with the RISC OS error "File 'System:Modules.DRenderer' not found".
+- **Change:** when DigitalRenderer still can't be found after trying to load it, the error is ENODEV, so a port can say there is no sound device.
+
+**Not changed:**
+- **Gap 29 (`_POSIX_VERSION` 199009L):** raising it would tell configure scripts that UnixLib has all of POSIX.1-2008, which it doesn't. The four libraries test each feature themselves.
+- **Gap 31 (`select` on `/dev/dsp` always ready):** blocking writes already pace playback correctly. Real readiness is a larger change, left for later.
+
+**Verification.**
+- **Host:** `make check` passes; the /dev/dsp host tests (180 checks) include the new read-only case.
+- **New test `fenvtest`,** run on RISC OS on Linux (5.31-39, the machine TestAgent reaches as of 16 Dec):
+  - 1/0 gives FE_DIVBYZERO, which `fegetexceptflag` returns;
+  - `feholdexcept` clears it, and 1/3 then gives FE_INEXACT;
+  - `feupdateenv` returns 0 and leaves both flags set;
+  - rounding is unchanged;
+  - `/dev/dsp` O_RDONLY gives ENODEV.
+  - Result: PASSED.
+- **On the same machine** (no sound modules), an `O_WRONLY` open of `/dev/dsp` now gives ENODEV.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
