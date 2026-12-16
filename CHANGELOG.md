@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc11 (2026-12-16, pre-release, tag v5.0.3.14-rc11)
+
+5.0.3.14-rc10 plus P128. libtool `-version-info` 21:1:16 (unchanged). Tested on the ARMX6 with MWC (0.47, A9 build).
+
+- **`UnixLib$CtxCheck` now also checks the callback register block** (between the kernel writing it and UnixLib using it) **and what the final restore loads** (P128, for 0 A.D.'s M5b). Off unless the variable is set.
+- **New test:** `mwcruntest cbcorrupt`.
+
 ## 5.0.3.14-rc10 (2026-12-16, pre-release, tag v5.0.3.14-rc10)
 
 5.0.3.14-rc9 plus P127. libtool `-version-info` 21:1:16 (unchanged). Tested on the ARMX6 (MWC) and on RISC OS on Linux.

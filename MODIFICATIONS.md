@@ -3581,6 +3581,30 @@ From the GNU Octave port's gaps 28, 30 and 32 (`Octave/work/UNIXLIB-GAPS.md`, it
 - **RISC OS on Linux:** `up6test off` passes, and plain `up6test` runs with no Illegal Instruction. Its three "wrong" lines are only that nothing claims the UpCalls there now, as intended.
 - **ARMX6 (native, MWC):** `up6test`, `up6test off` and `up6test fwd` all pass, as before.
 
+### P128. UnixLib$CtxCheck also checks the callback register block and the restore (`signal/_signal.s`, `pthread/_context.s`, `pthread/context.c`) - commit `8193da4`
+
+**Why.** 0AD's RunM9 (16 Dec): with P126's check on, 0 A.D. ran 3½ minutes into a fight and died (a SIGILL in libMesaGPU, lr = r7 = r9 = a data address). The switch-out check stayed quiet. 0AD asked for the two places it doesn't see (Multicore's step 3):
+- the callback register block, between the kernel writing it and UnixLib using it;
+- what the final `LDMIA r14, {r0-r14}^` loads.
+
+**Change.** Still only with `UnixLib$CtxCheck` set, read at start-up now (`__ul_ctx_check_init`, from `__pthread_prog_init`):
+- **`__h_cback` entry:** copies the 17 words of the callback register block as the kernel wrote them (`__ul_ctx_dbg[7..23]`).
+- **`return_quickly`** (no switch) and **`__pthread_callback` entry** (before the copy to the save area): compare the block with that copy, and use the copy up. A yield writes the block itself and finds no copy. `__h_cback_common` drops it.
+- **The end of the switch:** a copy of the incoming thread's save area is made (after an asynchronous cancellation changes its pc).
+- **Just before the restore's `LDMIA`:** the save area is compared with that copy.
+- **On a difference:** the check records which word, its old and new value, and where, then sets the pc being restored to `__ul_ctx_check_stop` (now built as ARM code: the T bit is cleared with it). The stop routine writes `<Wimp$ScrapDir>.ULCtxCheck` and a line on stderr, then aborts. Nothing is printed on the screen.
+
+**Limits.**
+- A write landing before `__h_cback` takes its copy can't be seen: the copy itself is then wrong.
+- Nor can one in the few instructions after the last check.
+
+**Verification (ARMX6, MWC 0.47 A9 build).**
+- **New `mwcruntest cbcorrupt`:** a thread on another core keeps writing &DEADBEEF into the block's r2 while core-0 threads spin. The check caught it: "the callback register block changed between the kernel writing it and UnixLib using it … r2 (word 2): was &020BE83F, now &DEADBEEF", then a stop.
+  - Before that, twice, a spinning thread got r2 = &DEADBEEF unseen: the limits above.
+- **`ctxcorrupt`:** still caught by P126's check.
+- **No false alarms:** with every check on, `regcheck 20` (24 + 68 loops) and `regcheckwimp 20` (605 polls) pass, 0 wrong.
+- **Host:** `make check` passes.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
