@@ -141,6 +141,15 @@
      popenfork (P79) popen with a pthread_atfork prepare handler that joins
                an aux thread (OpenBLAS): no abort; write-mode pipes
                closed out of order.
+     trimrace [n] (P129) an aux thread maps 6 MB and shrinks it to a
+               page with mremap (the cache's trim gives back more than
+               128 pages, letting the lock go between batches) while this core maps 4.7 MB from
+               the same cached pages and writes every page: no page of
+               this core's mapping may be taken away.  Needs
+               UnixLib$MMapCache 4 (TrimRace sets it).
+     fatalmap  (P130) writes to a PROT_NONE page of its own mapping with
+               no handler: the fatal report must name the data address,
+               UnixLib's mmap area and the page's state.  Ends the program.
      pmprace   (P78) 2 aux threads mprotect, and MAP_FIXED, the same
                pages at the same moment: every call succeeds, zeros after.
      eprintf   (P76) fprintf to an unbuffered file: return values, %n,
@@ -3375,6 +3384,128 @@ pmprace_mode (void)
   return bad;
 }
 
+/* (P129) The cache's trim on an aux thread let the lock go between
+   batches of pages it gave back, and another thread's new mapping could
+   take the later batches' cached pages meanwhile; they were then given
+   back from under it (0 A.D. on the ARMX6).  */
+#include <setjmp.h>
+#include <signal.h>
+#define TR_AUX (1536u * 4096u)	/* 6 MB */
+#define TR_C0 (1200u * 4096u)	/* 4.7 MB */
+static volatile int tr_stop;
+static volatile long tr_aux_rounds, tr_aux_bad;
+static sigjmp_buf tr_jmp;
+static volatile unsigned int tr_fault_addr;
+
+static void
+tr_segv (int sig, siginfo_t *si, void *uc)
+{
+  (void) sig;
+  (void) uc;
+  tr_fault_addr = (unsigned int) si->si_addr;
+  siglongjmp (tr_jmp, 1);
+}
+
+static void *
+trimrace_worker (void *arg)
+{
+  (void) arg;
+  while (!tr_stop)
+    {
+      unsigned char *p = mmap (NULL, TR_AUX, PROT_READ | PROT_WRITE,
+			       MAP_PRIVATE | MAP_ANON, -1, 0);
+      if (p == MAP_FAILED)
+	{
+	  tr_aux_bad++;
+	  continue;
+	}
+      for (size_t i = 0; i < TR_AUX; i += 4096)
+	p[i] = 1;
+      /* mremap's shrink is the call whose own hold is its only one
+	 (munmap's PTHREAD_UNSAFE is a second), so its trim lets the
+	 lock go.  */
+      void *k = mremap (p, TR_AUX, 4096, 0);
+      if (k != p)
+	tr_aux_bad++;
+      munmap (p, 4096);
+      tr_aux_rounds++;
+    }
+  return NULL;
+}
+
+static int
+trimrace_mode (int argc, char **argv)
+{
+  int rounds = argc > 2 ? atoi (argv[2]) : 600;
+  const char *c = getenv ("UnixLib$MMapCache");
+  printf ("trimrace: UnixLib$MMapCache %s, %d rounds\n", c ? c : "(unset)",
+	  rounds);
+  struct sigaction sa, old;
+  memset (&sa, 0, sizeof (sa));
+  sa.sa_sigaction = tr_segv;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction (SIGSEGV, &sa, &old);
+  pthread_t t;
+  make (&t, trimrace_worker, NULL);
+  volatile long faults = 0, nonzero = 0, failed = 0;
+  volatile unsigned int first_fault = 0;
+  long long t0 = now_ns ();
+  for (int r = 0; r < rounds; r++)
+    {
+      unsigned char *volatile q = mmap (NULL, TR_C0, PROT_READ | PROT_WRITE,
+			       MAP_PRIVATE | MAP_ANON, -1, 0);
+      if (q == MAP_FAILED)
+	{
+	  failed++;
+	  continue;
+	}
+      static volatile size_t i;
+      i = 0;
+      if (sigsetjmp (tr_jmp, 1))
+	{
+	  if (!faults++)
+	    first_fault = tr_fault_addr;
+	  i += 4096;
+	}
+      for (; i < TR_C0; i += 4096)
+	{
+	  nonzero += q[i] != 0;
+	  q[i] = 2;
+	}
+      munmap (q, TR_C0);
+    }
+  long long t1 = now_ns ();
+  tr_stop = 1;
+  pthread_join (t, NULL);
+  sigaction (SIGSEGV, &old, NULL);
+  printf ("trimrace: %d rounds here, %ld on the aux thread, %lld ms;"
+	  " faults %ld (first at &%08X), not zeroed %ld, mmap failed %ld/%ld\n",
+	  rounds, tr_aux_rounds, (t1 - t0) / 1000000, faults, first_fault,
+	  nonzero, failed, tr_aux_bad);
+  int bad = faults || nonzero || failed || tr_aux_bad;
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
+/* (P130) A fatal SIGSEGV's report says where the data address is.  */
+static int
+fatalmap_mode (void)
+{
+  volatile char *p = mmap (NULL, 3 * 4096, PROT_READ | PROT_WRITE,
+			   MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (p == MAP_FAILED || mprotect ((char *) p + 4096, 4096, PROT_NONE))
+    {
+      printf ("WRONG: no mapping\nFAIL\n");
+      return 1;
+    }
+  printf ("fatalmap: writing to &%08X (PROT_NONE); the report should say"
+	  " so\n", (unsigned int) (p + 4096 + 12));
+  fflush (stdout);
+  p[4096 + 12] = 1;
+  printf ("WRONG: no fault\nFAIL\n");
+  return 1;
+}
+
 /* (P79) Octave's gap 23: a pthread_atfork prepare handler that joins a
    thread on another core (as OpenBLAS's does), run by popen's vfork.
    popen held thread switching off across the call, so the join's wait
@@ -5425,6 +5556,10 @@ main (int argc, char **argv)
     return pmpmt_mode ();
   if (strcmp (mode, "eprintf") == 0)
     return eprintf_mode ();
+  if (strcmp (mode, "trimrace") == 0)
+    return trimrace_mode (argc, argv);
+  if (strcmp (mode, "fatalmap") == 0)
+    return fatalmap_mode ();
   if (strcmp (mode, "pmprace") == 0)
     return pmprace_mode ();
   if (strcmp (mode, "popenfork") == 0)
