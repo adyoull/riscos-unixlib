@@ -162,7 +162,7 @@ index 00d5939..df9d870 100644
  }
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sound/dsp.c b/gcc4/recipe/files/gcc/libunixlib/sound/dsp.c
-index 8a2eb72..ed83f99 100644
+index 8a2eb72..dc99808 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sound/dsp.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sound/dsp.c
 @@ -16,6 +16,10 @@
@@ -372,16 +372,22 @@ index 8a2eb72..ed83f99 100644
          && (err = check_state (&state)) == NULL
          && !(state & DRState_Active)
         )
-@@ -191,7 +294,7 @@ __dspopen (struct __unixlib_fd *fd, const char *file, int mode)
+@@ -191,23 +294,30 @@ __dspopen (struct __unixlib_fd *fd, const char *file, int mode)
    /*
      Set the defaults but don't activate them yet.
    */
 -  err = set_defaults (fd, 2, 2, 44100, 0);
 +  err = set_defaults (fd, 2, AFMT_S16_LE, 44100, 0);
  #endif
++  /* 2026 (P123, the GNU Octave port's gap 32): no DigitalRenderer (it
++     isn't installed, as on RISC OS Open's own ROL builds) is ENODEV, not
++     the RISC OS error ("File 'System:Modules.DRenderer' not found"), so
++     a program can tell there is no sound device.  */
++  if (err && DRender_ReadState () == -1)
++    return (void *) __set_errno (ENODEV);
    if (err)
      return (void *) __ul_seterr (err, EOPSYS);
-@@ -199,15 +302,16 @@ __dspopen (struct __unixlib_fd *fd, const char *file, int mode)
+   return (void *) 1; /* Dummy value */
  }
  
  
@@ -403,7 +409,7 @@ index 8a2eb72..ed83f99 100644
      }
    return 0;
  }
-@@ -221,8 +325,8 @@ __dsplseek (struct __unixlib_fd *fd, __off_t lpos, int whence)
+@@ -221,8 +331,8 @@ __dsplseek (struct __unixlib_fd *fd, __off_t lpos, int whence)
  }
  
  
@@ -414,7 +420,7 @@ index 8a2eb72..ed83f99 100644
  {
    const _kernel_oserror *err;
  
-@@ -240,10 +344,24 @@ __dspwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
+@@ -240,10 +350,24 @@ __dspwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
    */
    {
      int state;
@@ -443,7 +449,7 @@ index 8a2eb72..ed83f99 100644
      if (err)
        return __ul_seterr (err, EOPSYS);
    }
-@@ -256,11 +374,25 @@ __dspwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
+@@ -256,11 +380,25 @@ __dspwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
    int left = nbyte;
    while (left > 0)
      {
@@ -473,7 +479,7 @@ index 8a2eb72..ed83f99 100644
          }
  
        void *next = (void*)((size_t)data + nbyte - left);
-@@ -271,7 +403,8 @@ __dspwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
+@@ -271,7 +409,8 @@ __dspwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
        if ((err = (dr_format == AFMT_S16_LE)
                   ? DRender_Stream16BitSamples (next, towrite >> 1)
                   : DRender_StreamSamples (next, towrite)) != NULL)
@@ -483,7 +489,7 @@ index 8a2eb72..ed83f99 100644
  
        left -= buffer_byte_size;
      }
-@@ -280,8 +413,8 @@ __dspwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
+@@ -280,8 +419,8 @@ __dspwrite (struct __unixlib_fd *fd, const void *data, int nbyte)
  }
  
  
@@ -494,7 +500,7 @@ index 8a2eb72..ed83f99 100644
  {
    request &= 0xffff;
  
-@@ -327,8 +460,13 @@ __dspioctl (struct __unixlib_fd *fd, unsigned long request, void *arg)
+@@ -327,8 +466,13 @@ __dspioctl (struct __unixlib_fd *fd, unsigned long request, void *arg)
          {
            int blksize = DRENDERER_BUFFER_SIZE * dr_channels;
  
@@ -509,7 +515,7 @@ index 8a2eb72..ed83f99 100644
            *((int *)arg) = blksize;
  
            return 0;
-@@ -345,8 +483,23 @@ __dspioctl (struct __unixlib_fd *fd, unsigned long request, void *arg)
+@@ -345,8 +489,23 @@ __dspioctl (struct __unixlib_fd *fd, unsigned long request, void *arg)
        case SNDCTL_DSP_SETFRAGMENT & 0xffff:
          {
            int fragspec  = *((int *)arg);
@@ -535,7 +541,7 @@ index 8a2eb72..ed83f99 100644
  
            /* fragsize is in bytes, but the buffer size used
               by DigitalRenderer is in samples */
-@@ -356,7 +509,22 @@ __dspioctl (struct __unixlib_fd *fd, unsigned long request, void *arg)
+@@ -356,7 +515,22 @@ __dspioctl (struct __unixlib_fd *fd, unsigned long request, void *arg)
  
            if (dr_fragscale == 0)
              dr_fragscale = 1;
@@ -558,7 +564,7 @@ index 8a2eb72..ed83f99 100644
  
            if (!set_defaults (fd, 0, 0, 0, fragments))
              return 0;
-@@ -405,3 +573,650 @@ __dspioctl (struct __unixlib_fd *fd, unsigned long request, void *arg)
+@@ -405,3 +579,658 @@ __dspioctl (struct __unixlib_fd *fd, unsigned long request, void *arg)
  
    return __set_errno (EINVAL);
  }
@@ -1121,6 +1127,14 @@ index 8a2eb72..ed83f99 100644
 +			  || strcasecmp (want, "DRender") == 0);
 +  int force_ssb = want && strcasecmp (want, "SharedSound") == 0;
 +  void *ret;
++
++  /* 2026 (P123, the GNU Octave port's gap 30): /dev/dsp only plays; a
++     read gives nothing.  Opening it for reading alone (a capture device,
++     as PortAudio's OSS host API probes for one) used to succeed, so an
++     input device was listed that never recorded anything.  Writing and
++     read/write opens are as before.  */
++  if ((fd->fflag & O_ACCMODE) == O_RDONLY)
++    return (void *) __set_errno (ENODEV);
 +
 +  if (dsp_opens > 0 && dsp_backend != BACKEND_NONE)
 +    {
