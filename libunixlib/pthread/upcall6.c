@@ -144,6 +144,13 @@ __ul_upcall6_on (void)
     }
   if (!up6_env)
     return;
+  /* 2026 (P127, from Multicore, 16 Dec): not on RISC OS for Linux (its
+     HAL's PSR operations are in use, __ul_global.pvops): the handler's
+     MRS and MSR can't run there (an OS_UpCall 6 gave "Illegal
+     Instruction" in SVC mode, in the RMA copy), and it has no V3DRender
+     to make these UpCalls anyway.  */
+  if (__ul_global.pvops != NULL)
+    return;
 
   size_t size = (const char *) __ul_upcall6_stub_end
 		- (const char *) __ul_upcall6_stub;
