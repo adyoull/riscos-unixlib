@@ -6016,7 +6016,7 @@ index 9d432e6..0a3699e 100644
 +  return __set_errno (save_errno);
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s b/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
-index fada843..ba75aa1 100644
+index fada843..f07f405 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
 @@ -28,251 +28,57 @@
@@ -6317,7 +6317,7 @@ index fada843..ba75aa1 100644
  
  @ This is called from _signal.s::__h_cback and pthread_yield.
  @ Entered in SVC or IRQ mode with IRQs disabled.
-@@ -283,6 +89,41 @@ pthread_call_every:
+@@ -283,6 +89,43 @@ pthread_call_every:
  	NAME	__pthread_callback
  __pthread_callback:
  	PIC_LOAD v1
@@ -6341,6 +6341,8 @@ index fada843..ba75aa1 100644
 +	ADD	a4, a4, #1
 +	CMP	a4, #17
 +	BLO	61b
++	MOV	a2, #2			@ (P131) as written: context.c compares
++	STR	a2, [a3, #4]		@ the save area with it after the copy
 +	B	63f
 +62:	STR	a4, [a3, #12]
 +	STR	a2, [a3, #16]
@@ -6359,7 +6361,7 @@ index fada843..ba75aa1 100644
   
  	LDR	a3, .L2			@=__ul_global
   PICEQ "LDR	a3, [v1, a3]"
-@@ -333,7 +174,10 @@ __pthread_callback:
+@@ -333,7 +176,10 @@ __pthread_callback:
  	@ back on, so they don't get overwritten by another callback,
  	@ but the floating point instructions should only be called
  	@ from user mode
@@ -6371,7 +6373,7 @@ index fada843..ba75aa1 100644
  
  #ifndef __SOFTFP__
  #  ifdef __VFP_FP__
-@@ -396,7 +240,10 @@ __pthread_callback:
+@@ -396,7 +242,10 @@ __pthread_callback:
  
  	SWI	XOS_EnterOS	@ Back to supervisor mode
  
@@ -6383,7 +6385,7 @@ index fada843..ba75aa1 100644
  
  	LDR	a2, .L2		@=__ul_global
   PICEQ "LDR	a2, [v1, a2]"
-@@ -421,7 +268,43 @@ __pthread_callback:
+@@ -421,7 +270,43 @@ __pthread_callback:
  	LDR	r14, [r14]
  	LDR	r14, [r14, #__PTHREAD_CONTEXT_OFFSET]	@ __pthread_running_thread->saved_context
  
@@ -6427,7 +6429,7 @@ index fada843..ba75aa1 100644
  	LDR	a1, [r14, #16*4]	@ Get user PSR
  	MSR	SPSR_cxsf, a1		@ Put it into SPSR_SVC/IRQ (NOP on ARM2/3, shouldn't have any effect in 26bit mode)
  	LDMIA	r14, {r0-r14}^		@ Load USR mode regs
-@@ -430,6 +313,14 @@ __pthread_callback:
+@@ -430,6 +315,14 @@ __pthread_callback:
  
  	MOVS	pc, lr			@ Return (Valid for 26 and 32bit modes)
  
@@ -6442,7 +6444,20 @@ index fada843..ba75aa1 100644
  
  	@ Called because we are fast exiting from the context switcher
  	@ because some other context switching operation is already going on,
-@@ -445,6 +336,9 @@ skip_contextswitch:
+@@ -439,12 +332,22 @@ __pthread_callback:
+ 	@ On entry, a3 = __ul_global
+ 	@	    ip = ptr to fast access RMA block
+ skip_contextswitch:
++#if defined(__ARM_EABI__) && !defined(__SOFTFP__) && defined(__VFP_FP__)
++	@ (P131) No copy into a save area here: drop the mark.
++	LDR	a1, .L2+8		@ =__ul_ctx_dbg
++ PICEQ "LDR	a1, [v1, a1]"
++	MOV	a2, #0
++	STR	a2, [a1, #4]
++#endif
+ 	@ Indicate that this context switch did not occur
+ 	MOV	a1, #1
+ 	STR	a1, [a3, #GBL_PTH_CALLBACK_MISSED]
  
  	@ Exiting from the CallBack handler requires us to reload all registers from the
  	@ register save area which is at the beginning of the fast access RMA block
@@ -6452,7 +6467,7 @@ index fada843..ba75aa1 100644
  	LDR	a1, [r14, #16*4]	@ Get user PSR
  	MSR	SPSR_cxsf, a1		@ Put it into SPSR_SVC/IRQ (NOP on ARM2/3, shouldn't have any effect in 26bit mode)
  	LDMIA	r14, {r0-r14}^		@ Load USR mode regs
-@@ -455,6 +349,8 @@ skip_contextswitch:
+@@ -455,6 +358,8 @@ skip_contextswitch:
  .L2:
  	WORD	__ul_global
  	WORD	__pthread_running_thread
@@ -6461,7 +6476,7 @@ index fada843..ba75aa1 100644
  	DECLARE_FUNCTION __pthread_callback
  
  @ entry:
-@@ -506,11 +402,4 @@ __pthread_init_save_area:
+@@ -506,11 +411,4 @@ __pthread_init_save_area:
  	DECLARE_FUNCTION __pthread_init_save_area
  
  
@@ -7143,7 +7158,7 @@ index dc80526..c19fecb 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..497edad 100644
+index 4343190..cda58b3 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -2,7 +2,13 @@
@@ -7220,7 +7235,7 @@ index 4343190..497edad 100644
  
    /* Free the node if it is detached.  If it is not detached, then we
       cannot do anything until another thread joins with it.  */
-@@ -74,8 +108,378 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -74,8 +108,381 @@ __pthread_cleanup_idle (pthread_t node)
  #endif
  }
  
@@ -7549,6 +7564,9 @@ index 4343190..497edad 100644
 +      ctx_put (__ul_ctx_dbg[2] == 1
 +	       ? "the callback register block changed between the kernel"
 +		 " writing it and UnixLib using it"
++	       : __ul_ctx_dbg[2] == 3
++	       ? "the callback register block was copied into the thread's"
++		 " save area wrongly"
 +	       : "a thread's save area changed between the switch and the"
 +		 " restore");
 +      ctx_put (" (at ");
@@ -7563,7 +7581,7 @@ index 4343190..497edad 100644
 +      ctx_hex (__ul_ctx_dbg[4]);
 +      ctx_put (", now ");
 +      ctx_hex (__ul_ctx_dbg[5]);
-+      if (__ul_ctx_dbg[2] == 1)
++      if (__ul_ctx_dbg[2] != 2)
 +	{
 +	  for (int j = 0; j < 17; j++)
 +	    if ((unsigned int) j != i && __ul_ctx_dbg[7 + j] == __ul_ctx_dbg[5])
@@ -7590,7 +7608,7 @@ index 4343190..497edad 100644
 +	}
 +    }
 +  static const char msg[] =
-+    "UnixLib: a thread's saved registers changed while it was switched out"
++    "UnixLib: a thread's registers were changed outside it"
 +    " (UnixLib$CtxCheck); details in <Wimp$ScrapDir>.ULCtxCheck\n";
 +  (void) write (2, msg, sizeof (msg) - 1);
 +  abort ();
@@ -7599,7 +7617,7 @@ index 4343190..497edad 100644
  void
  __pthread_context_switch (void)
  {
-@@ -89,8 +493,48 @@ __pthread_context_switch (void)
+@@ -89,8 +496,72 @@ __pthread_context_switch (void)
    __pthread_running_thread->thread_errno = errno;
  #endif
  
@@ -7610,6 +7628,30 @@ index 4343190..497edad 100644
 +  /* 2026 (P126): UnixLib$CtxCheck, read once.  */
 +  if (ctx_check < 0)
 +    __ul_ctx_check_init ();
++  /* 2026 (P131): _context.s found the callback block as __h_cback
++     copied it ([1] = 2) and copied it into the save area: the save area
++     must now hold the same 17 words.  Before P131 nothing compared the
++     two (P126's sum is taken from the save area, after the copy), and
++     0 A.D.'s crash, r2 taking r10's value, is a word 8 words on.  */
++  if (ctx_check && __ul_ctx_dbg[1] == 2)
++    {
++      struct __pthread_saved_context *c = __pthread_running_thread->saved_context;
++      __ul_ctx_dbg[1] = 0;
++      for (unsigned int i = 0; c != NULL && i < 17; i++)
++	{
++	  unsigned int v = (unsigned int) (i < 16 ? c->r[i] : c->spsr);
++	  if (v == __ul_ctx_dbg[7 + i])
++	    continue;
++	  __ul_ctx_dbg[3] = i;
++	  __ul_ctx_dbg[4] = __ul_ctx_dbg[7 + i];
++	  __ul_ctx_dbg[5] = v;
++	  __ul_ctx_dbg[6] = (unsigned int) c;
++	  __ul_ctx_dbg[2] = 3;
++	  c->r[15] = (int) __ul_ctx_check_stop;
++	  c->spsr &= ~0x20;
++	  break;
++	}
++    }
 +  if (ctx_check && __pthread_running_thread->saved_context != NULL)
 +    ctx_store (__pthread_running_thread->saved_context);
 +
@@ -7648,7 +7690,7 @@ index 4343190..497edad 100644
    /* Loop around the list looking for a thread that is running.  */
    int iter = 0;
    do
-@@ -113,7 +557,9 @@ __pthread_context_switch (void)
+@@ -113,7 +584,9 @@ __pthread_context_switch (void)
        next = __pthread_running_thread->next;
  
        /* Free up any idle threads that are found */
@@ -7659,7 +7701,7 @@ index 4343190..497edad 100644
          {
            if (__pthread_thread_list->state == STATE_IDLE)
              {
-@@ -130,16 +576,34 @@ __pthread_context_switch (void)
+@@ -130,16 +603,34 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -7696,7 +7738,7 @@ index 4343190..497edad 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +621,9 @@ __pthread_context_switch (void)
+@@ -157,6 +648,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -7706,7 +7748,7 @@ index 4343190..497edad 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,13 +632,30 @@ __pthread_context_switch (void)
+@@ -165,13 +659,30 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -7738,7 +7780,7 @@ index 4343190..497edad 100644
    if (__pthread_running_thread->cancelpending
        && __pthread_running_thread->cancelstate == PTHREAD_CANCEL_ENABLE
        && __pthread_running_thread->canceltype == PTHREAD_CANCEL_ASYNCHRONOUS)
-@@ -180,6 +664,13 @@ __pthread_context_switch (void)
+@@ -180,6 +691,13 @@ __pthread_context_switch (void)
        __pthread_running_thread->saved_context->r[15] = (int)pthread_testcancel;
      }
  
