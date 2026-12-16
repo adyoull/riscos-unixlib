@@ -3631,6 +3631,32 @@ When more pages are cached than the cache's limit, `pmp_trim` gives the highest 
 
 **Verification (ARMX6).** New `mwcruntest fatalmap` writes into a PROT_NONE page of its own mapping with no handler. The report says: "Data address &6203F00C: UnixLib's mmap area 1 (base &6203E000, 16384 pages, 125 cached), page 1: PROT_NONE (hidden), prot 0".
 
+### P131. UnixLib$CtxCheck also checks the copy of the callback block into the save area (`pthread/_context.s`, `pthread/context.c`) - commit `e35a902`
+
+**Why.** 0AD's run 4 of the 10-run series (16 Dec, UnixLib 5.0.3.13, MWC build 89) repeated M5b exactly: r2 took r10's value between two register-only instructions in `etna_draw_vbo`. 0AD noted that r10 is 8 words after r2, and asked whether any core-0 path copies registers in two halves of eight.
+
+UnixLib's does. `__pthread_callback` copies the callback block into the thread's save area with two `LDMIA`/`STMIA` pairs of eight registers (a3, a4, v1–v6). Word 2 travels in v1 in the first pair, and word 10 in v1 in the second. Nothing checked that copy:
+- P128 compares the block with `__h_cback`'s copy *before* it;
+- P126's sum is taken from the save area *after* it.
+
+A wrong copy would have passed both.
+
+**Change.** With `UnixLib$CtxCheck` set:
+- **At `__pthread_callback`'s entry:** when the block matches `__h_cback`'s copy, the check marks the copy as checked (`__ul_ctx_dbg[1]` = 2) instead of dropping it.
+- **`skip_contextswitch`:** drops the mark, since it makes no copy.
+- **`__pthread_context_switch`:** with the mark set, it compares the outgoing thread's save area (r0–r15 and the PSR) with that copy before taking P126's sum. On a difference, the thread's pc becomes `__ul_ctx_check_stop`. Its report says "the callback register block was copied into the thread's save area wrongly", with the word, both values and the block.
+- **A callback taken during the switch** (the scheduler runs in USR mode) goes through `skip_contextswitch` and drops the mark. Its block copy can therefore never be compared with the first switch's save area: that switch goes unchecked rather than raising a false alarm.
+
+**Coverage with `UnixLib$CtxCheck` now:** from `__h_cback`'s entry to the final `LDMIA`, every word of a switched thread's registers is compared at each step: the block, the copy into the save area, the time switched out, and the restore. Still not covered: a change before `__h_cback` takes its copy (the kernel's side), and the few instructions after the last check.
+
+**Verification (ARMX6, MWC 0.47 build 89, check on).**
+- **`regcheck 20` and `regcheckwimp 20`** (core-0 threads switched by the ticker while workers forward SWIs): 0 wrong, no false alarm.
+- **`cbcorrupt`** (a worker keeps writing &DEADBEEF into the block's r2), run twice each with rc11 and with rc13:
+  - rc11 caught nothing in either 10-second run (about 500 wrong values each). The P128 checks only see a write that lands between the copy and the compare, and that is a matter of timing.
+  - rc13 missed once, and in its second run the new check caught it: "the callback register block was copied into the thread's save area wrongly … r2 (word 2): was &020BEC05, now &DEADBEEF".
+- **`ctxcorrupt`:** still caught by P126's check ("r2 … (the saved r10's value)").
+- The stderr line at a stop now reads "a thread's registers were changed outside it", for every kind; the file has the details.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
