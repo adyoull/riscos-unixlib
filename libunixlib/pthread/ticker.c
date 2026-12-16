@@ -56,6 +56,53 @@ static int startup_handle, startup_version;
 static int first_start_handle = -1;
 static unsigned starts, filter_moves, filter_errors;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#include <internal/mwc.h>
+
+/* 2026 (P132, for 0 A.D. on the ARMX6): with UnixLib$TickerSolo set (not
+   "0") before the program starts, and threads on other cores (MWC), the
+   ticker doesn't run while only one of the program's threads is on core
+   0 (MWC's idle thread not counted): there is nothing to time-slice, and
+   0 A.D.'s main thread was being switched out to the idle thread and
+   back 50 times a second.  Core-0 threads then change only when one
+   blocks or yields (the idle thread's work, an aux thread's fault or
+   signal, waits for one that does).  The ticker starts again when a
+   second core-0 thread is made.  Off by default.  */
+static int solo_env = -1;
+static int solo_held;		/* the ticker is off for this reason */
+static unsigned solo_stops;
+
+static int
+solo_wanted (void)
+{
+  if (solo_env < 0)
+    {
+      char v[4];
+      int len = 0;
+      solo_env = _swix (OS_ReadVarVal, _INR(0,4) | _OUT(2),
+			"UnixLib$TickerSolo", v, sizeof (v) - 1, 0, 3,
+			&len) == NULL && len >= 1 && v[0] != '0';
+    }
+  return solo_env;
+}
+
+/* Whether at most one thread other than EXCEPT (and the idle thread) is
+   on core 0 and hasn't ended.  */
+static int
+solo_now (pthread_t except)
+{
+  if (!__ul_mwc_on || !solo_wanted ())
+    return 0;
+  int n = 0;
+  for (pthread_t t = __pthread_thread_list; t != NULL; t = t->next)
+    if (t != except && t->state != STATE_IDLE && !__ul_mwc_is_idle (t))
+      n++;
+  return n <= 1;
+}
+
+static void solo_hold (void);
+#endif
+
 /* Task handle and Wimp version (Wimp_ReadSysInfo 5), 0 when not in the
    desktop or not a Wimp task.  */
 void
@@ -228,6 +275,14 @@ __pthread_start_ticker (void)
 
   if (!gbl->pthread_system_running || gbl->pthread_num_running_threads <= 1)
     return;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (solo_now (NULL))		/* (P132) */
+    {
+      solo_hold ();
+      return;
+    }
+  solo_held = 0;
+#endif
 
   busy++;
   set_filters (b, current_task ());
@@ -268,8 +323,52 @@ __pthread_ticker_recheck (void)
   if (busy || !gbl->pthread_system_running
       || gbl->pthread_num_running_threads <= 1)
     return;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* (P132) The idle thread is made before MWC is on: the first switches
+     after that find the ticker running for one core-0 thread.  The
+     filters would start it again (post-filter), so they go too.  */
+  if (solo_held || solo_now (NULL))
+    {
+      if (!solo_held)
+	solo_hold ();
+      return;
+    }
+#endif
   set_filters (block (), current_task ());
 }
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* (P132) Stop the ticker and remove the filters, for UnixLib$TickerSolo.  */
+static void
+solo_hold (void)
+{
+  if (!solo_held)
+    solo_stops++;
+  solo_held = 1;
+  __pthread_stop_ticker ();
+}
+
+/* (P132) From pthread_exit, as LEAVING (a core-0 thread) ends while
+   threads on other cores run: the ticker stops if one core-0 thread is
+   left.  */
+void
+__pthread_ticker_solo_check (pthread_t leaving)
+{
+  if (!busy && __ul_global.pthread_system_running && solo_now (leaving))
+    solo_hold ();
+}
+
+/* (P132) For tests: ticker calls so far, whether the ticker runs, and
+   whether UnixLib$TickerSolo is holding it off.  */
+unsigned int
+__pthread_ticker_state (int *running, int *held)
+{
+  struct __pthread_callevery_block *b = block ();
+  *running = b != NULL && b->ticker_started;
+  *held = solo_held;
+  return b != NULL ? b->ticks : 0;
+}
+#endif
 
 /* Called by __pthread_prog_fini once the ticker is stopped and the filters
    removed, before the RMA block is freed: let the module go.  */

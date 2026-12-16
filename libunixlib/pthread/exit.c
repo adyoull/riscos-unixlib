@@ -97,6 +97,15 @@ pthread_exit (void *status)
       /* There is no need for the ticker if there is only one thread left.  */
       __pthread_stop_ticker ();
     }
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P132): UnixLib$TickerSolo: nor while one core-0 thread is left
+     with threads on other cores.  */
+  else if (__ul_mwc_on)
+    {
+      extern void __pthread_ticker_solo_check (pthread_t);
+      __pthread_ticker_solo_check (__pthread_running_thread);
+    }
+#endif
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   /* 2026 (P17): the main thread leaving while threads on other cores run
