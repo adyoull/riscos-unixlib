@@ -193,17 +193,52 @@ __getenv_from_env (const char *name)
    name doesn't contain a $ then we look the value up in the program's
    private environment.
    Return found value or NULL.  */
+/* 2026 (P124): the value of a RISC OS variable is a buffer from
+   __getenv_from_os that the next call frees.  It was one buffer for the
+   whole program: two threads calling getenv freed each other's (and freed
+   it twice), corrupting the heap.  Found with mwcruntest regcheck on the
+   ARMX6 (three threads on other cores reading Wimp$ScrapDir: the bytes
+   "SCSI" in a freed block's links, and a data abort freeing a thread's
+   malloc cache at pthread_join); a thread switch on core 0 between the
+   free and the store could do the same.  Once threads exist, each thread
+   has its own buffer (thread-specific data, freed when the thread ends),
+   so a value stays valid until the same thread's next call, as before for
+   a single thread.  Before any thread exists, the one buffer is used as
+   before.  */
+static pthread_once_t getenv_once = PTHREAD_ONCE_INIT;
+static pthread_key_t getenv_key;
+static int getenv_key_ok;
+
+static void
+getenv_key_init (void)
+{
+  getenv_key_ok = pthread_key_create (&getenv_key, free) == 0;
+}
+
 char *
 getenv (const char *name)
 {
   if (strchr (name, '$'))
     {
       static char *buf = NULL;
+      char *val = __getenv_from_os (name, NULL, 0, NULL);
 
-      free (buf);
-      buf = __getenv_from_os (name, NULL, 0, NULL);
-
-      return buf;
+      if (!__ul_global.pthread_system_running)
+	{
+	  free (buf);
+	  buf = val;
+	  return val;
+	}
+      (void) pthread_once (&getenv_once, getenv_key_init);
+      if (getenv_key_ok)
+	{
+	  char *old = pthread_getspecific (getenv_key);
+	  if (pthread_setspecific (getenv_key, val) == 0)
+	    free (old);
+	}
+      /* (Without a key the value is never freed: a small leak, not a
+	 buffer another thread may still be reading.)  */
+      return val;
     }
   else
     return __getenv_from_env (name);

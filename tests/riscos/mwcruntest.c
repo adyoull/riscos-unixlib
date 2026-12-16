@@ -1874,6 +1874,187 @@ lseekread_mode (void)
   return res != NULL;
 }
 
+/* 2026: register integrity on core 0 while workers send SWIs (riscos-mesa,
+   16 Dec: 0 A.D.'s main thread on core 0 had r2 replaced by r10's value
+   between two register-only instructions, with its task pool on the
+   workers).  Core-0 threads (the main thread too), switched by UnixLib's
+   ticker, run an ARM loop that keeps r0-r12 in a known relation and checks
+   it at every step; aux threads meanwhile send SWIs to core 0 (getenv:
+   OS_ReadVarVal; lseek + read: OS_Args, OS_GBPB) as fast as they can.
+   Any register changed behind the code's back is caught, with all 13.  */
+extern int rc_spin (void);
+unsigned int rc_regs[13];
+__asm__ (".text\n"
+	 ".arm\n"
+	 ".align 2\n"
+	 ".global rc_spin\n"
+	 ".type rc_spin, %function\n"
+	 "rc_spin:\n\t"
+	 "push {r4-r11, lr}\n\t"
+	 "mov r0, #0\n\t"
+	 "mov r1, #0x01000000\n\t"
+	 "mov r2, #0x02000000\n\t"
+	 "mov r3, #0x03000000\n\t"
+	 "mov r4, #0x04000000\n\t"
+	 "mov r5, #0x05000000\n\t"
+	 "mov r6, #0x06000000\n\t"
+	 "mov r7, #0x07000000\n\t"
+	 "mov r8, #0x08000000\n\t"
+	 "mov r9, #0x09000000\n\t"
+	 "mov r10, #0x0a000000\n\t"
+	 "mov r11, #0x0b000000\n\t"
+	 "mov r12, #0x0c000000\n"
+	 "1:\n\t"
+	 "eor lr, r1, r0\n\tcmp lr, #0x01000000\n\tbne 9f\n\t"
+	 "eor lr, r2, r0\n\tcmp lr, #0x02000000\n\tbne 9f\n\t"
+	 "eor lr, r3, r0\n\tcmp lr, #0x03000000\n\tbne 9f\n\t"
+	 "eor lr, r4, r0\n\tcmp lr, #0x04000000\n\tbne 9f\n\t"
+	 "eor lr, r5, r0\n\tcmp lr, #0x05000000\n\tbne 9f\n\t"
+	 "eor lr, r6, r0\n\tcmp lr, #0x06000000\n\tbne 9f\n\t"
+	 "eor lr, r7, r0\n\tcmp lr, #0x07000000\n\tbne 9f\n\t"
+	 "eor lr, r8, r0\n\tcmp lr, #0x08000000\n\tbne 9f\n\t"
+	 "eor lr, r9, r0\n\tcmp lr, #0x09000000\n\tbne 9f\n\t"
+	 "eor lr, r10, r0\n\tcmp lr, #0x0a000000\n\tbne 9f\n\t"
+	 "eor lr, r11, r0\n\tcmp lr, #0x0b000000\n\tbne 9f\n\t"
+	 "eor lr, r12, r0\n\tcmp lr, #0x0c000000\n\tbne 9f\n\t"
+	 "add r0, r0, #1\n\tadd r1, r1, #1\n\tadd r2, r2, #1\n\t"
+	 "add r3, r3, #1\n\tadd r4, r4, #1\n\tadd r5, r5, #1\n\t"
+	 "add r6, r6, #1\n\tadd r7, r7, #1\n\tadd r8, r8, #1\n\t"
+	 "add r9, r9, #1\n\tadd r10, r10, #1\n\tadd r11, r11, #1\n\t"
+	 "add r12, r12, #1\n\t"
+	 "tst r0, #0x100000\n\t"
+	 "beq 1b\n\t"
+	 "mov r0, #0\n\t"
+	 "pop {r4-r11, pc}\n"
+	 "9:\n\t"
+	 "ldr lr, =rc_regs\n\t"
+	 "stmia lr, {r0-r12}\n\t"
+	 "mov r0, #1\n\t"
+	 "pop {r4-r11, pc}\n\t"
+	 ".ltorg\n"
+	 ".size rc_spin, .-rc_spin\n");
+
+static volatile int rc_stop, rc_bad;
+static volatile long rc_swis;
+static const char *rc_name = "<Wimp$ScrapDir>.ULRegCheck";
+
+static void
+rc_report (const char *who)
+{
+  if (rc_bad++ < 3)
+    {
+      printf ("WRONG (%s): registers r0-r12:", who);
+      for (int i = 0; i < 13; i++)
+	printf (" %08X", rc_regs[i]);
+      printf ("\n");
+      for (int i = 1; i < 13; i++)
+	if ((rc_regs[i] ^ rc_regs[0]) != (unsigned) i << 24)
+	  {
+	    unsigned want = rc_regs[0] | ((unsigned) i << 24);
+	    int from = -1;
+	    for (int j = 0; j < 13; j++)
+	      if (j != i && rc_regs[i] == rc_regs[j])
+		from = j;
+	    printf ("  r%d is %08X, should be %08X%s", i, rc_regs[i], want,
+		    from >= 0 ? " (another register's value: r" : "");
+	    if (from >= 0)
+	      printf ("%d)", from);
+	    printf ("\n");
+	  }
+    }
+}
+
+static void *
+rc_core0 (void *arg)
+{
+  long n = 0;
+  while (!rc_stop)
+    {
+      if (rc_spin () != 0)
+	rc_report ((const char *) arg);
+      n++;
+    }
+  return (void *) n;
+}
+
+static void *
+rc_sender (void *arg)
+{
+  (void) arg;
+  long n = 0;
+  int fd = open (rc_name, O_RDONLY);
+  char buf[256];
+  while (!rc_stop)
+    {
+      if (getenv ("Wimp$ScrapDir") == NULL)
+	n += 0;
+      if (fd >= 0)
+	{
+	  lseek (fd, (n * 97) % 3000, SEEK_SET);
+	  (void) read (fd, buf, sizeof buf);
+	}
+      n++;
+    }
+  if (fd >= 0)
+    close (fd);
+  __atomic_add_fetch (&rc_swis, n, __ATOMIC_RELAXED);
+  return NULL;
+}
+
+static int
+regcheck_mode (int seconds)
+{
+  setvbuf (stdout, NULL, _IONBF, 0);
+  printf ("regcheck: start\n");
+  FILE *f = fopen (rc_name, "wb");
+  if (f)
+    {
+      for (int i = 0; i < 4096; i++)
+	fputc (i & 255, f);
+      fclose (f);
+    }
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  pthread_t c[3], w[3];
+  static const char *names[3] = { "core-0 thread 1", "core-0 thread 2",
+				  "core-0 thread 3" };
+  int nc = 0, nw = 0;
+  for (int i = 0; i < 3; i++)
+    if (pthread_create (&c[nc], &c0, rc_core0, (void *) names[i]) == 0)
+      nc++;
+  for (int i = 0; i < 3; i++)
+    if (make (&w[nw], rc_sender, NULL) == 0)
+      nw++;
+  printf ("regcheck: %d core-0 threads and %d senders made\n", nc, nw);
+  long main_n = 0;
+  long long t0 = now_ns ();
+  while (now_ns () - t0 < (long long) seconds * 1000000000LL)
+    {
+      if (rc_spin () != 0)
+	rc_report ("main thread");
+      main_n++;
+    }
+  rc_stop = 1;
+  printf ("regcheck: stopping (main did %ld loops)\n", main_n);
+  long cn[3] = { 0, 0, 0 };
+  for (int i = 0; i < nc; i++)
+    {
+      void *r;
+      pthread_join (c[i], &r);
+      cn[i] = (long) r;
+    }
+  for (int i = 0; i < nw; i++)
+    pthread_join (w[i], NULL);
+  remove (rc_name);
+  printf ("regcheck: %d s, %d core-0 threads + main, %d senders; loops of"
+	  " 1M steps: main %ld, threads %ld %ld %ld; sender rounds %ld"
+	  " (each getenv + lseek + read); %d wrong\n", seconds, nc, nw, main_n,
+	  cn[0], cn[1], cn[2], (long) rc_swis, rc_bad);
+  printf ("%s\n", rc_bad || nc != 3 || nw != 3 ? "FAIL" : "PASS");
+  return rc_bad != 0;
+}
+
 /* 2026 (P118): an aux thread making a thread with an attribute asking
    for core 0: it is an aux thread all the same (as before), and with
    UnixLib$MWCTrace set the trace says so.  */
@@ -5049,6 +5230,8 @@ main (int argc, char **argv)
     return preadmix_mode ();
   if (strcmp (mode, "lseekread") == 0)
     return lseekread_mode ();
+  if (strcmp (mode, "regcheck") == 0)
+    return regcheck_mode (argc > 2 ? atoi (argv[2]) : 20);
   if (strcmp (mode, "core0fromaux") == 0)
     return core0fromaux_mode ();
   if (strcmp (mode, "closedown") == 0)
