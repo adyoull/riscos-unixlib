@@ -516,13 +516,19 @@ owner_dead (unsigned int owner)
   int handle = t->mwc_handle;
   if (handle == 0)
     return 0;
-  if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), handle, &state)
-      != NULL)
-    return 0;
+  /* 2026 (P125): an error means MWC no longer knows the thread: at
+     Wimp_CloseDown (and Service_NewApplication) it ends a task's threads
+     and frees their records (P115, for joins).  One that held the lock
+     then never lets go, and core 0 waited for ever (found on the ARMX6:
+     mwcruntest regcheckwimp, a Wimp task closing down while its worker
+     threads were in forwarded SWIs; the desktop stopped, "core 0 still
+     waiting for the big lock").  It's as dead as a killed one.  */
+  int gone = _swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), handle,
+		    &state) != NULL;
   if (__atomic_load_n (&bkl.owner, __ATOMIC_ACQUIRE) != owner
       || t->mwc_handle != handle || t->magic != PTHREAD_MAGIC)
     return 0;
-  return state == 4 || state == 5;
+  return gone || state == 4 || state == 5;
 }
 
 /* Take the lock for core 0 (if it hasn't got it), at semaphore DEPTH.  */
