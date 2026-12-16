@@ -2180,6 +2180,57 @@ ctxcorrupt_mode (void)
   return 1;
 }
 
+/* 2026 (P128): UnixLib$CtxCheck's callback-block check must catch the
+   block being written between the kernel writing it and UnixLib using
+   it.  A thread on another core keeps writing &DEADBEEF into the block's
+   r2 slot while core-0 threads spin in rc_spin and the ticker switches
+   them.  With UnixLib$CtxCheck 1 the program must stop with
+   <Wimp$ScrapDir>.ULCtxCheck naming the callback block and r2 (or a
+   save area, if the write lands later).  The block's address is
+   __ul_global.pthread_callevery_rma (offset 112, GBL_PTH_CALLEVERY_RMA).  */
+extern char __ul_global[];
+static volatile int cb_stop;
+
+static void *
+cb_writer (void *arg)
+{
+  volatile unsigned int *block = arg;
+  while (!cb_stop)
+    block[2] = 0xDEADBEEFu;
+  return NULL;
+}
+
+static int
+cbcorrupt_mode (void)
+{
+  setvbuf (stdout, NULL, _IONBF, 0);
+  volatile unsigned int *block = *(volatile unsigned int **) (__ul_global + 112);
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  pthread_t t, w;
+  if (pthread_create (&t, &c0, cc_spin, NULL) != 0
+      || make (&w, cb_writer, (void *) block) != 0)
+    {
+      printf ("WRONG: threads not made\nFAIL\n");
+      return 1;
+    }
+  printf ("cbcorrupt: block %p; a thread on another core writes its r2\n",
+	  (void *) block);
+  long n = 0;
+  long long t0 = now_ns ();
+  while (now_ns () - t0 < 10000000000LL)
+    {
+      if (rc_spin () != 0)
+	rc_report ("cbcorrupt main");
+      n++;
+    }
+  cb_stop = 1;
+  printf ("cbcorrupt: 10 s and not stopped (main %ld loops, %d wrong seen):"
+	  " UnixLib$CtxCheck didn't catch it\n", n, rc_bad);
+  return 1;
+}
+
 /* 2026 (P118): an aux thread making a thread with an attribute asking
    for core 0: it is an aux thread all the same (as before), and with
    UnixLib$MWCTrace set the trace says so.  */
@@ -5359,6 +5410,8 @@ main (int argc, char **argv)
     return regcheck_mode (argc > 2 ? atoi (argv[2]) : 20);
   if (strcmp (mode, "ctxcorrupt") == 0)
     return ctxcorrupt_mode ();
+  if (strcmp (mode, "cbcorrupt") == 0)
+    return cbcorrupt_mode ();
   if (strcmp (mode, "regcheckwimp") == 0)
     {
       rc_wimp = 1;
