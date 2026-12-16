@@ -3544,6 +3544,33 @@ From the GNU Octave port's gaps 28, 30 and 32 (`Octave/work/UNIXLIB-GAPS.md`, it
 
 **`regcheck`** was written for riscos-mesa's 0 A.D. M5b report (core 0's r2 took r10's value). It didn't reproduce that.
 
+### P125. Core 0 takes over the big lock from a thread MWC no longer knows (`pthread/mwcrun.c`) - commit `e499d06`
+
+**Problem.** At `Wimp_CloseDown` MWC ends a task's threads on other cores and frees their records. One that held UnixLib's big lock never let go, and core 0 waited for it for ever ("UnixLib: core 0 still waiting for the big lock", the desktop stopped).
+- **Why the takeover failed:** core 0 already takes the lock over from a thread that faulted or was killed (`owner_dead`). But it took `MWC_ThreadInfo`'s error, which means MWC doesn't know the thread, as "alive". P115 had handled the same case for joins.
+- **How it was found:** on the ARMX6, with `mwcruntest regcheckwimp`, a Wimp task closing down while its worker threads were in forwarded SWIs. The owner had to stop the task with Alt+Break.
+
+**Change.** That error counts as dead too. The existing checks still apply first: the lock still has that owner, with the same handle, and the node is still a thread.
+
+**Verification (ARMX6, MWC 0.47 A9 build).** `regcheckwimp 30` and `20` now end normally after `Wimp_CloseDown`.
+
+### P126. UnixLib$CtxCheck: check a switched-out thread's saved registers (`pthread/context.c`, `incl-local/pthread.h`) - commit `b0c4d4d`
+
+**Why.** For 0 A.D.'s M5b (riscos-mesa, Multicore, 0AD, 16 Dec): core 0's r2 took r10's value between two register-only instructions, with the task pool on other cores. Register tests (UnixLib's regcheck and regcheckwimp, Multicore's MWCTest33–35) found no restore path at fault. Multicore suggested checking whether a thread's saved context is written while it is switched out.
+
+**Change.** With `UnixLib$CtxCheck` set (not 0; read once):
+- **Switching out:** `__pthread_context_switch` copies the outgoing thread's saved r0–r15 and cpsr, with a checksum.
+- **Switching in:** before the incoming thread runs, they are checked, before an asynchronous cancellation changes the pc.
+- **On a difference:** a report goes to `<Wimp$ScrapDir>.ULCtxCheck`, written with SWIs (no stdio, no heap). For each changed word it gives the old and new value and whose saved value the new one is, then all 17 saved words. The thread is then sent to `__ul_ctx_check_stop`, which writes one line to stderr and aborts.
+- **Nothing is printed on the screen.**
+- **Unset (the default):** one test per switch, no other change.
+- **Struct:** `struct __pthread_saved_context` (internal) gains its fields at the end, after everything the assembler uses. New threads start with no checksum.
+
+**Verification (ARMX6, MWC).**
+- **New `mwcruntest ctxcorrupt`:** the main thread copies a switched-out core-0 thread's saved r10 into its saved r2. The check caught it: "r2 (word 2 …): saved &020F18E1, now &0A0F18E1 (the saved r10's value)", then SIGABRT, rc 198.
+- **No false alarms:** with the check on, `regcheck 20` and `regcheckwimp 20` pass, 0 wrong.
+- **The core-0 set, native on the ARMX6:** LockKeys … ITimer, Fenv, IllPC (all three cases) and Fault behaved as before.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
