@@ -1934,6 +1934,51 @@ __asm__ (".text\n"
 	 ".ltorg\n"
 	 ".size rc_spin, .-rc_spin\n");
 
+/* The same loop for 32K steps (about 10 ms): the Wimp variant polls
+   between calls, as a game's main loop does each frame.  */
+extern int rc_spin_short (void);
+__asm__ (".text\n"
+	 ".arm\n"
+	 ".align 2\n"
+	 ".global rc_spin_short\n"
+	 ".type rc_spin_short, %function\n"
+	 "rc_spin_short:\n\t"
+	 "push {r4-r11, lr}\n\t"
+	 "mov r0, #0\n\t"
+	 "mov r1, #0x01000000\n\tmov r2, #0x02000000\n\tmov r3, #0x03000000\n\t"
+	 "mov r4, #0x04000000\n\tmov r5, #0x05000000\n\tmov r6, #0x06000000\n\t"
+	 "mov r7, #0x07000000\n\tmov r8, #0x08000000\n\tmov r9, #0x09000000\n\t"
+	 "mov r10, #0x0a000000\n\tmov r11, #0x0b000000\n\tmov r12, #0x0c000000\n"
+	 "1:\n\t"
+	 "eor lr, r1, r0\n\tcmp lr, #0x01000000\n\tbne 9f\n\t"
+	 "eor lr, r2, r0\n\tcmp lr, #0x02000000\n\tbne 9f\n\t"
+	 "eor lr, r3, r0\n\tcmp lr, #0x03000000\n\tbne 9f\n\t"
+	 "eor lr, r4, r0\n\tcmp lr, #0x04000000\n\tbne 9f\n\t"
+	 "eor lr, r5, r0\n\tcmp lr, #0x05000000\n\tbne 9f\n\t"
+	 "eor lr, r6, r0\n\tcmp lr, #0x06000000\n\tbne 9f\n\t"
+	 "eor lr, r7, r0\n\tcmp lr, #0x07000000\n\tbne 9f\n\t"
+	 "eor lr, r8, r0\n\tcmp lr, #0x08000000\n\tbne 9f\n\t"
+	 "eor lr, r9, r0\n\tcmp lr, #0x09000000\n\tbne 9f\n\t"
+	 "eor lr, r10, r0\n\tcmp lr, #0x0a000000\n\tbne 9f\n\t"
+	 "eor lr, r11, r0\n\tcmp lr, #0x0b000000\n\tbne 9f\n\t"
+	 "eor lr, r12, r0\n\tcmp lr, #0x0c000000\n\tbne 9f\n\t"
+	 "add r0, r0, #1\n\tadd r1, r1, #1\n\tadd r2, r2, #1\n\t"
+	 "add r3, r3, #1\n\tadd r4, r4, #1\n\tadd r5, r5, #1\n\t"
+	 "add r6, r6, #1\n\tadd r7, r7, #1\n\tadd r8, r8, #1\n\t"
+	 "add r9, r9, #1\n\tadd r10, r10, #1\n\tadd r11, r11, #1\n\t"
+	 "add r12, r12, #1\n\t"
+	 "tst r0, #0x8000\n\t"
+	 "beq 1b\n\t"
+	 "mov r0, #0\n\t"
+	 "pop {r4-r11, pc}\n"
+	 "9:\n\t"
+	 "ldr lr, =rc_regs\n\t"
+	 "stmia lr, {r0-r12}\n\t"
+	 "mov r0, #1\n\t"
+	 "pop {r4-r11, pc}\n\t"
+	 ".ltorg\n"
+	 ".size rc_spin_short, .-rc_spin_short\n");
+
 static volatile int rc_stop, rc_bad;
 static volatile long rc_swis;
 static const char *rc_name = "<Wimp$ScrapDir>.ULRegCheck";
@@ -2001,6 +2046,8 @@ rc_sender (void *arg)
   return NULL;
 }
 
+static int rc_wimp;
+
 static int
 regcheck_mode (int seconds)
 {
@@ -2027,13 +2074,48 @@ regcheck_mode (int seconds)
     if (make (&w[nw], rc_sender, NULL) == 0)
       nw++;
   printf ("regcheck: %d core-0 threads and %d senders made\n", nc, nw);
-  long main_n = 0;
+  long main_n = 0, polls = 0;
+  int task = 0;
+  /* (regcheck wimp) The main thread is a Wimp task that polls between
+     short bursts, as 0 A.D.'s does each frame: MWC then serves the
+     workers' SWIs in this task's turns, and doorbells come while core 0
+     runs the main thread in USR mode between polls.  */
+  if (rc_wimp
+      && _swix (0x400C0, _INR (0, 3) | _OUT (1), 310, 0x4B534154,
+		"ULRegCheck", 0, &task) != NULL)
+    {
+      printf ("regcheck: Wimp_Initialise failed\n");
+      task = 0;
+    }
   long long t0 = now_ns ();
   while (now_ns () - t0 < (long long) seconds * 1000000000LL)
     {
-      if (rc_spin () != 0)
-	rc_report ("main thread");
-      main_n++;
+      if (task)
+	{
+	  int block[64];
+	  int reason = 0;
+	  for (int k = 0; k < 4; k++)
+	    {
+	      if (rc_spin_short () != 0)
+		rc_report ("main thread (Wimp)");
+	      main_n++;
+	    }
+	  /* Wimp_Poll, null events wanted.  */
+	  if (_swix (0x400C7, _INR (0, 1) | _OUT (0), 0, block, &reason)
+	      == NULL)
+	    polls++;
+	}
+      else
+	{
+	  if (rc_spin () != 0)
+	    rc_report ("main thread");
+	  main_n++;
+	}
+    }
+  if (task)
+    {
+      printf ("regcheck: %ld Wimp_Polls; main loops are 32K steps\n", polls);
+      _swix (0x400DD, _INR (0, 1), task, 0x4B534154);	/* Wimp_CloseDown */
     }
   rc_stop = 1;
   printf ("regcheck: stopping (main did %ld loops)\n", main_n);
@@ -2053,6 +2135,49 @@ regcheck_mode (int seconds)
 	  cn[0], cn[1], cn[2], (long) rc_swis, rc_bad);
   printf ("%s\n", rc_bad || nc != 3 || nw != 3 ? "FAIL" : "PASS");
   return rc_bad != 0;
+}
+
+/* 2026 (P126): UnixLib$CtxCheck must catch a switched-out thread's saved
+   registers being written.  A core-0 thread spins in rc_spin; while it is
+   switched out the main thread copies its saved r10 into its saved r2
+   (what 0 A.D.'s M5b looked like).  With UnixLib$CtxCheck 1 the program
+   must stop (abort) with <Wimp$ScrapDir>.ULCtxCheck naming r2; without
+   it, rc_spin reports the wrong r2 and the test says so.  The save area
+   pointer is the thread's second word (__PTHREAD_CONTEXT_OFFSET).  */
+static void *
+cc_spin (void *arg)
+{
+  (void) arg;
+  for (;;)
+    if (rc_spin () != 0)
+      {
+	rc_report ("ctxcorrupt thread");
+	return (void *) 1;
+      }
+}
+
+static int
+ctxcorrupt_mode (void)
+{
+  setvbuf (stdout, NULL, _IONBF, 0);
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  pthread_t t;
+  if (pthread_create (&t, &c0, cc_spin, NULL) != 0)
+    {
+      printf ("WRONG: thread not made\nFAIL\n");
+      return 1;
+    }
+  usleep (200000);			/* it runs, and is switched out */
+  int *ctx = ((int **) t)[1];
+  printf ("ctxcorrupt: the thread's saved r2 %08X, r10 %08X; r2 := r10\n",
+	  (unsigned) ctx[2], (unsigned) ctx[10]);
+  ctx[2] = ctx[10];
+  usleep (500000);			/* it runs again */
+  printf ("ctxcorrupt: still running: UnixLib$CtxCheck didn't stop it\n");
+  printf ("%s\n", rc_bad ? "(rc_spin saw the wrong r2)" : "");
+  return 1;
 }
 
 /* 2026 (P118): an aux thread making a thread with an attribute asking
@@ -5232,6 +5357,13 @@ main (int argc, char **argv)
     return lseekread_mode ();
   if (strcmp (mode, "regcheck") == 0)
     return regcheck_mode (argc > 2 ? atoi (argv[2]) : 20);
+  if (strcmp (mode, "ctxcorrupt") == 0)
+    return ctxcorrupt_mode ();
+  if (strcmp (mode, "regcheckwimp") == 0)
+    {
+      rc_wimp = 1;
+      return regcheck_mode (argc > 2 ? atoi (argv[2]) : 20);
+    }
   if (strcmp (mode, "core0fromaux") == 0)
     return core0fromaux_mode ();
   if (strcmp (mode, "closedown") == 0)
