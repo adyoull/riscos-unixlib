@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc12 (2026-12-16, pre-release, tag v5.0.3.14-rc12)
+
+5.0.3.14-rc11 plus P129 and P130. libtool `-version-info` 21:1:16 (unchanged). Tested on the ARMX6 with MWC (0.47, A9 build 88).
+
+- **The mmap cache's trim gives back one batch of pages at a time** (P129). A longer run, on another core, could give back pages that another thread's new mapping had just taken.
+- **A fatal SIGSEGV/SIGBUS report names the data address and what holds it** (P130): UnixLib's mmap area with the page's state, or a dynamic area by name.
+- **New tests:** `mwcruntest trimrace` and `mwcruntest fatalmap`.
+
 ## 5.0.3.14-rc11 (2026-12-16, pre-release, tag v5.0.3.14-rc11)
 
 5.0.3.14-rc10 plus P128. libtool `-version-info` 21:1:16 (unchanged). Tested on the ARMX6 with MWC (0.47, A9 build).

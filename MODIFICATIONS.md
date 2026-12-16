@@ -3605,6 +3605,32 @@ From the GNU Octave port's gaps 28, 30 and 32 (`Octave/work/UNIXLIB-GAPS.md`, it
 - **No false alarms:** with every check on, `regcheck 20` (24 + 68 loops) and `regcheckwimp 20` (605 polls) pass, 0 wrong.
 - **Host:** `make check` passes.
 
+### P129. The mmap cache's trim gives back one batch of pages at a time (`sys/mman-pmp.c`) - commit `1ff86c9`
+
+**Problem.** Found while reading the mmap code for 0 A.D.'s M8 (a memset into an unmapped page on the ARMX6, 16 Dec). riscos-mesa later showed that M8 was a different fault: the condition flags changed between a `cmp` and a `bls`, and a clearing loop then ran through 114 MB of the heap. This one is separate and real, but rare.
+
+When more pages are cached than the cache's limit, `pmp_trim` gives the highest cached pages back to RISC OS in runs, through `pmp_release`. A run could be longer than one batch (128 pages). Between batches, a thread on another core lets the big lock go for the SWIs (P77). Meanwhile another thread's `mmap` could take cached pages from a later batch of the same run: KEPT, then MAPPED, zeroed and in use. The trim's next batch then read them as mapped pages and gave them back. The new mapping was left with pages that had nothing behind them, so its next touch faulted.
+
+**When it can happen.** Only when the trim runs in a call whose own hold is the thread's only hold, on another core. `mremap` shrinking a mapping is one such call. `munmap`'s `PTHREAD_UNSAFE` is a second hold, so `munmap` never lets the lock go. malloc's calls are under malloc's lock.
+
+**Change.** `pmp_trim` passes at most 128 pages to each `pmp_release`. One batch's pages are read and marked BUSY with the lock held, and the scan goes on from what the pages are once the lock is back. The SWIs made are the same.
+
+**Verification.**
+- **ARMX6, MWC 0.47 build 88: new `mwcruntest trimrace 600`** (`UnixLib$MMapCache 4`). A thread on another core maps 6 MB and shrinks it to one page with `mremap`, while core 0 maps 4.7 MB and writes every page, and a SIGSEGV handler counts faults. It passes on rc12: 0 faults, every page zeroed.
+  - The rc11 library passed too (600 rounds, and 1,500 with `munmap`). The window is a few hundred microseconds and was never hit. So the fix rests on the reading above, not on a reproduction.
+- **On the same run:** `mapcache`, `pmprace`, `pmpmt` and the default `mwcruntest` set all pass.
+
+### P130. A fatal SIGSEGV/SIGBUS report names the data address and what holds it (`signal/post.c`, `sys/mman-pmp.c`) - commit `21d36b1`
+
+**Why.** M8's report gave the registers but not the faulting address, nor whose memory it was. Telling a heap use-after-free from a dynamic area with nothing behind it took a disassembly. Multicore asked for `*Where` after each crash for the same reason.
+
+**Change.** After the registers, the report for SIGSEGV and SIGBUS adds a "Data address" line:
+- **The address** comes from the exception path (P87). Otherwise it is decoded from the faulting ARM instruction.
+- **If it is in one of UnixLib's mmap areas:** the area, its base and size, how many pages are cached, and the page's state (free, reserved, mapped, PROT_NONE, cached, stale, busy, kept) and protection. The new `__pmp_describe` reads these without the lock, since the program is ending.
+- **Otherwise:** the dynamic area that holds it, by name, base, size and largest size, and whether the address is past its current size (found with `OS_DynamicArea` 3 and 2). If no area holds it: "the application space" or "no dynamic area found".
+
+**Verification (ARMX6).** New `mwcruntest fatalmap` writes into a PROT_NONE page of its own mapping with no handler. The report says: "Data address &6203F00C: UnixLib's mmap area 1 (base &6203E000, 16384 pages, 125 cached), page 1: PROT_NONE (hidden), prot 0".
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
