@@ -296,6 +296,12 @@ dr_open (struct __unixlib_fd *fd, const char *file, int mode)
   */
   err = set_defaults (fd, 2, AFMT_S16_LE, 44100, 0);
 #endif
+  /* 2026 (P123, the GNU Octave port's gap 32): no DigitalRenderer (it
+     isn't installed, as on RISC OS Open's own ROL builds) is ENODEV, not
+     the RISC OS error ("File 'System:Modules.DRenderer' not found"), so
+     a program can tell there is no sound device.  */
+  if (err && DRender_ReadState () == -1)
+    return (void *) __set_errno (ENODEV);
   if (err)
     return (void *) __ul_seterr (err, EOPSYS);
   return (void *) 1; /* Dummy value */
@@ -1132,6 +1138,14 @@ __dspopen (struct __unixlib_fd *fd, const char *file, int mode)
 			  || strcasecmp (want, "DRender") == 0);
   int force_ssb = want && strcasecmp (want, "SharedSound") == 0;
   void *ret;
+
+  /* 2026 (P123, the GNU Octave port's gap 30): /dev/dsp only plays; a
+     read gives nothing.  Opening it for reading alone (a capture device,
+     as PortAudio's OSS host API probes for one) used to succeed, so an
+     input device was listed that never recorded anything.  Writing and
+     read/write opens are as before.  */
+  if ((fd->fflag & O_ACCMODE) == O_RDONLY)
+    return (void *) __set_errno (ENODEV);
 
   if (dsp_opens > 0 && dsp_backend != BACKEND_NONE)
     {

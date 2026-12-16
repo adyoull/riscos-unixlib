@@ -20,8 +20,9 @@ __BEGIN_DECLS
 extern int feclearexcept (int __excepts) __THROW;
 
 /* Store implementation-defined representation of the exception flags
-   indicated by EXCEPTS in the object pointed to by FLAGP.  */
-extern void fegetexceptflag (fexcept_t *__flagp, int __excepts) __THROW;
+   indicated by EXCEPTS in the object pointed to by FLAGP.  2026 (P123):
+   int, as C99 says (it was declared void, and wasn't in the library).  */
+extern int fegetexceptflag (fexcept_t *__flagp, int __excepts) __THROW;
 
 /* Raise the supported exceptions represented by EXCEPTS.  */
 extern int feraiseexcept (int __excepts) __THROW;
@@ -62,8 +63,9 @@ extern int fesetenv (const fenv_t *__envp) __THROW;
 
 /* Save current exceptions in temporary storage, install environment
    represented by object pointed to by ENVP and raise exceptions
-   according to saved exceptions.  */
-extern void feupdateenv (const fenv_t *__envp) __THROW;
+   according to saved exceptions.  2026 (P123): int, as C99 says (it was
+   declared void, and wasn't in the library).  */
+extern int feupdateenv (const fenv_t *__envp) __THROW;
 
 #ifdef __USE_GNU
 #  ifndef __TARGET_SCL__

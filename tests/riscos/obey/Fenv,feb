@@ -1,0 +1,5 @@
+| fenvtest: fegetexceptflag and feupdateenv (P123), and /dev/dsp
+| refusing a read-only open.  Prints PASSED.
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 8000K
+Run <UST$Dir>.fenvtest

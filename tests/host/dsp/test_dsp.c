@@ -480,6 +480,19 @@ static void test_dr_takeover (void)
   CHECK (dr_state == 0, "without the variable, exit stops it as before");
 }
 
+/* 2026 (P123, Octave's gap 30): /dev/dsp only plays, so opening it for
+   reading alone fails with ENODEV; read/write still opens.  */
+static void test_rdonly_refused (void)
+{
+  fake_reset ();
+  errno = 0;
+  CHECK (dsp_open (O_RDONLY) == -1 && errno == ENODEV,
+	 "O_RDONLY refused with ENODEV (errno %d)", errno);
+  CHECK (!F.open, "O_RDONLY: no stream opened");
+  CHECK (dsp_open (O_RDWR) == 0, "O_RDWR still opens");
+  __dspclose (&FD);
+}
+
 int main (void)
 {
   test_two_opens ();
@@ -488,6 +501,7 @@ int main (void)
   test_dr_limits ();
   test_dr_takeover ();
   test_basic_s16_stereo ();
+  test_rdonly_refused ();
   test_formats ();
   test_partial_frames ();
   test_blocking_and_latency ();

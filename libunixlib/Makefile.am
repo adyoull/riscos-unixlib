@@ -151,10 +151,12 @@ fenv_src = \
 	fenv/feenablxcpt.c \
 	fenv/fegetenv.c \
 	fenv/fegetexcept.c \
+	fenv/fegetexcptflg.c \
 	fenv/fegetround.c \
 	fenv/feholdexcpt.c \
 	fenv/fesetenv.c \
 	fenv/fesetround.c \
+	fenv/feupdateenv.c \
 	fenv/fraiseexcpt.c \
 	fenv/fsetexcptflg.c \
 	fenv/ftestexcept.c
