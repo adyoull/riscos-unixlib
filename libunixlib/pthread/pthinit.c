@@ -169,6 +169,10 @@ __pthread_prog_init (void)
   if (mainthread.saved_context == NULL)
     __unixlib_fatal ("pthreads initialisation error: out of memory");
   mainthread.saved_context->ul_sumset = 0;	/* (P126) */
+  {
+    extern void __ul_ctx_check_init (void);
+    __ul_ctx_check_init ();	/* (P128) before the first callback */
+  }
 
 #if !defined(__SOFTFP__) && defined(__VFP_FP__)
   /* Store the ID of the VFP context that was created earlier on */

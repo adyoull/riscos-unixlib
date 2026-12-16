@@ -796,6 +796,26 @@ __h_cback:
 
 	MOV	lr, ip
  PICEQ "LDR	r11, [ip, #PTHREAD_CALLEVERY_RMA_GOT_PTR]"
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ 2026 (P128): with UnixLib$CtxCheck, copy the callback register
+	@ block as the kernel wrote it (__ul_ctx_dbg[7..23]); the paths
+	@ that use it compare it first (a1 = the pc, kept).
+	LDR	a3, .L9c		@ =__ul_ctx_dbg
+ PICEQ "LDR	a3, [r11, a3]"
+	LDR	a2, [a3]
+	TEQ	a2, #0
+	BEQ	72f
+	ADD	v1, a3, #28
+	MOV	a4, #0
+71:	LDR	a2, [ip, a4, LSL #2]
+	STR	a2, [v1, a4, LSL #2]
+	ADD	a4, a4, #1
+	CMP	a4, #17
+	BLO	71b
+	MOV	a2, #1
+	STR	a2, [a3, #4]		@ the copy is valid
+72:
+#endif
 	LDR	a3, .L9			@=__ul_memory
  PICEQ "LDR	a3, [r11, a3]"
 	LDR	a2, [a3, #MEM_ROBASE]
@@ -844,6 +864,39 @@ return_quickly:
 	ADD	a2, a2, #1
 	STR	a2, [a3, #4]
 1:
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ (P128) The block must still be as the kernel wrote it.
+	LDR	a3, .L9c		@ =__ul_ctx_dbg
+ PICEQ "LDR	a3, [r11, a3]"
+	LDR	a2, [a3, #4]
+	TEQ	a2, #0
+	BEQ	75f
+	MOV	a2, #0
+	STR	a2, [a3, #4]		@ used
+	ADD	v1, a3, #28
+	MOV	a4, #0
+73:	LDR	a1, [ip, a4, LSL #2]
+	LDR	a2, [v1, a4, LSL #2]
+	TEQ	a1, a2
+	BNE	74f
+	ADD	a4, a4, #1
+	CMP	a4, #17
+	BLO	73b
+	B	75f
+74:	STR	a4, [a3, #12]		@ which word
+	STR	a2, [a3, #16]		@ was
+	STR	a1, [a3, #20]		@ now
+	STR	ip, [a3, #24]		@ the block
+	MOV	a1, #1
+	STR	a1, [a3, #8]		@ found in the callback block
+	LDR	a1, .L9d		@ =__ul_ctx_check_stop (ARM code)
+ PICEQ "LDR	a1, [r11, a1]"
+	STR	a1, [ip, #15*4]
+	LDR	a1, [ip, #16*4]
+	BIC	a1, a1, #0x20
+	STR	a1, [ip, #16*4]
+75:
+#endif
 	LDR	a3, .L9+4		@=__ul_global
  PICEQ "LDR	a3, [r11, a3]"
 	LDR	a1, [a3, #GBL_PVOPS]
@@ -873,11 +926,24 @@ pv_return_quickly:
 #endif
 .L9b:
 	WORD	__pthread_prof_ring	@ 2026 (P58)
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+.L9c:
+	WORD	__ul_ctx_dbg		@ 2026 (P128)
+.L9d:
+	WORD	__ul_ctx_check_stop
+#endif
 
 	@ This is the common entry point for many of the RISC OS exception
 	@ handlers.  On entry, assume that all registers are corrupted.
 __h_cback_common:
 	PIC_LOAD v6
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ (P128) This path doesn't restore from the block: forget the copy.
+	LDR	a2, .L9c
+ PICEQ "LDR	a2, [v6, a2]"
+	MOV	a4, #0
+	STR	a4, [a2, #4]
+#endif
 
 	LDR	a3, .L9+4		@=__ul_global
  PICEQ "LDR	a3, [v6, a3]"

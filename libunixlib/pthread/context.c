@@ -279,6 +279,31 @@ prof_sample (const struct __pthread_saved_context *context)
    aborts.  Nothing is printed on the screen.  */
 static int ctx_check = -1;
 
+/* (P128) Shared with _signal.s and _context.s: [0] the check is on (set
+   at start-up, __ul_ctx_check_init), [1] the callback block's copy is
+   valid, [2] what found a difference (1 the callback block, 2 the
+   restore), [3] which word, [4] its value then, [5] its value now,
+   [6] the block or save area, [7..23] the copy of the callback block
+   taken as __h_cback was entered.  */
+unsigned int __ul_ctx_dbg[24];
+
+void
+__ul_ctx_check_init (void)
+{
+  char v[4];
+  int len = 0;
+  ctx_check = _swix (OS_ReadVarVal, _INR (0, 4) | _OUT (2),
+		     "UnixLib$CtxCheck", v, sizeof (v) - 1, 0, 3, &len)
+	      == NULL && len >= 1 && v[0] != '0';
+  __ul_ctx_dbg[0] = ctx_check;
+}
+
+#if defined(__ARM_EABI__) && !defined(__SOFTFP__) && defined(__VFP_FP__)
+/* _context.s compares the save area with ul_copy at this offset.  */
+_Static_assert (__builtin_offsetof (struct __pthread_saved_context, ul_copy)
+		== 80, "ul_copy offset (CTX_UL_COPY in _context.s)");
+#endif
+
 static unsigned int
 ctx_sum (const struct __pthread_saved_context *c)
 {
@@ -334,7 +359,7 @@ ctx_dec (unsigned int v)
     }
 }
 
-void __attribute__ ((noreturn)) __ul_ctx_check_stop (void);
+void __attribute__ ((noreturn, target ("arm"))) __ul_ctx_check_stop (void);
 
 static void
 ctx_mismatch (pthread_t t)
@@ -393,9 +418,61 @@ ctx_mismatch (pthread_t t)
   c->spsr &= ~0x20;
 }
 
-void
+void __attribute__ ((target ("arm")))
 __ul_ctx_check_stop (void)
 {
+  /* (P128) Found by the assembler checks: the report is made here.  */
+  if (__ul_ctx_dbg[2] != 0)
+    {
+      static const char *const names[17] = {
+	"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10",
+	"r11", "r12", "sp", "lr", "pc", "cpsr" };
+      unsigned int i = __ul_ctx_dbg[3];
+      ctx_len = 0;
+      ctx_put ("UnixLib (UnixLib$CtxCheck): ");
+      ctx_put (__ul_ctx_dbg[2] == 1
+	       ? "the callback register block changed between the kernel"
+		 " writing it and UnixLib using it"
+	       : "a thread's save area changed between the switch and the"
+		 " restore");
+      ctx_put (" (at ");
+      ctx_hex (__ul_ctx_dbg[6]);
+      ctx_put (", thread ");
+      ctx_hex ((unsigned int) __pthread_running_thread);
+      ctx_put (").\n  ");
+      ctx_put (i < 17 ? names[i] : "?");
+      ctx_put (" (word ");
+      ctx_dec (i);
+      ctx_put ("): was ");
+      ctx_hex (__ul_ctx_dbg[4]);
+      ctx_put (", now ");
+      ctx_hex (__ul_ctx_dbg[5]);
+      if (__ul_ctx_dbg[2] == 1)
+	{
+	  for (int j = 0; j < 17; j++)
+	    if ((unsigned int) j != i && __ul_ctx_dbg[7 + j] == __ul_ctx_dbg[5])
+	      {
+		ctx_put (" (the block's ");
+		ctx_put (names[j]);
+		ctx_put ("'s value)");
+		break;
+	      }
+	  ctx_put ("\n  the block as written, r0-r15, cpsr:");
+	  for (int j = 0; j < 17; j++)
+	    {
+	      ctx_put (" ");
+	      ctx_hex (__ul_ctx_dbg[7 + j]);
+	    }
+	}
+      ctx_put ("\n");
+      unsigned int fh = 0;
+      if (_swix (OS_Find, _INR (0, 1) | _OUT (0), 0x83,
+		 "<Wimp$ScrapDir>.ULCtxCheck", &fh) == NULL && fh != 0)
+	{
+	  (void) _swix (OS_GBPB, _INR (0, 3), 2, fh, ctx_report, ctx_len);
+	  (void) _swix (OS_Find, _INR (0, 1), 0, fh);
+	}
+    }
   static const char msg[] =
     "UnixLib: a thread's saved registers changed while it was switched out"
     " (UnixLib$CtxCheck); details in <Wimp$ScrapDir>.ULCtxCheck\n";
@@ -422,13 +499,7 @@ __pthread_context_switch (void)
 
   /* 2026 (P126): UnixLib$CtxCheck, read once.  */
   if (ctx_check < 0)
-    {
-      char v[4];
-      int len = 0;
-      ctx_check = _swix (OS_ReadVarVal, _INR (0, 4) | _OUT (2),
-			 "UnixLib$CtxCheck", v, sizeof (v) - 1, 0, 3, &len)
-		  == NULL && len >= 1 && v[0] != '0';
-    }
+    __ul_ctx_check_init ();
   if (ctx_check && __pthread_running_thread->saved_context != NULL)
     ctx_store (__pthread_running_thread->saved_context);
 
@@ -591,6 +662,13 @@ __pthread_context_switch (void)
     {
       /* Asynchronously cancel the thread.  */
       __pthread_running_thread->saved_context->r[15] = (int)pthread_testcancel;
+    }
+
+  /* (P128) The copy _context.s compares with just before the restore.  */
+  if (ctx_check && __pthread_running_thread->saved_context != NULL)
+    {
+      ctx_store (__pthread_running_thread->saved_context);
+      __pthread_running_thread->saved_context->ul_sumset = 0;
     }
 
 #ifdef PTHREAD_DEBUG_CONTEXT
