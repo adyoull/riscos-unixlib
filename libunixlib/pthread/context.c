@@ -433,6 +433,9 @@ __ul_ctx_check_stop (void)
       ctx_put (__ul_ctx_dbg[2] == 1
 	       ? "the callback register block changed between the kernel"
 		 " writing it and UnixLib using it"
+	       : __ul_ctx_dbg[2] == 3
+	       ? "the callback register block was copied into the thread's"
+		 " save area wrongly"
 	       : "a thread's save area changed between the switch and the"
 		 " restore");
       ctx_put (" (at ");
@@ -447,7 +450,7 @@ __ul_ctx_check_stop (void)
       ctx_hex (__ul_ctx_dbg[4]);
       ctx_put (", now ");
       ctx_hex (__ul_ctx_dbg[5]);
-      if (__ul_ctx_dbg[2] == 1)
+      if (__ul_ctx_dbg[2] != 2)
 	{
 	  for (int j = 0; j < 17; j++)
 	    if ((unsigned int) j != i && __ul_ctx_dbg[7 + j] == __ul_ctx_dbg[5])
@@ -474,7 +477,7 @@ __ul_ctx_check_stop (void)
 	}
     }
   static const char msg[] =
-    "UnixLib: a thread's saved registers changed while it was switched out"
+    "UnixLib: a thread's registers were changed outside it"
     " (UnixLib$CtxCheck); details in <Wimp$ScrapDir>.ULCtxCheck\n";
   (void) write (2, msg, sizeof (msg) - 1);
   abort ();
@@ -500,6 +503,30 @@ __pthread_context_switch (void)
   /* 2026 (P126): UnixLib$CtxCheck, read once.  */
   if (ctx_check < 0)
     __ul_ctx_check_init ();
+  /* 2026 (P131): _context.s found the callback block as __h_cback
+     copied it ([1] = 2) and copied it into the save area: the save area
+     must now hold the same 17 words.  Before P131 nothing compared the
+     two (P126's sum is taken from the save area, after the copy), and
+     0 A.D.'s crash, r2 taking r10's value, is a word 8 words on.  */
+  if (ctx_check && __ul_ctx_dbg[1] == 2)
+    {
+      struct __pthread_saved_context *c = __pthread_running_thread->saved_context;
+      __ul_ctx_dbg[1] = 0;
+      for (unsigned int i = 0; c != NULL && i < 17; i++)
+	{
+	  unsigned int v = (unsigned int) (i < 16 ? c->r[i] : c->spsr);
+	  if (v == __ul_ctx_dbg[7 + i])
+	    continue;
+	  __ul_ctx_dbg[3] = i;
+	  __ul_ctx_dbg[4] = __ul_ctx_dbg[7 + i];
+	  __ul_ctx_dbg[5] = v;
+	  __ul_ctx_dbg[6] = (unsigned int) c;
+	  __ul_ctx_dbg[2] = 3;
+	  c->r[15] = (int) __ul_ctx_check_stop;
+	  c->spsr &= ~0x20;
+	  break;
+	}
+    }
   if (ctx_check && __pthread_running_thread->saved_context != NULL)
     ctx_store (__pthread_running_thread->saved_context);
 

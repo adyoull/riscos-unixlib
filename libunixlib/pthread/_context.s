@@ -109,6 +109,8 @@ __pthread_callback:
 	ADD	a4, a4, #1
 	CMP	a4, #17
 	BLO	61b
+	MOV	a2, #2			@ (P131) as written: context.c compares
+	STR	a2, [a3, #4]		@ the save area with it after the copy
 	B	63f
 62:	STR	a4, [a3, #12]
 	STR	a2, [a3, #16]
@@ -330,6 +332,13 @@ pv_return_to_usr:
 	@ On entry, a3 = __ul_global
 	@	    ip = ptr to fast access RMA block
 skip_contextswitch:
+#if defined(__ARM_EABI__) && !defined(__SOFTFP__) && defined(__VFP_FP__)
+	@ (P131) No copy into a save area here: drop the mark.
+	LDR	a1, .L2+8		@ =__ul_ctx_dbg
+ PICEQ "LDR	a1, [v1, a1]"
+	MOV	a2, #0
+	STR	a2, [a1, #4]
+#endif
 	@ Indicate that this context switch did not occur
 	MOV	a1, #1
 	STR	a1, [a3, #GBL_PTH_CALLBACK_MISSED]
