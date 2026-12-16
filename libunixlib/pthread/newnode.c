@@ -57,6 +57,7 @@ __pthread_new_node (pthread_t node)
           free_unlocked (gbl->malloc_state, node);
           return NULL;
         }
+      node->saved_context->ul_sumset = 0;	/* (P126) */
     }
 
   /* Ensure the magic number is invalid until the thread is ready to run.  */

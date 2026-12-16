@@ -268,6 +268,13 @@ struct __pthread_saved_context
   int fpstatus; /* Floating point status register */
 #  endif
 #endif
+  /* 2026 (P126): UnixLib$CtxCheck: a checksum and copy of r[0..15] and
+     spsr made when the thread was switched out, checked before it is
+     switched back in (pthread/context.c).  Internal, after everything the
+     assembler uses.  */
+  unsigned int ul_sum;
+  unsigned int ul_sumset;
+  int ul_copy[17];
 };
 
 /* A pointer to this structure (allocated from RMA) is passed to

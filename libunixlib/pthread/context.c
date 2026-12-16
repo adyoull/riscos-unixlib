@@ -267,6 +267,142 @@ prof_sample (const struct __pthread_saved_context *context)
 
 /* Round robin scheduler.
    Occurs under a callback from the call_every interrupt.  */
+
+/* 2026 (P126, for riscos-mesa, Multicore and 0AD: 0 A.D.'s M5b, core 0's
+   r2 took r10's value while its task pool ran on other cores): with
+   UnixLib$CtxCheck set (not 0), a thread's saved registers are summed
+   and copied when it is switched out, and checked before it is switched
+   back in.  A difference means its saved context was written while it
+   wasn't running (no UnixLib path does that).  Then the changes go to
+   <Wimp$ScrapDir>.ULCtxCheck (written with SWIs here: no stdio, no heap)
+   and the thread is sent to ctx_check_stop, which says so on stderr and
+   aborts.  Nothing is printed on the screen.  */
+static int ctx_check = -1;
+
+static unsigned int
+ctx_sum (const struct __pthread_saved_context *c)
+{
+  unsigned int s = 0x5A17C0DEu;
+  for (int i = 0; i < 16; i++)
+    s = ((s << 5) | (s >> 27)) ^ (unsigned int) c->r[i];
+  return ((s << 5) | (s >> 27)) ^ (unsigned int) c->spsr;
+}
+
+static void
+ctx_store (struct __pthread_saved_context *c)
+{
+  for (int i = 0; i < 16; i++)
+    c->ul_copy[i] = c->r[i];
+  c->ul_copy[16] = c->spsr;
+  c->ul_sum = ctx_sum (c);
+  c->ul_sumset = 1;
+}
+
+static char ctx_report[1024];
+static int ctx_len;
+
+static void
+ctx_put (const char *s)
+{
+  while (*s && ctx_len < (int) sizeof (ctx_report) - 1)
+    ctx_report[ctx_len++] = *s++;
+}
+
+static void
+ctx_hex (unsigned int v)
+{
+  char h[10];
+  h[0] = '&';
+  for (int i = 0; i < 8; i++)
+    h[1 + i] = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 15];
+  h[9] = '\0';
+  ctx_put (h);
+}
+
+static void
+ctx_dec (unsigned int v)
+{
+  char d[12];
+  int n = 0;
+  do
+    d[n++] = (char) ('0' + v % 10);
+  while ((v /= 10) != 0 && n < 11);
+  while (n > 0)
+    {
+      char c[2] = { d[--n], '\0' };
+      ctx_put (c);
+    }
+}
+
+void __attribute__ ((noreturn)) __ul_ctx_check_stop (void);
+
+static void
+ctx_mismatch (pthread_t t)
+{
+  struct __pthread_saved_context *c = t->saved_context;
+  static const char *const names[17] = {
+    "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10",
+    "r11", "r12", "sp", "lr", "pc", "cpsr" };
+  ctx_len = 0;
+  ctx_put ("UnixLib (UnixLib$CtxCheck): the saved registers of thread ");
+  ctx_hex ((unsigned int) t);
+  ctx_put (" changed while it was switched out.\n");
+  for (int i = 0; i < 17; i++)
+    {
+      unsigned int was = (unsigned int) c->ul_copy[i];
+      unsigned int now = (unsigned int) (i < 16 ? c->r[i] : c->spsr);
+      if (was == now)
+	continue;
+      ctx_put ("  ");
+      ctx_put (names[i]);
+      ctx_put (" (word ");
+      ctx_dec ((unsigned int) i);
+      ctx_put (" at ");
+      ctx_hex ((unsigned int) (i < 16 ? (void *) &c->r[i] : (void *) &c->spsr));
+      ctx_put ("): saved ");
+      ctx_hex (was);
+      ctx_put (", now ");
+      ctx_hex (now);
+      for (int j = 0; j < 17; j++)
+	if (j != i && (unsigned int) c->ul_copy[j] == now)
+	  {
+	    ctx_put (" (the saved ");
+	    ctx_put (names[j]);
+	    ctx_put ("'s value)");
+	    break;
+	  }
+      ctx_put ("\n");
+    }
+  ctx_put ("  saved r0-r15, cpsr:");
+  for (int i = 0; i < 17; i++)
+    {
+      ctx_put (" ");
+      ctx_hex ((unsigned int) c->ul_copy[i]);
+    }
+  ctx_put ("\n");
+  unsigned int fh = 0;
+  if (_swix (OS_Find, _INR (0, 1) | _OUT (0), 0x83,
+	     "<Wimp$ScrapDir>.ULCtxCheck", &fh) == NULL && fh != 0)
+    {
+      (void) _swix (OS_GBPB, _INR (0, 3), 2, fh, ctx_report, ctx_len);
+      (void) _swix (OS_Find, _INR (0, 1), 0, fh);
+    }
+  /* Don't run on with registers that can't be trusted: the thread goes
+     to __ul_ctx_check_stop, in ARM state, on its own stack.  */
+  c->r[15] = (int) __ul_ctx_check_stop;
+  c->spsr &= ~0x20;
+}
+
+void
+__ul_ctx_check_stop (void)
+{
+  static const char msg[] =
+    "UnixLib: a thread's saved registers changed while it was switched out"
+    " (UnixLib$CtxCheck); details in <Wimp$ScrapDir>.ULCtxCheck\n";
+  (void) write (2, msg, sizeof (msg) - 1);
+  abort ();
+}
+
 void
 __pthread_context_switch (void)
 {
@@ -283,6 +419,18 @@ __pthread_context_switch (void)
   /* 2026 (P58): the profile, if one is being made.  */
   if (prof_table != NULL && __pthread_running_thread->saved_context != NULL)
     prof_sample (__pthread_running_thread->saved_context);
+
+  /* 2026 (P126): UnixLib$CtxCheck, read once.  */
+  if (ctx_check < 0)
+    {
+      char v[4];
+      int len = 0;
+      ctx_check = _swix (OS_ReadVarVal, _INR (0, 4) | _OUT (2),
+			 "UnixLib$CtxCheck", v, sizeof (v) - 1, 0, 3, &len)
+		  == NULL && len >= 1 && v[0] != '0';
+    }
+  if (ctx_check && __pthread_running_thread->saved_context != NULL)
+    ctx_store (__pthread_running_thread->saved_context);
 
   /* 2026: every 64 switches (about 1.3 s), check that the Wimp filters
      are registered for the task we are now (pthread/ticker.c).  */
@@ -426,6 +574,16 @@ __pthread_context_switch (void)
   /* For a thread-based 'errno' we don't need this.  */
   errno = __pthread_running_thread->thread_errno;
 #endif
+
+  /* (P126) Checked before the cancellation below changes it.  */
+  if (ctx_check)
+    {
+      struct __pthread_saved_context *c = __pthread_running_thread->saved_context;
+      if (c != NULL && c->ul_sumset && ctx_sum (c) != c->ul_sum)
+	ctx_mismatch (__pthread_running_thread);
+      if (c != NULL)
+	c->ul_sumset = 0;
+    }
 
   if (__pthread_running_thread->cancelpending
       && __pthread_running_thread->cancelstate == PTHREAD_CANCEL_ENABLE

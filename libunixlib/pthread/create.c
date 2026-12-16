@@ -236,6 +236,7 @@ create_core0 (pthread_t *threadin, const pthread_attr_t *attr,
     thread->detachstate = attr->detachstate & PTHREAD_CREATE_DETACHED;
 
   __pthread_init_save_area (thread->saved_context);
+  thread->saved_context->ul_sumset = 0;	/* (P126) nothing saved yet */
 
   /* Initialise stack frame registers, ready for the first context switch.  */
 
