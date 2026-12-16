@@ -1347,6 +1347,30 @@ __pmp_stats (unsigned int *out)
   return 1;
 }
 
+/* 2026 (P130): for a fatal fault's report (signal/post.c): if ADDR is in
+   one of UnixLib's mmap areas, which, and what its page is.  0 if not
+   ours.  Reads only (no lock: the program is ending).  */
+int
+__pmp_describe (const void *addr, char *buf, size_t len)
+{
+  static const char *const kinds[] =
+    { "free (not mapped)", "reserved (no memory behind it)", "mapped",
+      "PROT_NONE (hidden)", "cached (freed, still mapped)",
+      "stale (not mapped in)", "busy (being given back)",
+      "kept (being mapped)" };
+  struct pmp *a = pmp_holds (addr, 1);
+  if (!a)
+    return 0;
+  unsigned pg = ((const char *) addr - a->base) / PAGE;
+  unsigned k = a->kind[pg];
+  snprintf (buf, len, "UnixLib's mmap area %d (base &%08X, %u pages, "
+	    "%u cached), page %u: %s, prot %u",
+	    (int) (a - pmps) + 1, (unsigned) a->base, a->pages, pmp_cached,
+	    pg, k < sizeof (kinds) / sizeof (kinds[0]) ? kinds[k] : "?",
+	    (unsigned) a->prot[pg]);
+  return 1;
+}
+
 /* (P110) Pages taken ahead into the cache (counted in [3] above too);
    apart, as callers' arrays hold 8.  */
 unsigned int
