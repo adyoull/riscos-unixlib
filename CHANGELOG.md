@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc14 (2026-12-16, pre-release, tag v5.0.3.14-rc14)
+
+5.0.3.14-rc13 plus P132. libtool `-version-info` 21:1:16 (unchanged). Tested on the ARMX6 with MWC (0.47, A9 build 89).
+
+- **New opt-in `UnixLib$TickerSolo`:** with threads on other cores, the thread ticker doesn't run while only one of the program's threads is on core 0. UnixLib's callback handler then doesn't interrupt that thread at all (P132, for 0 A.D.'s crash hunt). Off unless the variable is set.
+- **New test:** `mwcruntest tickersolo`.
+
 ## 5.0.3.14-rc13 (2026-12-16, pre-release, tag v5.0.3.14-rc13)
 
 5.0.3.14-rc12 plus P131. libtool `-version-info` 21:1:16 (unchanged). Tested on the ARMX6 with MWC (0.47, A9 build 89).

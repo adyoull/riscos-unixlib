@@ -3657,6 +3657,31 @@ A wrong copy would have passed both.
 - **`ctxcorrupt`:** still caught by P126's check ("r2 … (the saved r10's value)").
 - The stderr line at a stop now reads "a thread's registers were changed outside it", for every kind; the file has the details.
 
+### P132. UnixLib$TickerSolo: no thread ticker while one thread is on core 0 (`pthread/ticker.c`, `pthread/exit.c`) - commit `f4022e4`
+
+**Why.** 0AD's r17 (16 Dec): rc13 with every `UnixLib$CtxCheck` check on, and M8 came back (the flags changed between `cmp` and `bls` in `u_vbuf_set_vertex_buffers`) with no check firing. UnixLib's switch is cleared step by step, but its callback handler still runs on core 0, 50 times a second, in the middle of 0 A.D.'s main thread.
+
+With the pool, the helpers and Ion on the workers, the main thread is the only core-0 thread apart from MWC's idle thread. The ticker runs anyway, because it counts every thread, workers included. Each tick switches the main thread out to the idle thread and back. 0AD asked for a way to switch it off, so that a crash without it would rule UnixLib's handler out altogether.
+
+**Change.** Opt-in, with `UnixLib$TickerSolo` set (not "0") and threads on other cores (MWC):
+- **The ticker doesn't run** while at most one of the program's live core-0 threads, not counting the idle thread, remains. `__pthread_start_ticker` declines to start it.
+- **The idle thread is made before MWC is on.** So the switcher's periodic recheck stops the ticker and removes the Wimp filters (the post-filter would start it again) the first time it finds this.
+- **`pthread_exit` of a core-0 thread** stops the ticker again when one is left.
+- **A new core-0 thread** starts the ticker as before.
+- **Meanwhile,** core-0 threads change only when one blocks or yields. The idle thread's work (an aux thread's fault, signal or exit request) waits for the main thread to block or yield. A program whose only core-0 thread never blocks would see those late, which is why it is opt-in.
+- **New `__pthread_ticker_state`** (ticks, running, held), for the test.
+
+Without the variable, nothing changes.
+
+**Verification (ARMX6, MWC 0.47 build 89).**
+- **New `mwcruntest tickersolo`** (`TickerSolo` sets the variable), with two aux threads working:
+  - main alone on core 0: the recheck stopped the ticker within the first 2 s (32 ticks), then 0 ticks in the next second (running 0, held 1);
+  - a second core-0 thread: the ticker ran again (25 ticks in 0.5 s), and both threads made progress (160,378 and 132,140 loops);
+  - after it ended: 0 ticks in 1 s, held again;
+  - a condition wait on core 0 that an aux thread signals after 200 ms took 200 ms.
+- **With the variable set,** the default `mwcruntest` set passes, and so does `regcheck 10` (3 core-0 threads + main: the ticker runs; 0 wrong).
+- **Without it,** the default set passes as before.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
