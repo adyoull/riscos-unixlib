@@ -14017,7 +14017,7 @@ index 2109ed1..97ea19f 100644
  @ The fp at the time when __h_cback_common is executed.  This value
  @ will be used during write_backtrace() to know when we can dump the CPSR
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/post.c b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
-index cb0fc62..bbf8241 100644
+index cb0fc62..bf35055 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 @@ -18,6 +18,9 @@
@@ -14048,7 +14048,7 @@ index cb0fc62..bbf8241 100644
  };
  #endif
  
-@@ -55,6 +60,200 @@ __signal_have_saved_regs (int signo)
+@@ -55,6 +60,201 @@ __signal_have_saved_regs (int signo)
    return signo == SIGSEGV || signo == SIGBUS || signo == SIGILL;
  }
  
@@ -14157,6 +14157,7 @@ index cb0fc62..bbf8241 100644
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +extern int __pmp_mmap_holds (const void *addr, size_t len);
++extern int __pmp_describe (const void *addr, char *buf, size_t len);
 +#endif
 +
 +/* From __h_error (_signal.s) for errors &80000000-&80000002, in USR mode
@@ -14249,7 +14250,7 @@ index cb0fc62..bbf8241 100644
  /* Given an address to the approximate start of a function, try
     to obtain an embedded function name.  */
  static const char *
-@@ -111,7 +310,7 @@ extract_name (const unsigned int *pc,
+@@ -111,7 +311,7 @@ extract_name (const unsigned int *pc,
     Return 0 on sucess, 1 on fail.  */
  static int
  sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
@@ -14258,7 +14259,7 @@ index cb0fc62..bbf8241 100644
  {
    struct ul_memory *mem = &__ul_memory;
  
-@@ -122,21 +321,17 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
+@@ -122,21 +322,17 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
    /* Perform an address validation on the user supplied handler address.
       We select a reasonable range of 16 instructions.  */
  
@@ -14289,7 +14290,7 @@ index cb0fc62..bbf8241 100644
      {
  #ifdef DEBUG
        debug_printf ("-- sigsetup: handler %08x points to an invalid address\n",
-@@ -180,7 +375,7 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
+@@ -180,7 +376,7 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
        debug_printf ("-- sigsetup: will execute signal off a normal stack\n");
  #endif
        /* For one argument signals, the last two arguments will be ignored.  */
@@ -14298,7 +14299,7 @@ index cb0fc62..bbf8241 100644
  #ifdef DEBUG
        debug_printf ("-- sigsetup: signal handler successfully executed\n");
  #endif
-@@ -310,16 +505,16 @@ __write_backtrace_thread (const unsigned int *fp)
+@@ -310,16 +506,16 @@ __write_backtrace_thread (const unsigned int *fp)
        const unsigned int * const lr = (unsigned int *)fp[LR_OFFSET];
        fprintf (stderr, "  (%8x) lr: %8x",
  	       (unsigned int)fp, (unsigned int)lr);
@@ -14319,7 +14320,64 @@ index cb0fc62..bbf8241 100644
  	fputc('\n', stderr);
  #else
        /* Retrieve PC counter.
-@@ -458,6 +653,27 @@ __write_backtrace (int signo)
+@@ -431,6 +627,56 @@ __write_backtrace_thread (const unsigned int *fp)
+ }
+ 
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (P130, from 0 A.D. on the ARMX6, M8: a memset into a page with
++   nothing behind it, at &98354000, and no way to tell whose it was): a
++   fatal SIGSEGV/SIGBUS's report says the data address and what holds it:
++   one of UnixLib's mmap areas (with its page's state), or another dynamic
++   area (by name, OS_DynamicArea 3 and 2), or the application space.  */
++static void
++fault_where (int signo, const unsigned int *r)
++{
++  unsigned int addr;
++  if (exc_signo == signo)
++    addr = exc_addr;
++  else if (!(r[16] & 0x20)
++	   && __valid_address ((void *) r[15], (void *) (r[15] + 4)))
++    addr = exc_data_address (r, *(const unsigned int *) r[15]);
++  else
++    return;
++  char buf[200];
++  fprintf (stderr, "Data address &%08X: ", addr);
++  if (__pmp_describe ((const void *) addr, buf, sizeof (buf)))
++    {
++      fprintf (stderr, "%s\n\n", buf);
++      return;
++    }
++  int area = -1, n = 0;
++  while (n++ < 512
++	 && _swix (OS_DynamicArea, _INR (0, 1) | _OUT (1), 3, area,
++		   &area) == NULL
++	 && area != -1)
++    {
++      unsigned int size, base, max;
++      const char *name;
++      if (_swix (OS_DynamicArea, _INR (0, 1) | _OUT (2) | _OUT (3) | _OUT (5)
++		 | _OUT (8), 2, area, &size, &base, &max, &name) != NULL)
++	continue;
++      if (addr - base < max)
++	{
++	  fprintf (stderr, "dynamic area %d \"%.40s\" (base &%08X, size &%X, "
++		   "largest &%X)%s\n\n", area, name ? name : "?", base, size,
++		   max, addr - base < size ? "" : ", beyond its size");
++	  return;
++	}
++    }
++  if (addr >= 0x8000 && addr < (unsigned int) __ul_memory.appspace_limit)
++    fputs ("the application space\n\n", stderr);
++  else
++    fputs ("no dynamic area found\n\n", stderr);
++}
++#endif
++
+ void
+ __write_backtrace (int signo)
+ {
+@@ -458,6 +704,31 @@ __write_backtrace (int signo)
  	  fprintf(stderr, abort_msg[0], abort_error_code);
        }
    }
@@ -14343,11 +14401,15 @@ index cb0fc62..bbf8241 100644
 +	fprintf (stderr, "  r%-2d %08x%s", reg, (unsigned int) r[reg],
 +		 (reg & 3) == 3 ? "\n" : "");
 +      fprintf (stderr, "  cpsr %08x\n\n", (unsigned int) r[16]);
++#if !defined(__TARGET_SCL__)
++      if (signo == SIGSEGV || signo == SIGBUS)
++	fault_where (signo, (const unsigned int *) r);
++#endif
 +    }
  #endif
  
  #ifndef __SOFTFP__
-@@ -524,9 +740,16 @@ __write_backtrace (int signo)
+@@ -524,9 +795,16 @@ __write_backtrace (int signo)
  static void __attribute__ ((noreturn))
  __signal_restart (struct sigcontext *ctx)
  {
@@ -14366,7 +14428,7 @@ index cb0fc62..bbf8241 100644
    abort (); /* Never reached.  */
  }
  
-@@ -656,8 +879,10 @@ post_signal:
+@@ -656,8 +934,10 @@ post_signal:
        act = term;
      }
  
@@ -14379,7 +14441,7 @@ index cb0fc62..bbf8241 100644
        || (signo != SIGKILL && __u->stopped))
      {
        sigaddset (&ss->pending, signo);
-@@ -706,11 +931,56 @@ death:
+@@ -706,11 +986,56 @@ death:
  	    __os_swi (Wimp_CommandWindow, regs);
  	  }
  
@@ -14437,7 +14499,7 @@ index cb0fc62..bbf8241 100644
  	if (act == term)
  	  write_termination (signo);
  	else if (act == core)
-@@ -723,7 +993,7 @@ death:
+@@ -723,7 +1048,7 @@ death:
  	  }
  
  	/* Die, returning information about how we died.  */
@@ -14446,7 +14508,7 @@ index cb0fc62..bbf8241 100644
  	/* Never reached.  */
  	break;
        }
-@@ -744,29 +1014,77 @@ death:
+@@ -744,29 +1069,77 @@ death:
  	int flags = ss->actions[signo].sa_flags;
  	/* Re-instate the default signal handler.  We do this before executing
  	   the signal handler because a new handler might be setup whilst
@@ -14537,7 +14599,7 @@ index cb0fc62..bbf8241 100644
  	  {
  	    /* We got a fault setting up the stack frame for the handler.
  	       Nothing to do but die.  */
-@@ -782,13 +1100,39 @@ death:
+@@ -782,13 +1155,39 @@ death:
  
  	/* If the signal handler changed the PC of the saved registers, then
  	   restore all registers and pass control to the new location. */
@@ -14581,7 +14643,7 @@ index cb0fc62..bbf8241 100644
  	  }
  	break;
        }
-@@ -827,8 +1171,31 @@ post_pending:
+@@ -827,8 +1226,31 @@ post_pending:
  void
  __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
  {
@@ -14613,7 +14675,7 @@ index cb0fc62..bbf8241 100644
  #ifdef DEBUG
    __os_nl ();
    if (signo == 0)
-@@ -876,6 +1243,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -876,6 +1298,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
        ss->currently_handling = 1;
        post_signal (ss, signo);
      }
@@ -14645,7 +14707,7 @@ index cb0fc62..bbf8241 100644
    else
      {
        /* We could be looping on a segfault.  Something bad may have
-@@ -896,6 +1288,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -896,6 +1343,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
    debug_printf ("-- __ul_raise_signal: returning\n");
  #endif
  
@@ -14656,7 +14718,7 @@ index cb0fc62..bbf8241 100644
    return;
  
  error:
-@@ -903,5 +1299,5 @@ error:
+@@ -903,5 +1354,5 @@ error:
    __os_print (err);
    __os_print ("  Exiting.");
    __os_nl ();
@@ -23315,10 +23377,10 @@ index 14d4f3e..0ed5f79 100644
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
 new file mode 100644
-index 0000000..e3749c7
+index 0000000..6134633
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
-@@ -0,0 +1,1443 @@
+@@ -0,0 +1,1479 @@
 +/* Anonymous memory mappings in UnixLib's own dynamic area.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -24302,7 +24364,18 @@ index 0000000..e3749c7
 +}
 +
 +/* (P54) Cached pages beyond the limit go back to RISC OS, the highest
-+   first, down to three quarters of it.  */
++   first, down to three quarters of it.
++
++   2026 (P129, from 0 A.D. on the ARMX6, M8: a memset into a page of a
++   new mapping faulted)  At most BATCH pages a pmp_release.  The pages
++   trimmed aren't the caller's: they were cached when this scan saw them.
++   A release of more than BATCH pages lets the lock go between batches
++   (P77, on another core), and meanwhile another thread's mmap could take
++   the cached pages of a later batch (KEPT, then MAPPED, zeroed and in
++   use); that batch then read them as the new mapping's and gave them
++   back, so the new mapping had pages with nothing behind them.  One
++   batch is read and made BUSY with the lock held, and the scan goes on
++   from what the pages are when the lock is back.  */
 +static void
 +pmp_trim (void)
 +{
@@ -24322,7 +24395,8 @@ index 0000000..e3749c7
 +	    }
 +	  unsigned end = p;
 +	  while (p > 0 && a->kind[p - 1] == PG_CACHED
-+		 && end - (p - 1) <= pmp_cached - target)
++		 && end - (p - 1) <= pmp_cached - target
++		 && end - (p - 1) <= BATCH)
 +	    p--;
 +	  pmp_release (a, p, end - p, PG_FREE);
 +	}
@@ -24653,6 +24727,30 @@ index 0000000..e3749c7
 +  out[5] = pst.swis;
 +  out[6] = pmp_cached;
 +  out[7] = pmp_count;
++  return 1;
++}
++
++/* 2026 (P130): for a fatal fault's report (signal/post.c): if ADDR is in
++   one of UnixLib's mmap areas, which, and what its page is.  0 if not
++   ours.  Reads only (no lock: the program is ending).  */
++int
++__pmp_describe (const void *addr, char *buf, size_t len)
++{
++  static const char *const kinds[] =
++    { "free (not mapped)", "reserved (no memory behind it)", "mapped",
++      "PROT_NONE (hidden)", "cached (freed, still mapped)",
++      "stale (not mapped in)", "busy (being given back)",
++      "kept (being mapped)" };
++  struct pmp *a = pmp_holds (addr, 1);
++  if (!a)
++    return 0;
++  unsigned pg = ((const char *) addr - a->base) / PAGE;
++  unsigned k = a->kind[pg];
++  snprintf (buf, len, "UnixLib's mmap area %d (base &%08X, %u pages, "
++	    "%u cached), page %u: %s, prot %u",
++	    (int) (a - pmps) + 1, (unsigned) a->base, a->pages, pmp_cached,
++	    pg, k < sizeof (kinds) / sizeof (kinds[0]) ? kinds[k] : "?",
++	    (unsigned) a->prot[pg]);
 +  return 1;
 +}
 +
