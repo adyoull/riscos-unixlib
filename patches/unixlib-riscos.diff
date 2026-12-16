@@ -6016,14 +6016,18 @@ index 9d432e6..0a3699e 100644
 +  return __set_errno (save_errno);
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s b/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
-index fada843..df7f5da 100644
+index fada843..ba75aa1 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
-@@ -28,251 +28,53 @@
+@@ -28,251 +28,57 @@
  @ Filter_RegisterPostFilter) to enable/disable OS_CallEvery.
  
  #include "internal/asm_dec.s"
 +#include "internal/ticker.s"
++
++@ 2026 (P128): offset of ul_copy in struct __pthread_saved_context (VFP;
++@ pthread/context.c checks it).
++.set	CTX_UL_COPY, 80
  
  
  	.syntax unified
@@ -6313,7 +6317,49 @@ index fada843..df7f5da 100644
  
  @ This is called from _signal.s::__h_cback and pthread_yield.
  @ Entered in SVC or IRQ mode with IRQs disabled.
-@@ -333,7 +135,10 @@ __pthread_callback:
+@@ -283,6 +89,41 @@ pthread_call_every:
+ 	NAME	__pthread_callback
+ __pthread_callback:
+ 	PIC_LOAD v1
++#if defined(__ARM_EABI__) && !defined(__SOFTFP__) && defined(__VFP_FP__)
++	@ 2026 (P128): with UnixLib$CtxCheck, the callback register block
++	@ must still be as the kernel wrote it (__h_cback copied it; a yield
++	@ writes it itself and finds no copy).  ip = the block.
++	LDR	a3, .L2+8		@ =__ul_ctx_dbg
++ PICEQ "LDR	a3, [v1, a3]"
++	LDR	a2, [a3, #4]
++	TEQ	a2, #0
++	BEQ	63f
++	MOV	a2, #0
++	STR	a2, [a3, #4]		@ used
++	ADD	v2, a3, #28
++	MOV	a4, #0
++61:	LDR	a1, [ip, a4, LSL #2]
++	LDR	a2, [v2, a4, LSL #2]
++	TEQ	a1, a2
++	BNE	62f
++	ADD	a4, a4, #1
++	CMP	a4, #17
++	BLO	61b
++	B	63f
++62:	STR	a4, [a3, #12]
++	STR	a2, [a3, #16]
++	STR	a1, [a3, #20]
++	STR	ip, [a3, #24]
++	MOV	a1, #1
++	STR	a1, [a3, #8]
++	LDR	a1, .L2+12		@ =__ul_ctx_check_stop (ARM code)
++ PICEQ "LDR	a1, [v1, a1]"
++	STR	a1, [ip, #15*4]
++	LDR	a1, [ip, #16*4]
++	BIC	a1, a1, #0x20
++	STR	a1, [ip, #16*4]
++63:
++#endif
+  
+ 	LDR	a3, .L2			@=__ul_global
+  PICEQ "LDR	a3, [v1, a3]"
+@@ -333,7 +174,10 @@ __pthread_callback:
  	@ back on, so they don't get overwritten by another callback,
  	@ but the floating point instructions should only be called
  	@ from user mode
@@ -6325,7 +6371,7 @@ index fada843..df7f5da 100644
  
  #ifndef __SOFTFP__
  #  ifdef __VFP_FP__
-@@ -396,7 +201,10 @@ __pthread_callback:
+@@ -396,7 +240,10 @@ __pthread_callback:
  
  	SWI	XOS_EnterOS	@ Back to supervisor mode
  
@@ -6337,9 +6383,43 @@ index fada843..df7f5da 100644
  
  	LDR	a2, .L2		@=__ul_global
   PICEQ "LDR	a2, [v1, a2]"
-@@ -422,6 +230,9 @@ __pthread_callback:
+@@ -421,7 +268,43 @@ __pthread_callback:
+ 	LDR	r14, [r14]
  	LDR	r14, [r14, #__PTHREAD_CONTEXT_OFFSET]	@ __pthread_running_thread->saved_context
  
++#if defined(__ARM_EABI__) && !defined(__SOFTFP__) && defined(__VFP_FP__)
++	@ 2026 (P128): with UnixLib$CtxCheck, what is about to be loaded must
++	@ be what the switcher left (ul_copy, made at its end).  r14 = the
++	@ save area; a2 (__ul_global) and v1 are kept.
++	LDR	a3, .L2+8		@ =__ul_ctx_dbg
++ PICEQ "LDR	a3, [v1, a3]"
++	LDR	a4, [a3]
++	TEQ	a4, #0
++	BEQ	68f
++	ADD	v2, r14, #CTX_UL_COPY
++	MOV	a4, #0
++66:	LDR	a1, [r14, a4, LSL #2]
++	LDR	ip, [v2, a4, LSL #2]
++	TEQ	a1, ip
++	BNE	67f
++	ADD	a4, a4, #1
++	CMP	a4, #17
++	BLO	66b
++	B	68f
++67:	STR	a4, [a3, #12]
++	STR	ip, [a3, #16]
++	STR	a1, [a3, #20]
++	STR	r14, [a3, #24]
++	MOV	a1, #2
++	STR	a1, [a3, #8]		@ found at the restore
++	LDR	a1, .L2+12		@ =__ul_ctx_check_stop (ARM code)
++ PICEQ "LDR	a1, [v1, a1]"
++	STR	a1, [r14, #15*4]
++	LDR	a1, [r14, #16*4]
++	BIC	a1, a1, #0x20
++	STR	a1, [r14, #16*4]
++68:
++#endif
  	@ Restore thread's registers
 +	LDR	ip, [a2, #GBL_PVOPS]
 +	TEQ	ip, #0
@@ -6347,7 +6427,7 @@ index fada843..df7f5da 100644
  	LDR	a1, [r14, #16*4]	@ Get user PSR
  	MSR	SPSR_cxsf, a1		@ Put it into SPSR_SVC/IRQ (NOP on ARM2/3, shouldn't have any effect in 26bit mode)
  	LDMIA	r14, {r0-r14}^		@ Load USR mode regs
-@@ -430,6 +241,14 @@ __pthread_callback:
+@@ -430,6 +313,14 @@ __pthread_callback:
  
  	MOVS	pc, lr			@ Return (Valid for 26 and 32bit modes)
  
@@ -6362,7 +6442,7 @@ index fada843..df7f5da 100644
  
  	@ Called because we are fast exiting from the context switcher
  	@ because some other context switching operation is already going on,
-@@ -445,6 +264,9 @@ skip_contextswitch:
+@@ -445,6 +336,9 @@ skip_contextswitch:
  
  	@ Exiting from the CallBack handler requires us to reload all registers from the
  	@ register save area which is at the beginning of the fast access RMA block
@@ -6372,7 +6452,16 @@ index fada843..df7f5da 100644
  	LDR	a1, [r14, #16*4]	@ Get user PSR
  	MSR	SPSR_cxsf, a1		@ Put it into SPSR_SVC/IRQ (NOP on ARM2/3, shouldn't have any effect in 26bit mode)
  	LDMIA	r14, {r0-r14}^		@ Load USR mode regs
-@@ -506,11 +328,4 @@ __pthread_init_save_area:
+@@ -455,6 +349,8 @@ skip_contextswitch:
+ .L2:
+ 	WORD	__ul_global
+ 	WORD	__pthread_running_thread
++	WORD	__ul_ctx_dbg		@ 2026 (P128)
++	WORD	__ul_ctx_check_stop
+ 	DECLARE_FUNCTION __pthread_callback
+ 
+ @ entry:
+@@ -506,11 +402,4 @@ __pthread_init_save_area:
  	DECLARE_FUNCTION __pthread_init_save_area
  
  
@@ -7054,7 +7143,7 @@ index dc80526..c19fecb 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..f9fa007 100644
+index 4343190..497edad 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -2,7 +2,13 @@
@@ -7131,7 +7220,7 @@ index 4343190..f9fa007 100644
  
    /* Free the node if it is detached.  If it is not detached, then we
       cannot do anything until another thread joins with it.  */
-@@ -74,8 +108,301 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -74,8 +108,378 @@ __pthread_cleanup_idle (pthread_t node)
  #endif
  }
  
@@ -7306,6 +7395,31 @@ index 4343190..f9fa007 100644
 +   aborts.  Nothing is printed on the screen.  */
 +static int ctx_check = -1;
 +
++/* (P128) Shared with _signal.s and _context.s: [0] the check is on (set
++   at start-up, __ul_ctx_check_init), [1] the callback block's copy is
++   valid, [2] what found a difference (1 the callback block, 2 the
++   restore), [3] which word, [4] its value then, [5] its value now,
++   [6] the block or save area, [7..23] the copy of the callback block
++   taken as __h_cback was entered.  */
++unsigned int __ul_ctx_dbg[24];
++
++void
++__ul_ctx_check_init (void)
++{
++  char v[4];
++  int len = 0;
++  ctx_check = _swix (OS_ReadVarVal, _INR (0, 4) | _OUT (2),
++		     "UnixLib$CtxCheck", v, sizeof (v) - 1, 0, 3, &len)
++	      == NULL && len >= 1 && v[0] != '0';
++  __ul_ctx_dbg[0] = ctx_check;
++}
++
++#if defined(__ARM_EABI__) && !defined(__SOFTFP__) && defined(__VFP_FP__)
++/* _context.s compares the save area with ul_copy at this offset.  */
++_Static_assert (__builtin_offsetof (struct __pthread_saved_context, ul_copy)
++		== 80, "ul_copy offset (CTX_UL_COPY in _context.s)");
++#endif
++
 +static unsigned int
 +ctx_sum (const struct __pthread_saved_context *c)
 +{
@@ -7361,7 +7475,7 @@ index 4343190..f9fa007 100644
 +    }
 +}
 +
-+void __attribute__ ((noreturn)) __ul_ctx_check_stop (void);
++void __attribute__ ((noreturn, target ("arm"))) __ul_ctx_check_stop (void);
 +
 +static void
 +ctx_mismatch (pthread_t t)
@@ -7420,9 +7534,61 @@ index 4343190..f9fa007 100644
 +  c->spsr &= ~0x20;
 +}
 +
-+void
++void __attribute__ ((target ("arm")))
 +__ul_ctx_check_stop (void)
 +{
++  /* (P128) Found by the assembler checks: the report is made here.  */
++  if (__ul_ctx_dbg[2] != 0)
++    {
++      static const char *const names[17] = {
++	"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10",
++	"r11", "r12", "sp", "lr", "pc", "cpsr" };
++      unsigned int i = __ul_ctx_dbg[3];
++      ctx_len = 0;
++      ctx_put ("UnixLib (UnixLib$CtxCheck): ");
++      ctx_put (__ul_ctx_dbg[2] == 1
++	       ? "the callback register block changed between the kernel"
++		 " writing it and UnixLib using it"
++	       : "a thread's save area changed between the switch and the"
++		 " restore");
++      ctx_put (" (at ");
++      ctx_hex (__ul_ctx_dbg[6]);
++      ctx_put (", thread ");
++      ctx_hex ((unsigned int) __pthread_running_thread);
++      ctx_put (").\n  ");
++      ctx_put (i < 17 ? names[i] : "?");
++      ctx_put (" (word ");
++      ctx_dec (i);
++      ctx_put ("): was ");
++      ctx_hex (__ul_ctx_dbg[4]);
++      ctx_put (", now ");
++      ctx_hex (__ul_ctx_dbg[5]);
++      if (__ul_ctx_dbg[2] == 1)
++	{
++	  for (int j = 0; j < 17; j++)
++	    if ((unsigned int) j != i && __ul_ctx_dbg[7 + j] == __ul_ctx_dbg[5])
++	      {
++		ctx_put (" (the block's ");
++		ctx_put (names[j]);
++		ctx_put ("'s value)");
++		break;
++	      }
++	  ctx_put ("\n  the block as written, r0-r15, cpsr:");
++	  for (int j = 0; j < 17; j++)
++	    {
++	      ctx_put (" ");
++	      ctx_hex (__ul_ctx_dbg[7 + j]);
++	    }
++	}
++      ctx_put ("\n");
++      unsigned int fh = 0;
++      if (_swix (OS_Find, _INR (0, 1) | _OUT (0), 0x83,
++		 "<Wimp$ScrapDir>.ULCtxCheck", &fh) == NULL && fh != 0)
++	{
++	  (void) _swix (OS_GBPB, _INR (0, 3), 2, fh, ctx_report, ctx_len);
++	  (void) _swix (OS_Find, _INR (0, 1), 0, fh);
++	}
++    }
 +  static const char msg[] =
 +    "UnixLib: a thread's saved registers changed while it was switched out"
 +    " (UnixLib$CtxCheck); details in <Wimp$ScrapDir>.ULCtxCheck\n";
@@ -7433,7 +7599,7 @@ index 4343190..f9fa007 100644
  void
  __pthread_context_switch (void)
  {
-@@ -89,8 +416,54 @@ __pthread_context_switch (void)
+@@ -89,8 +493,48 @@ __pthread_context_switch (void)
    __pthread_running_thread->thread_errno = errno;
  #endif
  
@@ -7443,13 +7609,7 @@ index 4343190..f9fa007 100644
 +
 +  /* 2026 (P126): UnixLib$CtxCheck, read once.  */
 +  if (ctx_check < 0)
-+    {
-+      char v[4];
-+      int len = 0;
-+      ctx_check = _swix (OS_ReadVarVal, _INR (0, 4) | _OUT (2),
-+			 "UnixLib$CtxCheck", v, sizeof (v) - 1, 0, 3, &len)
-+		  == NULL && len >= 1 && v[0] != '0';
-+    }
++    __ul_ctx_check_init ();
 +  if (ctx_check && __pthread_running_thread->saved_context != NULL)
 +    ctx_store (__pthread_running_thread->saved_context);
 +
@@ -7488,7 +7648,7 @@ index 4343190..f9fa007 100644
    /* Loop around the list looking for a thread that is running.  */
    int iter = 0;
    do
-@@ -113,7 +486,9 @@ __pthread_context_switch (void)
+@@ -113,7 +557,9 @@ __pthread_context_switch (void)
        next = __pthread_running_thread->next;
  
        /* Free up any idle threads that are found */
@@ -7499,7 +7659,7 @@ index 4343190..f9fa007 100644
          {
            if (__pthread_thread_list->state == STATE_IDLE)
              {
-@@ -130,16 +505,34 @@ __pthread_context_switch (void)
+@@ -130,16 +576,34 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -7536,7 +7696,7 @@ index 4343190..f9fa007 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +550,9 @@ __pthread_context_switch (void)
+@@ -157,6 +621,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -7546,7 +7706,7 @@ index 4343190..f9fa007 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,13 +561,30 @@ __pthread_context_switch (void)
+@@ -165,13 +632,30 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -7578,6 +7738,20 @@ index 4343190..f9fa007 100644
    if (__pthread_running_thread->cancelpending
        && __pthread_running_thread->cancelstate == PTHREAD_CANCEL_ENABLE
        && __pthread_running_thread->canceltype == PTHREAD_CANCEL_ASYNCHRONOUS)
+@@ -180,6 +664,13 @@ __pthread_context_switch (void)
+       __pthread_running_thread->saved_context->r[15] = (int)pthread_testcancel;
+     }
+ 
++  /* (P128) The copy _context.s compares with just before the restore.  */
++  if (ctx_check && __pthread_running_thread->saved_context != NULL)
++    {
++      ctx_store (__pthread_running_thread->saved_context);
++      __pthread_running_thread->saved_context->ul_sumset = 0;
++    }
++
+ #ifdef PTHREAD_DEBUG_CONTEXT
+   debug_printf ("-- __pthread_context_switch: New __pthread_running_thread=%08x\n",
+ 		__pthread_running_thread);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c b/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
 index 1315ba7..16cb89e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/create.c
@@ -11436,7 +11610,7 @@ index 3c9205e..5ea6c17 100644
  
    pthread_mutex_unlock (&once_mutex);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c b/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
-index 9457494..5a257a6 100644
+index 9457494..9614f8f 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/pthinit.c
 @@ -2,6 +2,9 @@
@@ -11571,7 +11745,7 @@ index 9457494..5a257a6 100644
  /* Called once, at program initialisation.  */
  void
  __pthread_prog_init (void)
-@@ -52,15 +160,20 @@ __pthread_prog_init (void)
+@@ -52,15 +160,24 @@ __pthread_prog_init (void)
    if (__pthread_running_thread == NULL)
      __unixlib_fatal ("pthreads initialisation error: out of memory");
  
@@ -11584,6 +11758,10 @@ index 9457494..5a257a6 100644
    if (mainthread.saved_context == NULL)
      __unixlib_fatal ("pthreads initialisation error: out of memory");
 +  mainthread.saved_context->ul_sumset = 0;	/* (P126) */
++  {
++    extern void __ul_ctx_check_init (void);
++    __ul_ctx_check_init ();	/* (P128) before the first callback */
++  }
  
  #if !defined(__SOFTFP__) && defined(__VFP_FP__)
    /* Store the ID of the VFP context that was created earlier on */
@@ -11592,7 +11770,7 @@ index 9457494..5a257a6 100644
    /* Set the bottom bit to flag that it wasn't malloc'd */
    mainthread.saved_context->vfpcontext |= 1;
  #endif
-@@ -68,8 +181,21 @@ __pthread_prog_init (void)
+@@ -68,8 +185,21 @@ __pthread_prog_init (void)
    mainthread.magic = PTHREAD_MAGIC;
    __get_main_stack (&mainthread);
  
@@ -11614,7 +11792,7 @@ index 9457494..5a257a6 100644
    __pthread_thread_list = __pthread_running_thread;
    gbl->pthread_num_running_threads = 1;
  }
-@@ -83,12 +209,44 @@ __pthread_prog_fini (void)
+@@ -83,12 +213,44 @@ __pthread_prog_fini (void)
    debug_printf ("-- __pthread_prog_fini: Program finalisation\n");
  #endif
  
@@ -13255,7 +13433,7 @@ index 0000000..09a1e5a
 +  return 0;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
-index 2109ed1..5756172 100644
+index 2109ed1..97ea19f 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 @@ -13,6 +13,78 @@
@@ -13509,7 +13687,34 @@ index 2109ed1..5756172 100644
  	DECLARE_FUNCTION __h_sigsys
  
  @-----------------------------------------------------------------------
-@@ -692,9 +804,18 @@ __h_cback:
+@@ -684,6 +796,26 @@ __h_cback:
+ 
+ 	MOV	lr, ip
+  PICEQ "LDR	r11, [ip, #PTHREAD_CALLEVERY_RMA_GOT_PTR]"
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	@ 2026 (P128): with UnixLib$CtxCheck, copy the callback register
++	@ block as the kernel wrote it (__ul_ctx_dbg[7..23]); the paths
++	@ that use it compare it first (a1 = the pc, kept).
++	LDR	a3, .L9c		@ =__ul_ctx_dbg
++ PICEQ "LDR	a3, [r11, a3]"
++	LDR	a2, [a3]
++	TEQ	a2, #0
++	BEQ	72f
++	ADD	v1, a3, #28
++	MOV	a4, #0
++71:	LDR	a2, [ip, a4, LSL #2]
++	STR	a2, [v1, a4, LSL #2]
++	ADD	a4, a4, #1
++	CMP	a4, #17
++	BLO	71b
++	MOV	a2, #1
++	STR	a2, [a3, #4]		@ the copy is valid
++72:
++#endif
+ 	LDR	a3, .L9			@=__ul_memory
+  PICEQ "LDR	a3, [r11, a3]"
+ 	LDR	a2, [a3, #MEM_ROBASE]
+@@ -692,9 +824,18 @@ __h_cback:
  
  	@ When using shared libraries, the PC can be higher than the
  	@ application limit.
@@ -13531,7 +13736,7 @@ index 2109ed1..5756172 100644
  
  	LDR	a1, [ip, #PTHREAD_CALLEVERY_CALLBACK_FLAG]
  	TST	a1, #3			@ Check escape and internet flags
-@@ -708,6 +829,26 @@ __h_cback:
+@@ -708,6 +849,59 @@ __h_cback:
  	B	__h_cback_common
  
  return_quickly:
@@ -13550,6 +13755,39 @@ index 2109ed1..5756172 100644
 +	ADD	a2, a2, #1
 +	STR	a2, [a3, #4]
 +1:
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	@ (P128) The block must still be as the kernel wrote it.
++	LDR	a3, .L9c		@ =__ul_ctx_dbg
++ PICEQ "LDR	a3, [r11, a3]"
++	LDR	a2, [a3, #4]
++	TEQ	a2, #0
++	BEQ	75f
++	MOV	a2, #0
++	STR	a2, [a3, #4]		@ used
++	ADD	v1, a3, #28
++	MOV	a4, #0
++73:	LDR	a1, [ip, a4, LSL #2]
++	LDR	a2, [v1, a4, LSL #2]
++	TEQ	a1, a2
++	BNE	74f
++	ADD	a4, a4, #1
++	CMP	a4, #17
++	BLO	73b
++	B	75f
++74:	STR	a4, [a3, #12]		@ which word
++	STR	a2, [a3, #16]		@ was
++	STR	a1, [a3, #20]		@ now
++	STR	ip, [a3, #24]		@ the block
++	MOV	a1, #1
++	STR	a1, [a3, #8]		@ found in the callback block
++	LDR	a1, .L9d		@ =__ul_ctx_check_stop (ARM code)
++ PICEQ "LDR	a1, [r11, a1]"
++	STR	a1, [ip, #15*4]
++	LDR	a1, [ip, #16*4]
++	BIC	a1, a1, #0x20
++	STR	a1, [ip, #16*4]
++75:
++#endif
 +	LDR	a3, .L9+4		@=__ul_global
 + PICEQ "LDR	a3, [r11, a3]"
 +	LDR	a1, [a3, #GBL_PVOPS]
@@ -13558,7 +13796,7 @@ index 2109ed1..5756172 100644
  	MOV	lr, ip
  	LDR	a1, [lr, #16*4]
  	MSR	SPSR_cxsf, a1
-@@ -715,10 +856,23 @@ return_quickly:
+@@ -715,15 +909,41 @@ return_quickly:
  	MOV	a1, a1
  	LDR	lr, [lr, #15*4]
  	MOVS	pc, lr
@@ -13579,10 +13817,28 @@ index 2109ed1..5756172 100644
 +#endif
 +.L9b:
 +	WORD	__pthread_prof_ring	@ 2026 (P58)
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++.L9c:
++	WORD	__ul_ctx_dbg		@ 2026 (P128)
++.L9d:
++	WORD	__ul_ctx_check_stop
++#endif
  
  	@ This is the common entry point for many of the RISC OS exception
  	@ handlers.  On entry, assume that all registers are corrupted.
-@@ -735,7 +889,8 @@ __h_cback_common:
+ __h_cback_common:
+ 	PIC_LOAD v6
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	@ (P128) This path doesn't restore from the block: forget the copy.
++	LDR	a2, .L9c
++ PICEQ "LDR	a2, [v6, a2]"
++	MOV	a4, #0
++	STR	a4, [a2, #4]
++#endif
+ 
+ 	LDR	a3, .L9+4		@=__ul_global
+  PICEQ "LDR	a3, [v6, a3]"
+@@ -735,7 +955,8 @@ __h_cback_common:
  	BL	__setup_signalhandler_stack
  
  	@ Back to USR mode now we have a stack, but with IRQs disabled.
@@ -13592,7 +13848,7 @@ index 2109ed1..5756172 100644
  
  	@ The USR mode registers r0-r15 and CPSR are extracted from the
  	@ callback register block while IRQs are disabled. The registers
-@@ -778,6 +933,7 @@ __h_cback_common:
+@@ -778,6 +999,7 @@ __h_cback_common:
  
  	MOV	a1, #0
  	LDR	a2, [ip, #PTHREAD_CALLEVERY_CALLBACK_A1]
@@ -13600,7 +13856,7 @@ index 2109ed1..5756172 100644
  	@ Raise the signal in USR mode with IRQs enabled
  	SWI	XOS_IntOn
  	BL	__unixlib_raise_signal
-@@ -807,11 +963,22 @@ __h_cback_common:
+@@ -807,11 +1029,22 @@ __h_cback_common:
  				@ another callback
  	MOV	lr, a1
  	LDR	a1, [lr], #4	@ Get user PSR
@@ -13623,7 +13879,7 @@ index 2109ed1..5756172 100644
  	DECLARE_FUNCTION __h_cback
  
  
-@@ -840,6 +1007,9 @@ __setup_signalhandler_stack:
+@@ -840,6 +1073,9 @@ __setup_signalhandler_stack:
  	MOVNE	pc, lr
  
  	ADD	a1, a3, #GBL_SIGNALHANDLER_SP
@@ -13633,7 +13889,7 @@ index 2109ed1..5756172 100644
  	TEQ	pc, pc
  	MOVNE	a2, pc
  	MRSEQ	a2, CPSR
-@@ -848,6 +1018,34 @@ __setup_signalhandler_stack:
+@@ -848,6 +1084,34 @@ __setup_signalhandler_stack:
  	LDMIANE	a1, {sp}^	@ Not USR mode, set USR sp
  	LDREQ	sp, [a1, #0]	@ USR mode
  	MOV	pc, lr
@@ -13668,7 +13924,7 @@ index 2109ed1..5756172 100644
  .L11:
  	WORD	__ul_global
  	DECLARE_FUNCTION __setup_signalhandler_stack
-@@ -863,10 +1061,25 @@ __h_exit:
+@@ -863,10 +1127,25 @@ __h_exit:
  	@ can not be trusted as we come here when OS_Exit is called
  	@ and this can be from anywhere (including the <Alt><Break>
  	@ TaskManager implementation).
@@ -13698,7 +13954,7 @@ index 2109ed1..5756172 100644
  	DECLARE_FUNCTION __h_exit
  
  @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-@@ -908,8 +1121,7 @@ __h_sigalrm:
+@@ -908,8 +1187,7 @@ __h_sigalrm:
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
  	@ Calculate delay in csecs between successive calls
@@ -13708,7 +13964,7 @@ index 2109ed1..5756172 100644
  	ADD	a1, a1, #1
  	@ Function to call
  	ADR	a2, __h_sigalrm_init
-@@ -939,6 +1151,7 @@ __h_sigalrm_init:
+@@ -939,6 +1217,7 @@ __h_sigalrm_init:
  
  #if PIC
  	.data
@@ -13716,7 +13972,7 @@ index 2109ed1..5756172 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -977,8 +1190,7 @@ __h_sigvtalrm:
+@@ -977,8 +1256,7 @@ __h_sigvtalrm:
  	TEQEQ	a2, #0
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
@@ -13726,7 +13982,7 @@ index 2109ed1..5756172 100644
  	ADD	a1, a1, #1
  	ADR	a2, __h_sigvtalrm_init
  	MOV	a3, ip
-@@ -1006,6 +1218,7 @@ __h_sigvtalrm_init:
+@@ -1006,6 +1284,7 @@ __h_sigvtalrm_init:
  
  #if PIC
  	.data
@@ -13734,7 +13990,7 @@ index 2109ed1..5756172 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -1045,8 +1258,7 @@ __h_sigprof:
+@@ -1045,8 +1324,7 @@ __h_sigprof:
  	TEQEQ	a2, #0
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
@@ -13744,7 +14000,7 @@ index 2109ed1..5756172 100644
  	ADD	a1, a1, #1
  	ADR	a2, __h_sigprof_init
  	MOV	a3, ip
-@@ -1074,6 +1286,7 @@ __h_sigprof_init:
+@@ -1074,6 +1352,7 @@ __h_sigprof_init:
  
  #if PIC
  	.data
@@ -13752,7 +14008,7 @@ index 2109ed1..5756172 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -1083,6 +1296,7 @@ __h_sigprof_sema:
+@@ -1083,6 +1362,7 @@ __h_sigprof_sema:
  	DECLARE_OBJECT __h_sigprof_sema
  
  	.data
