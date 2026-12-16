@@ -1,0 +1,9 @@
+| P129: the mmap cache's trim on a thread on another core must not take
+| pages of a mapping this core makes meanwhile. Needs MWC. Must print PASS.
+| Sets UnixLib$MMapCache 4 for the run and unsets it after.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+Set UnixLib$MMapCache 4
+WimpSlot -min 16000K
+Run <UST$Dir>.mwcruntest trimrace %*0
+Unset UnixLib$MMapCache
