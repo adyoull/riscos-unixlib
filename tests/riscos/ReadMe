@@ -161,7 +161,10 @@ Fault       a SIGILL caught by a handler ("caught SIGILL: ok"), then an
 KeyDest     (5.0.3.11, K13) for about 10 s, threads that set 8
             thread-specific values each end while 4 other threads malloc
             and free without stopping: every destructor runs once and the
-            heap stays intact. Must print PASS.
+            heap stays intact.
+            (5.0.3.14, P135) First, on a core-0 thread and on one asked
+            for MWC: a key's destructor must still see a key set after its
+            own ("B's destructor saw A's value"). Must print PASS.
 LSeek       (5.0.3.9) lseek past the end of a file: a read there gives
             end of file and the file stays empty, a write fills the gap
             with zeros, SEEK_CUR and SEEK_END count from the right place,

@@ -3730,7 +3730,7 @@ POSIX: before each destructor call only *that* key's value is set to NULL; other
   - every node is freed, and all list changes are made with switching off.
 
   rc15's `keydest.c` fails 3 of them: the A-before-B case, the round case and the 60 keys.
-- **ARMX6 (MWC 0.47 build 101):**
+- **ARMX6 (MWC with the allocated SWI chunk &5B140, build 101 or later):**
   - `keydtest` (extended): on a core-0 thread and on an MWC thread, "B's destructor saw A's value". Then 118 short-lived threads ran, with 944 values set, 944 destructors run and 0 damaged blocks. PASS.
   - The default `mwcruntest` set (keys, `__thread`/emulated TLS from aux threads) passes.
 
