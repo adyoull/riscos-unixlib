@@ -3705,6 +3705,35 @@ No public header changes.
 - `make check` passes.
 - **Not yet tried under GCC 15 and later's default C23 mode** (no GCC 16 here). Some old glibc files still have K&R-style definitions, which C23 rejects. If Strada's GCC 16 build stops on one, `-std=gnu17` in CFLAGS gets past it.
 
+### P135. Key destructors at thread exit as POSIX has them (`pthread/keydest.c`) - commit `17da5b4`
+
+**Problem.** From riscos-mesa (17 Dec), found from OpenJDK's JOGL crash at exit:
+- `__pthread_key_calldestructors` took the head node off the thread's key list and freed it, then called that node's destructor. Keys without a destructor went the same way.
+- So a destructor saw every key that came before it on the list (the more recently set ones) as NULL.
+- Mesa's glapi keeps its dispatch table in such a key, and libEGL's thread-exit destructor flushed GL. It read a NULL dispatch table, and the call went to pc 0. (libEGL no longer calls GL there, in 20.3.5-30test2.)
+
+POSIX: before each destructor call only *that* key's value is set to NULL; other keys keep their values. Values a destructor sets are handled in further rounds, up to PTHREAD_DESTRUCTOR_ITERATIONS. A second bug came with the old loop: it counted destructor *calls* against PTHREAD_DESTRUCTOR_ITERATIONS (50), so a thread with more than 50 keys with values and destructors missed the rest.
+
+**Change.**
+- **In rounds:** each round calls, in key order, the destructor of each key that has one and a non-NULL value, setting the value to NULL first.
+  - A key's value set again by a destructor (its own, or one already passed this round) waits for the next round.
+  - At most PTHREAD_DESTRUCTOR_ITERATIONS rounds; a round with no calls ends it.
+- **The nodes stay on the list until the rounds are over.** Then all are freed with switching held off (K13), with `key_cache` cleared first (P11).
+- **Destructors are called with switching on, as before.** No structure changes.
+
+**Verification.**
+- **New host test `tests/host/keydest`** (16 checks, in `make check`):
+  - a key set after one whose destructor reads it keeps its value;
+  - a destructor reads its own key as NULL;
+  - a value set again by a destructor runs in the next round (3 rounds of one key; another key set again by a later destructor);
+  - 60 keys with destructors all run;
+  - every node is freed, and all list changes are made with switching off.
+
+  rc15's `keydest.c` fails 3 of them: the A-before-B case, the round case and the 60 keys.
+- **ARMX6 (MWC 0.47 build 101):**
+  - `keydtest` (extended): on a core-0 thread and on an MWC thread, "B's destructor saw A's value". Then 118 short-lived threads ran, with 944 values set, 944 destructors run and 0 damaged blocks. PASS.
+  - The default `mwcruntest` set (keys, `__thread`/emulated TLS from aux threads) passes.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

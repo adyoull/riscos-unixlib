@@ -5,6 +5,16 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc16 (2026-12-17, pre-release, tag v5.0.3.14-rc16)
+
+5.0.3.14-rc15 plus P135. libtool `-version-info` 21:1:16 (unchanged). Tested on the ARMX6 with MWC.
+
+- **Key destructors at thread exit follow POSIX** (P135, from riscos-mesa and OpenJDK):
+  - a destructor now sees the thread's other keys' values, which before were NULL if set after its own key;
+  - values a destructor sets again are handled in later rounds;
+  - more than 50 keys with destructors all get them.
+- **New host test:** `tests/host/keydest`.
+
 ## 5.0.3.14-rc15 (2026-12-17, pre-release, tag v5.0.3.14-rc15)
 
 5.0.3.14-rc14 plus P134. libtool `-version-info` 21:1:16 (unchanged). The code is the same as rc14's (every object disassembles the same), so no new hardware run was needed.
