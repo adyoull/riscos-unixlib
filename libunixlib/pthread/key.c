@@ -147,8 +147,8 @@ pthread_setspecific (pthread_key_t key, const void *value)
    (GCC's emulated TLS keeps them all under one key), so the node found
    last is remembered and tried first.  A thread's key list is changed
    only by that thread (pthread_setspecific adds to its front, and
-   __pthread_key_calldestructors takes nodes off as it exits, forgetting
-   the remembered one), so it is read here without holding thread
+   __pthread_key_calldestructors frees them all as it exits, forgetting
+   the remembered one first; P135), so it is read here without holding thread
    switching off: a switch can't change it under us.  */
 void *
 pthread_getspecific (pthread_key_t key)

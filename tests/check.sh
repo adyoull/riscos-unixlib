@@ -46,6 +46,8 @@ echo "== host tests: rename() and file types"
 tests/host/rename/run.sh
 echo "== host tests: semaphores (sem_wait blocks, sem_timedwait)"
 tests/host/sem/run.sh
+echo "== host tests: key destructors at thread exit (P135)"
+tests/host/keydest/run.sh
 echo "== host tests: mutexes without the big lock (P74), on real threads"
 tests/host/mutex/run.sh
 
