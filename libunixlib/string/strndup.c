@@ -35,6 +35,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* 2026 (P134): declared, for GCC 14 and later (string/strnlen.c).  */
+extern size_t __strnlen (const char *, size_t);
+
 char *
 __strndup (s, n)
      const char *s;

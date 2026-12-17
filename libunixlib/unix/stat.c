@@ -9,6 +9,7 @@
 #include <internal/dev.h>
 #include <internal/os.h>
 #include <internal/local.h>
+#include <unixlib/local.h>	/* (P134) __get_riscosify_control */
 #include <internal/swiparams.h>
 #include <internal/unix.h>
 #include <pthread.h>

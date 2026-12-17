@@ -83,9 +83,9 @@
 #include <pthread.h>
 #include <internal/unix.h>
 
-#ifdef PTHREAD_DEBUG_SEMS
+/* 2026 (P134): unconditionally, for __ul_clock_os (sem_wait_until, rc4):
+   GCC 14 and later make an implicit declaration an error.  */
 #include <internal/os.h>
-#endif
 #include <internal/mwc.h>
 
 /* 2026 (riscos-mesa): waiting threads block, as on a condition variable.

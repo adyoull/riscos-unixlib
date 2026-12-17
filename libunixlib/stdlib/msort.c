@@ -38,6 +38,10 @@
 #include <string.h>
 #include <unistd.h>
 #include <memcopy.h>
+
+/* 2026 (P134): declared, for GCC 14 and later (an implicit declaration
+   is an error there); defined in string/.  */
+extern void *__mempcpy (void *__restrict, const void *__restrict, size_t);
 #include <errno.h>
 
 typedef int (*__compar_fn_t) (__const void *, __const void *);
