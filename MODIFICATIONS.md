@@ -3682,6 +3682,29 @@ Without the variable, nothing changes.
 - **With the variable set,** the default `mwcruntest` set passes, and so does `regcheck 10` (3 core-0 threads + main: the ticker runs; 0 wrong).
 - **Without it,** the default set passes as before.
 
+### P134. Declarations that GCC 14 and later need (`pthread/sem.c`, `stdlib/msort.c`, `string/strndup.c`, `unix/stat.c`, `unix/lstat.c`) - commit `6af91d1`
+
+**Problem.** From Strada (16 Dec): its private UnixLib (rc14 merged as web57) is built with crossdev's GCC 16 toolchain. Since GCC 14 an implicit function declaration is an error, and the build stopped in `pthread/sem.c`: `sem_wait_until` (rc4) calls `__ul_clock_os`, but `internal/os.h` was included only under `PTHREAD_DEBUG_SEMS`. Strada then hit `stdlib/msort.c` (`__mempcpy`).
+
+A build of the whole library with GCC 14's default errors turned on in GCC 10 (`-Werror=implicit-function-declaration -Werror=implicit-int -Werror=int-conversion -Werror=incompatible-pointer-types`) found five in all:
+- `pthread/sem.c`: `__ul_clock_os`;
+- `stdlib/msort.c`: `__mempcpy`;
+- `string/strndup.c`: `__strnlen`;
+- `unix/stat.c` and `unix/lstat.c`: `__get_riscosify_control`.
+
+**Change.**
+- `sem.c` includes `internal/os.h` always.
+- `msort.c` and `strndup.c` declare `__mempcpy` and `__strnlen` (defined in `string/`).
+- `stat.c` and `lstat.c` include `unixlib/local.h`.
+
+No public header changes.
+
+**Verification.**
+- **The library builds with those four as errors.**
+- **No code change:** with the usual flags, all 958 objects disassemble the same as rc14's.
+- `make check` passes.
+- **Not yet tried under GCC 15 and later's default C23 mode** (no GCC 16 here). Some old glibc files still have K&R-style definitions, which C23 rejects. If Strada's GCC 16 build stops on one, `-std=gnu17` in CFLAGS gets past it.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

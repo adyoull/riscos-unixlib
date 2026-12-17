@@ -5,6 +5,12 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.14-rc15 (2026-12-17, pre-release, tag v5.0.3.14-rc15)
+
+5.0.3.14-rc14 plus P134. libtool `-version-info` 21:1:16 (unchanged). The code is the same as rc14's (every object disassembles the same), so no new hardware run was needed.
+
+- **Builds with GCC 14 and later:** five missing declarations, which those compilers treat as errors (P134, from Strada).
+
 ## 5.0.3.14-rc14 (2026-12-16, pre-release, tag v5.0.3.14-rc14)
 
 5.0.3.14-rc13 plus P132. libtool `-version-info` 21:1:16 (unchanged). Tested on the ARMX6 with MWC (0.47, A9 build 89).
