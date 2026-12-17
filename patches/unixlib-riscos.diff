@@ -11962,7 +11962,7 @@ index 5119f7e..1d61de3 100644
 +  return __ul_self ();
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c b/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
-index 68da1bb..604422a 100644
+index 68da1bb..8f75c03 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
 @@ -77,18 +77,54 @@
@@ -11975,9 +11975,11 @@ index 68da1bb..604422a 100644
  #include <pthread.h>
  #include <internal/unix.h>
  
- #ifdef PTHREAD_DEBUG_SEMS
+-#ifdef PTHREAD_DEBUG_SEMS
++/* 2026 (P134): unconditionally, for __ul_clock_os (sem_wait_until, rc4):
++   GCC 14 and later make an implicit declaration an error.  */
  #include <internal/os.h>
- #endif
+-#endif
 -
 -struct pthread_queue_t
 +#include <internal/mwc.h>
@@ -12185,13 +12187,13 @@ index 68da1bb..604422a 100644
 +	  return 0;
  	}
 +      __pthread_enable_ints ();
- 
--      if (sem->usem_count > 0)
++
 +      /* A cancellation point, acted on only while the count is 0, so a
 +	 post meant for this thread isn't lost.  */
 +      if (__ul_global.pthread_system_running)
 +	pthread_testcancel ();
-+
+ 
+-      if (sem->usem_count > 0)
 +      clock_t wait_cs = SEM_RECHECK_CS;
 +      if (abstime != NULL)
  	{
@@ -12356,10 +12358,7 @@ index 68da1bb..604422a 100644
      return -1;
  
 -  self = __pthread_running_thread;
-+  __pthread_disable_ints ();
-+  int taken = sem_take (sem);
-+  __pthread_enable_ints ();
- 
+-
 -#ifdef PTHREAD_DEBUG_SEMS
 -  __os_print("-- sem_post: releasing semaphore (");
 -  __os_prhex((int)sem);
@@ -12368,7 +12367,10 @@ index 68da1bb..604422a 100644
 -
 -  pthread_rwlock_wrlock(&sem->usem_interlock);
 -  sem->usem_count++;
--
++  __pthread_disable_ints ();
++  int taken = sem_take (sem);
++  __pthread_enable_ints ();
+ 
 -  if (sem->usem_waiters != NULL)
 -    blocked = sem->usem_waiters->thread;
 -  else
@@ -12418,7 +12420,7 @@ index 68da1bb..604422a 100644
 -  pthread_rwlock_unlock(&sem->usem_interlock);
 +  __pthread_disable_ints ();
 +  sem_add (sem, 1);
-+
+ 
 +  /* Wake the first waiter: it takes the count when it runs (or, if
 +     another thread has taken it by then, waits again).  */
 +  pthread_t blocked = sem_queue (sem)->waiting;
@@ -12433,7 +12435,7 @@ index 68da1bb..604422a 100644
 +#endif
 +    }
 +  __pthread_enable_ints ();
- 
++
 +  /* As before, give the woken thread a chance to run, but only where a
 +     yield is allowed (it used to stop a program that posted from a
 +     signal handler).  */
@@ -19471,6 +19473,21 @@ index 0000000..5c71418
 +#if !__UNIXLIB_LFS64_SUPPORT
 +strong_alias (mkostemp, mkostemp64)
 +#endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/msort.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/msort.c
+index a4c2a36..f9c67b8 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/stdlib/msort.c
++++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/msort.c
+@@ -38,6 +38,10 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include <memcopy.h>
++
++/* 2026 (P134): declared, for GCC 14 and later (an implicit declaration
++   is an error there); defined in string/.  */
++extern void *__mempcpy (void *__restrict, const void *__restrict, size_t);
+ #include <errno.h>
+ 
+ typedef int (*__compar_fn_t) (__const void *, __const void *);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/reallocarray.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/reallocarray.c
 new file mode 100644
 index 0000000..5e1ea41
@@ -20572,6 +20589,20 @@ index faac527..6a6ffe6 100644
 +  memset (d, 0, n);
    return s;
  }
+diff --git a/gcc4/recipe/files/gcc/libunixlib/string/strndup.c b/gcc4/recipe/files/gcc/libunixlib/string/strndup.c
+index 9fb59f2..a102cac 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/string/strndup.c
++++ b/gcc4/recipe/files/gcc/libunixlib/string/strndup.c
+@@ -35,6 +35,9 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++/* 2026 (P134): declared, for GCC 14 and later (string/strnlen.c).  */
++extern size_t __strnlen (const char *, size_t);
++
+ char *
+ __strndup (s, n)
+      const char *s;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/string/strnicmp.c b/gcc4/recipe/files/gcc/libunixlib/string/strnicmp.c
 index cc4440d..d6842f7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/string/strnicmp.c
@@ -27905,10 +27936,18 @@ index c335471..5dd2ead 100644
  					return (GLOB_ABORTED);
  				*pathend++ = SEP;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/lstat.c b/gcc4/recipe/files/gcc/libunixlib/unix/lstat.c
-index a5c32c7..9c1d1c5 100644
+index a5c32c7..e61a923 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/lstat.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/lstat.c
-@@ -35,9 +35,12 @@ lstat (const char *filename, struct stat *buf)
+@@ -10,6 +10,7 @@
+ #include <internal/dev.h>
+ #include <internal/os.h>
+ #include <internal/local.h>
++#include <unixlib/local.h>	/* (P134) __get_riscosify_control */
+ #include <internal/swiparams.h>
+ #include <internal/unix.h>
+ #include <pthread.h>
+@@ -35,9 +36,12 @@ lstat (const char *filename, struct stat *buf)
    return dev_funcall (buf->st_dev, lstat, (filename, buf));
  }
  
@@ -28609,10 +28648,18 @@ index 0000000..11fe189
 +  return spawn (pid, file, fa, attr, argv, envp);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/stat.c b/gcc4/recipe/files/gcc/libunixlib/unix/stat.c
-index 519f61b..58b4c9b 100644
+index 519f61b..ce69b57 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/stat.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/stat.c
-@@ -35,9 +35,15 @@ stat (const char *filename, struct stat *buf)
+@@ -9,6 +9,7 @@
+ #include <internal/dev.h>
+ #include <internal/os.h>
+ #include <internal/local.h>
++#include <unixlib/local.h>	/* (P134) __get_riscosify_control */
+ #include <internal/swiparams.h>
+ #include <internal/unix.h>
+ #include <pthread.h>
+@@ -35,9 +36,15 @@ stat (const char *filename, struct stat *buf)
  }
  
  
