@@ -3774,6 +3774,90 @@ POSIX: before each destructor call only *that* key's value is set to NULL; other
 
 **Review (P136-P139).** Two separate reviews (one of concurrency and the switcher, one of behaviour against the old code) found no bugs. Their points taken: P137's 2 cs slices without MWC, the signal-handler guard, and reading the taskhandle once; P136's 1, 1 for bounds that can't be had; P139's atomic read in the unlock.
 
+### P140. dtoa and strtod are thread-safe (`gdtoa/misc.c`, `gdtoa/gdtoaimp.h`) - commit `a5d921e`
+
+**Problem (performance audit, 20 Dec).** UnixLib built gdtoa without MULTIPLE_THREADS. Its Bigints came from a static free list and a 2304-byte static pool shared by every thread, with no lock, and each `__dtoa` call freed the previous call's result (one static `dtoa_result`). printf's conversions were covered by UnixLib's lock; `strtod`, `atof` and `strtold` took none. So two threads converting at once could be handed the same Bigint: on core 0 under preemption, or on two cores with MWC. On the Pi 4 the 5.0.3.14-rc1 build of `perftest numeric` (printf and strtod round trips on four threads, two of them on other cores) printed nothing at all.
+
+**Change.**
+- Balloc and Bfree are plain malloc and free; the threads' malloc caches keep this quick. Out of memory aborts, as the original did for big Bigints.
+- Built as for threads (MULTIPLE_THREADS): no static `dtoa_result`. Every caller frees its own result (printf, `g__fmt`). `__freedtoa` is declared in `stdlib.h` beside `__dtoa`.
+- The powers-of-5 table is built once under UnixLib's hold, published with a release store and read with an acquire load.
+
+**Verification.** `perftest numeric`: 4 threads × 20,000 `%.17g`/strtod round trips, all exact (Pi 4: 390 ms). A host build under TSan and ASan (review) is clean.
+
+### P141. `qsort_r` without memory falls back to a heap sort (`stdlib/msort.c`, `include/stdlib.h`) - commit `a5d921e`
+- **Problem.** When malloc failed, `qsort_r` wrote through NULL, because glibc's `_quicksort` fallback was under `#if 0`. `n * s` wasn't checked for overflow. `qsort_r` was also declared nowhere.
+- **Change.** An in-place heap sort when the temporary array can't be had or its size overflows. errno is kept across the malloc. `qsort_r` is declared under `_GNU_SOURCE`, as in glibc.
+
+### P142. `aligned_alloc`, and `memalign` through the thread cache (`stdlib/alloc.c`, `include/stdlib.h`) - commits `a5d921e`, `a595a0c`
+- **`aligned_alloc`.** It was declared only for the SharedCLibrary build and defined nowhere. It's now defined as a weak alias (review: a program with its own shim still links), with EINVAL for an alignment that isn't a power of 2.
+- **`memalign`/`posix_memalign`.** An alignment malloc gives anyway (8 or less) goes through `__malloc`, so it uses the thread's cache instead of taking the lock every time.
+
+### P143. `poll` as POSIX has it (`unix/poll.c`) - commit `a5d921e`
+- **The faults it had:**
+  - revents was left as it was when nothing was ready.
+  - An fd ready to read and to write counted twice.
+  - One bad fd made the whole call fail.
+  - An fd of FD_SETSIZE or more wrote past the stack `fd_set`s.
+  - A negative timeout other than −1 became a negative time.
+- **Now:**
+  - revents is set for every entry, with only the events that entry asked for (review: two entries may share an fd).
+  - The count is by entry.
+  - POLLNVAL is reported for a bad fd, and the call doesn't wait.
+  - Any negative timeout waits for ever.
+- **Not yet:** POLLHUP and POLLERR are still not reported.
+
+### P144–P151. Fewer filing-system SWIs (`unix/dev.c`, `common/*.c`, `unix/dirent.c`, `unix/tty.c`, `unix/access.c`) - commits `a4b17b7`, `10de293`, `f8f2dd0`
+- **P144.** The suffix directory is made only with O_CREAT. Opening a missing `foo.c` O_RDWR made an empty `c` directory and then failed with ENOENT.
+- **P145.** `open` and `stat` use the symlink check's OS_File 23 result instead of a second OS_File 17.
+  - The Pi 4 showed that OS_File 23's r2 isn't the load address of a typed file: &5D where OS_File 17 gives &FFFFFB5D. With `,xyz` types on, `stat ("r,ffb")` failed until this was handled.
+  - The load address is now made from r6 and the low byte of r2.
+  - The cached result is used only for typed files. For untyped files, directories and applications, the second call is made as before.
+- **P146.** stat's second, suffix-swapped attempt is made only for a leaf with a dot. `access` skips the inode number (an internal `__fsstat_ino`; review: not a global flag).
+- **P147.** MimeMap_Translate is called only where the type is used: `open` with O_CREAT, but not `__object_exists_ux`, `__object_set_attrs` or `__get_file_ino` (once per readdir entry).
+- **P148.** The readdir buffer is 8 KB (was 1 KB): one OS_GBPB 10 per ~250 entries, not ~32.
+- **P149.** OS_Args 7 writes straight into a 1 KB buffer first, accepted only with its terminator in it (review). That's one SWI instead of two for `fstat`, `opendir` and so on.
+- **P150.** A run of ordinary characters to the console goes out with one OS_WriteN, not one OS_WriteC per character. The cursor column is still kept per character.
+- **P151.** `pread` on a read-only handle is one OS_GBPB 3 (was GetExtent as well).
+  - O_RDONLY|O_TRUNC opens with OPENOUT, so it isn't treated as read-only here or in `read` (P122). A read past its end there used to extend the file (review).
+- **Verification.** New `rc2iotest` (from the review), run in a fresh directory on the Pi 4, all ok. It covers:
+  - `poll` (counts, POLLNVAL, duplicate fds, timeouts);
+  - opens with and without O_CREAT;
+  - symlinks (stat, lstat, ELOOP, dangling links, EISDIR, EACCES, EEXIST);
+  - stat with suffix swapping and `,xyz`; stat against lstat for typed and untyped files;
+  - `access`;
+  - `,xyz` and MimeMap types;
+  - readdir of 700 entries with telldir/seekdir;
+  - `fstat` inode against `stat`;
+  - `pread` (EOF, 64-bit offsets, the remembered position, O_RDONLY|O_TRUNC).
+
+### P152. Malloc's large blocks aren't zeroed (`sys/mman-pmp.c`, `stdlib/alloc.c`) - commit `a595a0c`
+- **Problem.** A malloc of 64 KB or more comes from the own mmap area (P54). That area zeroed every page, even pages cached from this program's own freed blocks, while malloc's lock was held (with MWC, the program-wide lock). calloc then zeroed it all again. On the ARMX6 that's about 4 ms a megabyte.
+- **Change.**
+  - `pmp_commit` takes a `zero` flag. The new internal `__pmp_mmap_nozero` serves malloc (`ul_map_nozero`).
+  - calloc zeroes what it returns, once (`MMAP_CLEARS` is 0).
+  - mremap's move path zeroes only the tail it doesn't copy over.
+  - Public `mmap`, `mprotect`, in-place `mremap`, file maps (P57) and P100 stacks still zero.
+- **Verification.** `perftest alloc`, Pi 4:
+  - 200 × malloc(1 MB)+free went from 67.0 to 2.4 ms;
+  - 200 × calloc(1 MB)+check+free went from 91.1 to 61.8 ms, always zero;
+  - realloc from 100 KB to 3 MB keeps the contents.
+
+### P153. Semaphores: no lock to take one, no yield when nobody was woken (`pthread/sem.c`) - commit `e5b4764`
+- **Change.** `sem_trywait` and `sem_timedwait`'s first try use the compare-and-swap alone, without UnixLib's hold. `sem_post` yields only when it woke a thread.
+- **Pi 4.** 100,000 posts with nobody waiting went from 164.8 to 4.4 ms; ping-pongs are unchanged.
+
+### P154. `__ieee754_sqrt`/`sqrtf` use VFP's `vsqrt` (`libm-dbl64/e_sqrt.c`, `libm-flt32/e_sqrtf.c`) - commit `e5b4764`
+- **Why.** libm's own callers (`hypot`, `acosh`, `pow`, the Bessel functions) called the software routines. `vsqrt` is correctly rounded and follows the rounding mode.
+- **How.** Inline assembler, not `__builtin_sqrt`, which may call `sqrt` for errno. Soft-float builds keep the C code.
+
+### P155. LockStats shows spins, hold times and core 0's waits (`pthread/mwcrun.c`) - commit `e5b4764`
+- **What it adds.** `UnixLib$LockStats` now reports:
+  - for each caller and in total, the yields spun before taking the lock, and the time it was held (counter ticks to the release, or to a let-go for a SWI);
+  - core 0's takings that had to wait.
+- **Cost.** It reads the counter twice for each outermost taking on a worker. On the ARMX6 those reads are emulated, so hold times there are mostly measurement.
+- **First use, Pi 4, `perftest numeric`:** one caller (printf's `PTHREAD_UNSAFE`) took the lock 39,985 times. It slept 29,974 times, spun 59 million yields and held it 172 ms in all. That is the next item: string printf without the lock (the audit's A4).
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

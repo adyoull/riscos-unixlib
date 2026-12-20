@@ -5,6 +5,36 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.15-rc2 (2026-12-20, pre-release, tag v5.0.3.15-rc2)
+
+From the 20 Dec performance audit (three audits, each reviewed by another agent; the fixes reviewed twice). libtool `-version-info` still 22:0:17 (`aligned_alloc` is new; the version moves at the release).
+- **Correctness:**
+  - `strtod`/`atof` and printf's float conversions are thread-safe (P140); before, they shared gdtoa's free list unlocked.
+  - `qsort_r` no longer writes through NULL when memory runs out, and is declared (P141).
+  - `aligned_alloc` exists (P142).
+  - `poll` follows POSIX: revents always set, POLLNVAL for bad fds, count by entry (P143).
+  - A write-mode open of a missing `foo.c` no longer makes an empty `c` directory (P144).
+  - `read`/`pread` on an O_RDONLY|O_TRUNC file can't extend it (P151).
+- **Speed:**
+  - Malloc's blocks of 64 KB and over aren't zeroed (calloc zeroes once) (P152).
+  - Fewer filing-system SWIs in `open`, `stat`, `access`, `fstat` and `readdir` (P145–P149, P151).
+  - Console output uses OS_WriteN (P150).
+  - Semaphores don't take the lock to take one, nor yield when nobody was woken (P153).
+  - libm's square roots use `vsqrt` (P154).
+- **Diagnostics:** `UnixLib$LockStats` reports spins, hold times and core 0's waits (P155).
+- **Tests:** `perftest alloc|numeric|sem`; `rc2iotest`.
+
+**Tested:** Pi 4 (MWC 1.16).
+- `rc2iotest` all ok; `perftest` passes.
+- RA and RB are the same as 5.0.3.14.
+- The 5.0.3.15-rc1 build of `perftest numeric` printed nothing (the dtoa race).
+
+| Timing (Pi 4) | rc1 | rc2 |
+|---|---|---|
+| 200 × malloc (1 MB) + free | 67.0 ms | 2.4 ms |
+| 200 × calloc (1 MB) | 91.1 ms | 61.8 ms |
+| 100,000 sem_post | 164.8 ms | 4.4 ms |
+
 ## 5.0.3.15-rc1 (2026-12-20, pre-release, tag v5.0.3.15-rc1)
 
 Performance: fewer SWIs sent to core 0 from threads on other cores (MWC), and less use of UnixLib's program-wide lock. No interface changes (libtool `-version-info` 22:0:17, as 5.0.3.14).
