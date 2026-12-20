@@ -436,6 +436,9 @@ print_hex (unsigned int v)
   __os_print (hex);
 }
 
+static unsigned int bkl_slept_held, bkl_slept_held_pc;	/* (P156) */
+static inline volatile int *work_semaphore (void);
+
 /* After a report of a wait for the big lock: what its owner (an aux
    thread) is doing, without taking any lock (P22, test builds).  */
 static void
@@ -444,13 +447,16 @@ report_owner (unsigned int owner)
   for (pthread_t t = aux_list; t; t = t->mwc_next)
     if ((unsigned int) t == owner)
       {
-	__os_print ("UnixLib: the owner: MWC state, suspended, count, pc, lr:");
+	__os_print ("UnixLib: the owner: MWC state, suspended, count, pc, lr,"
+		    " core 0's semaphore, slept holding:");
 	print_hex (t->mwc_state ? (unsigned int) *t->mwc_state : 99);
 	print_hex (t->suspended);
 	print_hex (bkl.count);
 	const unsigned int *ctx = t->mwc_ctx;
 	print_hex (ctx ? ctx[15] : 0);
 	print_hex (ctx ? ctx[14] : 0);
+	print_hex ((unsigned int) *work_semaphore ());	/* (P156) */
+	print_hex (bkl_slept_held);
 	__os_print ("\r\n");
 	return;
       }
@@ -661,6 +667,50 @@ bkl_lock_aux (pthread_t self)
     }
 }
 
+/* 2026 (P156): an aux thread about to sleep (a futex wait) while it still
+   owns the big lock.  Nothing that waits for another thread should hold
+   it (on core 0 the same would be the fatal "pthread_yield called with
+   context switching disabled"), but if a caller does, every other
+   thread, core 0's included, then waits for it for good: GTK, 20 Dec, a
+   GLib thread on a worker found in MWC's state 2 (futex wait) owning the
+   lock, core 0 spinning for it, the desktop stopped.  So the lock is let
+   go of, whole, for the sleep, and taken back at the same depth after
+   it; and it's counted, with the caller, for UnixLib$LockStats (and
+   report_owner).  MAX_DEPTH: deeper holds are only counted, not let go
+   of (review: a plain sleep with a nested hold ends by itself, and
+   another thread could otherwise run into a half-changed section).
+   The PTHREAD_UNSAFE return address (one global, used only by the
+   lock's owner) is kept as __pthread_held_wait keeps it (review).
+   0 if it wasn't let go of.  */
+struct bkl_sleep { unsigned int depth; void *ret; };
+
+static void
+bkl_drop_for_sleep (pthread_t self, unsigned int caller,
+		    unsigned int max_depth, struct bkl_sleep *bs)
+{
+  bs->depth = 0;
+  if (bkl.owner != (unsigned int) self || bkl.count == 0)
+    return;
+  bkl_slept_held++;
+  bkl_slept_held_pc = caller;
+  if (bkl.count > max_depth)
+    return;
+  bs->depth = bkl.count;
+  bs->ret = __ul_global.pthread_return_address;
+  __ul_global.pthread_return_address = NULL;
+  bkl_release ();
+}
+
+static void
+bkl_take_after_sleep (pthread_t self, const struct bkl_sleep *bs)
+{
+  if (bs->depth == 0)
+    return;
+  (void) bkl_lock_aux (self);
+  bkl.count = bs->depth;
+  __ul_global.pthread_return_address = bs->ret;
+}
+
 static void
 bkl_unlock_aux (pthread_t self)
 {
@@ -849,7 +899,12 @@ __ul_lock_stats_write (void)
   p = ls_dec (p, LS_CLAMP (ls_spins));
   for (const char *t = ", held "; *t; t++) *p++ = *t;
   p = ls_dec (p, ls_us (ls_hold));
-  for (const char *t = " us; core 0 takings that waited "; *t; t++)
+  for (const char *t = " us; slept holding it "; *t; t++)	/* (P156) */
+    *p++ = *t;
+  p = ls_dec (p, bkl_slept_held);
+  for (const char *t = " (last from "; *t; t++) *p++ = *t;
+  p = ls_hex (p, bkl_slept_held_pc);
+  for (const char *t = "); core 0 takings that waited "; *t; t++)
     *p++ = *t;
   p = ls_dec (p, ls_c0_contended);
   for (const char *t = ", spins "; *t; t++) *p++ = *t;
@@ -1293,10 +1348,17 @@ __ul_mwc_sleep_ns (uint64_t ns)
     return 0;
   uint64_t deadline = read_counter () + ns_to_ticks (ns);
   volatile int word = 0;
+  /* (P156) Not owning the big lock while asleep: let go of only at a
+     depth of 1 (the sleep ends by itself anyway).  */
+  pthread_t self = aux_self ();
+  struct bkl_sleep held;
+  bkl_drop_for_sleep (self, (unsigned int) __builtin_return_address (0),
+		      1, &held);
   while (read_counter () < deadline)
     if (futex_wait (&word, 0, (uint32_t) deadline,
 		    (uint32_t) (deadline >> 32)) == FUTEX_TIMEDOUT)
       break;
+  bkl_take_after_sleep (self, &held);
   return 1;
 }
 
@@ -1409,6 +1471,11 @@ __pthread_block (void)
   if (st == STATE_COND_TIMED_WAIT)
     deadline = self->mwc_deadline ? self->mwc_deadline	/* (P20) */
 	       : clock_to_ticks (self->condtimeout);
+  /* (P156) Not owning the big lock while asleep: this wait is for
+     another thread, which may need it.  */
+  struct bkl_sleep held;
+  bkl_drop_for_sleep (self, (unsigned int) __builtin_return_address (0),
+		      ~0u, &held);
   unsigned int runs = 0;
   while (self->state == st && st != STATE_RUNNING)
     {
@@ -1419,6 +1486,7 @@ __pthread_block (void)
       blk_note (r, err);
       if (r == FUTEX_TIMEDOUT)
 	{
+	  bkl_take_after_sleep (self, &held);
 	  __pthread_disable_ints ();
 	  if (self->state == st)
 	    __pthread_cond_timeout (self);
@@ -1443,6 +1511,7 @@ __pthread_block (void)
 	    (void) __ul_mwc_sleep_ns (1000000);
 	}
     }
+  bkl_take_after_sleep (self, &held);
   __atomic_thread_fence (__ATOMIC_ACQUIRE);
 }
 
@@ -1705,7 +1774,11 @@ __ul_mwc_join (pthread_t tojoin, void **status)
 	  /* MWC wakes waiters on the state word when the thread ends; a
 	     deadline as well, in case (review).  */
 	  uint64_t d = read_counter () + __ul_mwc.freq / 100;
+	  struct bkl_sleep held;	/* (P156) */
+	  bkl_drop_for_sleep (self, (unsigned int)
+			      __builtin_return_address (0), ~0u, &held);
 	  (void) futex_wait (st, v, (uint32_t) d, (uint32_t) (d >> 32));
+	  bkl_take_after_sleep (self, &held);
 	}
       else
 	{
