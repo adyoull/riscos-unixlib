@@ -22,6 +22,11 @@
 #include <unistd.h>
 #include <kernel.h>
 #include <swis.h>
+#include <unixlib/local.h>
+
+/* ',xyz' file types on (UnixLib's default is off): the type checks use
+   them.  */
+int __riscosify_control = __RISCOSIFY_FILETYPE_EXT | __RISCOSIFY_FILETYPE_FFF_EXT;
 
 static int bad;
 static void check (const char *what, int ok)
@@ -200,6 +205,18 @@ static void t_stat (void)
   check ("stat missing nodot -> ENOENT", stat ("ul_t/s/nodot", &st) != 0 && errno == ENOENT);
   mkfile ("ul_t/s/r,ffb", 3);
   check ("stat r,ffb (,xyz, no dot)", stat ("ul_t/s/r,ffb", &st) == 0 && st.st_size == 3);
+  {
+    /* (P145 fix) stat follows links with OS_File 23, lstat reads OS_File
+       17: the same object must give the same times and mode.  */
+    struct stat ls;
+    check ("stat == lstat for a typed file (mtime, mode)",
+	   stat ("ul_t/s/r,ffb", &st) == 0 && lstat ("ul_t/s/r,ffb", &ls) == 0
+	   && st.st_mtime == ls.st_mtime && st.st_mode == ls.st_mode);
+    mkfile ("ul_t/s/plain", 5);
+    check ("stat == lstat for an untyped-name file",
+	   stat ("ul_t/s/plain", &st) == 0 && lstat ("ul_t/s/plain", &ls) == 0
+	   && st.st_mtime == ls.st_mtime && st.st_mode == ls.st_mode);
+  }
   mkdir ("ul_t/s/c/dd", 0777);			/* RISC OS ul_t.s.c.dd = dd.c */
   check ("stat dd.c (dir found by suffix swap)", stat ("ul_t/s/dd.c", &st) == 0
 	 && S_ISDIR (st.st_mode));
