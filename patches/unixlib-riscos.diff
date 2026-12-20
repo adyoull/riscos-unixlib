@@ -377,6 +377,45 @@ index 7b45988..7b7f4b9 100644
  
  __riscosify_control_internal:
  	.word	0
+diff --git a/gcc4/recipe/files/gcc/libunixlib/common/canonicalise_handle.c b/gcc4/recipe/files/gcc/libunixlib/common/canonicalise_handle.c
+index efd47a4..ac7fc32 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/common/canonicalise_handle.c
++++ b/gcc4/recipe/files/gcc/libunixlib/common/canonicalise_handle.c
+@@ -3,6 +3,7 @@
+ 
+ #include <errno.h>
+ #include <stdlib.h>
++#include <string.h>
+ 
+ #include <internal/local.h>
+ #include <internal/os.h>
+@@ -12,6 +13,26 @@ __canonicalise_handle (int fhandle)
+ {
+   size_t bufsize;
+   const _kernel_oserror *err;
++
++  /* 2026 (P149): first straight into a buffer big enough for most names,
++     one OS_Args 7 rather than two (one for the size, one for the name).
++     The caller frees it, as before.  */
++  enum { FIRST_TRY = 1024 };
++  char *first = malloc (FIRST_TRY);
++  if (first != NULL)
++    {
++      size_t more = 1;
++      /* Only with the name's terminator in the buffer (review: a filing
++	 system that left r5 as it was would otherwise be believed).  */
++      if ((err = SWI_OS_Args_Canonicalise (fhandle, first, FIRST_TRY,
++					   &more)) == NULL
++	  && more == 0 && memchr (first, '\0', FIRST_TRY) != NULL)
++	return first;
++      free (first);
++      /* Too long, or an error: the old way, as before (review: a filing
++	 system might refuse a short buffer).  */
++    }
++
+   if ((err = SWI_OS_Args_Canonicalise (fhandle, NULL, 0,
+ 				       &bufsize)) != NULL)
+     {
 diff --git a/gcc4/recipe/files/gcc/libunixlib/common/env.c b/gcc4/recipe/files/gcc/libunixlib/common/env.c
 index c9673b7..9af4dd4 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/common/env.c
@@ -428,6 +467,21 @@ index c9673b7..9af4dd4 100644
  
    return 0;
  }
+diff --git a/gcc4/recipe/files/gcc/libunixlib/common/exist.c b/gcc4/recipe/files/gcc/libunixlib/common/exist.c
+index 31157e2..13ff5fd 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/common/exist.c
++++ b/gcc4/recipe/files/gcc/libunixlib/common/exist.c
+@@ -19,8 +19,8 @@ int
+ __object_exists_ux (const char *ux_obj)
+ {
+   char obj[_POSIX_PATH_MAX];
+-  int objtype;
+-  if (!__riscosify_std (ux_obj, 0, obj, sizeof (obj), &objtype))
++  /* (P147) No file type wanted: none is looked up (MimeMap_Translate).  */
++  if (!__riscosify_std (ux_obj, 0, obj, sizeof (obj), NULL))
+     return 0;
+ 
+ #if __UNIXLIB_SYMLINKS
 diff --git a/gcc4/recipe/files/gcc/libunixlib/common/global.c b/gcc4/recipe/files/gcc/libunixlib/common/global.c
 index 261be72..0c136f3 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/common/global.c
@@ -449,6 +503,67 @@ index 261be72..0c136f3 100644
 +_Static_assert (offsetof (struct ul_global, pvops) == 120, "GBL_PVOPS");
 +#endif
 +
+diff --git a/gcc4/recipe/files/gcc/libunixlib/common/objattr.c b/gcc4/recipe/files/gcc/libunixlib/common/objattr.c
+index da78ae4..712a6cb 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/common/objattr.c
++++ b/gcc4/recipe/files/gcc/libunixlib/common/objattr.c
+@@ -37,14 +37,18 @@ get_attrs (const char *ux_file, char *buffer, size_t buf_len,
+ 		    buffer, buf_len, &sftype))
+     return __set_errno (ENAMETOOLONG);
+ 
++  unsigned objtype_cp, loadaddr_cp;
++  const _kernel_oserror *err;
+ #if __UNIXLIB_SYMLINKS
++  struct __ul_catinfo ci;
++  ci.valid = 0;
+   if (follow_symlink)
+     {
+       char *target;
+       if ((target = malloc (buf_len)) == NULL)
+ 	return -1;
+ 
+-      if (__resolve_symlinks (buffer, target, buf_len, 0) != 0)
++      if (__resolve_symlinks_info (buffer, target, buf_len, 0, &ci) != 0)
+ 	{
+ 	  free (target);
+ 	  return -1;
+@@ -52,10 +56,23 @@ get_attrs (const char *ux_file, char *buffer, size_t buf_len,
+       strcpy (buffer, target);
+       free (target);
+     }
++  /* (P145) The symlink check's OS_File 23 has read it already (but
++     the load address only for a typed file: symlinks.c).  */
++  if (ci.valid && ci.load_ok)
++    {
++      objtype_cp = ci.objtype == 3
++		   ? (__get_feature_imagefs_is_file () ? 1 : 2) : ci.objtype;
++      loadaddr_cp = ci.load;
++      if (execaddr)
++	*execaddr = ci.exec;
++      if (length)
++	*length = ci.length;
++      if (attr)
++	*attr = ci.attr;
++    }
++  else
+ #endif
+   /* Get catalogue information.  */
+-  unsigned objtype_cp, loadaddr_cp;
+-  const _kernel_oserror *err;
+   if ((err = SWI_OS_File_ReadCatInfo (buffer, &objtype_cp, &loadaddr_cp,
+ 				      execaddr, length, attr)) != NULL)
+     return __ul_seterr (err, EIO);
+@@ -116,8 +133,8 @@ __object_set_attrs (const char *ux_file, char *buffer, size_t buf_len,
+   if (ux_file == NULL)
+     return __set_errno (EINVAL);
+ 
+-  int sftype;
+-  if (!__riscosify_std (ux_file, 0, buffer, buf_len, &sftype))
++  /* (P147) No file type wanted: none is looked up (MimeMap_Translate).  */
++  if (!__riscosify_std (ux_file, 0, buffer, buf_len, NULL))
+     return __set_errno (ENAMETOOLONG);
+ 
+ #if __UNIXLIB_SYMLINKS
 diff --git a/gcc4/recipe/files/gcc/libunixlib/common/prefix.c b/gcc4/recipe/files/gcc/libunixlib/common/prefix.c
 index 0653d66..2e6504a 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/common/prefix.c
@@ -545,6 +660,109 @@ index b5e931d..b829a87 100644
        in++;			/* Skip the '/' */
  
        if (*in == '<')
+diff --git a/gcc4/recipe/files/gcc/libunixlib/common/serial.c b/gcc4/recipe/files/gcc/libunixlib/common/serial.c
+index 4ec2b7a..0271b79 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/common/serial.c
++++ b/gcc4/recipe/files/gcc/libunixlib/common/serial.c
+@@ -62,8 +62,8 @@ __get_file_ino (const char *directory, const char *filename)
+ 	  *dst++ = '.';
+ 
+ 	  /* Convert Unix filename to RISC OS filename and append.  */
+-	  int filetype;
+-	  if (! __riscosify_std (filename, 0, dst, name_end - dst, &filetype))
++	  /* (P147) No file type wanted: none is looked up (MimeMap).  */
++	  if (! __riscosify_std (filename, 0, dst, name_end - dst, NULL))
+ 	    return (__ino_t) -1;
+ 	}
+     }
+diff --git a/gcc4/recipe/files/gcc/libunixlib/common/symlinks.c b/gcc4/recipe/files/gcc/libunixlib/common/symlinks.c
+index d27945a..dc9707a 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/common/symlinks.c
++++ b/gcc4/recipe/files/gcc/libunixlib/common/symlinks.c
+@@ -21,7 +21,8 @@
+ #if __UNIXLIB_SYMLINKS
+ 
+ static int
+-read_link_file_info (const char *filename, int *filetype, int *type)
++read_link_file_info (const char *filename, int *filetype, int *type,
++		     struct __ul_catinfo *info)
+ {
+   _kernel_swi_regs regs;
+ 
+@@ -37,14 +38,47 @@ read_link_file_info (const char *filename, int *filetype, int *type)
+ 
+   *filetype = regs.r[6];
+   *type = regs.r[0];
++  if (info)
++    {
++      /* (P145) OS_File 23 gives most of what OS_File 17 would: r0
++	 object type, r3 exec, r4 length, r5 attributes, and r6 the file
++	 type.  Not r2 as the load address: for a typed file it holds only
++	 the low byte (the date's top byte), the type being in r6 (Pi 4,
++	 20 Dec: r2 &5D where OS_File 17 gave &FFFFFB5D).  So the load
++	 address is made up for a typed file (r6 a 12-bit type) and isn't
++	 known otherwise (load_ok 0: untyped, directories, applications).  */
++      info->objtype = regs.r[0];
++      info->exec = regs.r[3];
++      info->length = regs.r[4];
++      info->attr = regs.r[5];
++      info->load_ok = (unsigned) regs.r[6] <= 0xFFF;
++      info->load = info->load_ok
++		   ? 0xFFF00000u | ((unsigned) regs.r[6] << 8)
++		     | ((unsigned) regs.r[2] & 0xFF)
++		   : 0;
++    }
+ 
+   return 0;
+ }
+ 
+-/* Filenames passed and the symlinks itself are always RISC OS filenames.  */
+ int
+ __resolve_symlinks (const char *filename_in, char *filename_out,
+ 		    size_t fn_out_size, int one_step_only)
++{
++  return __resolve_symlinks_info (filename_in, filename_out, fn_out_size,
++				  one_step_only, NULL);
++}
++
++/* Filenames passed and the symlinks itself are always RISC OS filenames.
++   2026 (P145): with INFO, a return of 0 also gives the catalogue
++   information of FILENAME_OUT (which the last OS_File 23 read), with
++   INFO->valid set, so the caller needn't ask the filing system again
++   (OS_File 17).  INFO->valid is 0 when it doesn't (ONE_STEP_ONLY after a
++   link was followed).  */
++int
++__resolve_symlinks_info (const char *filename_in, char *filename_out,
++			 size_t fn_out_size, int one_step_only,
++			 struct __ul_catinfo *info)
+ {
+   static char *buffer = NULL; /* We're reusing our buffer.  */
+   static size_t bufsize = 0;
+@@ -54,16 +88,22 @@ __resolve_symlinks (const char *filename_in, char *filename_out,
+ 
+   strcpy (filename_out, filename_in);
+ 
++  if (info)
++    info->valid = 0;
+   unsigned fd = 0;
+   int link_count = 0;
+   while (1)
+     {
+       int type, filetype;
+-      if (read_link_file_info (filename_out, &filetype, &type) != 0)
++      if (read_link_file_info (filename_out, &filetype, &type, info) != 0)
+         break;
+ 
+       if (!type || filetype != SYMLINK_FILETYPE)
+-	return 0;
++	{
++	  if (info)
++	    info->valid = 1;
++	  return 0;
++	}
+ 
+       if (link_count >= SYMLINK_MAX_LINKS)
+ 	{
 diff --git a/gcc4/recipe/files/gcc/libunixlib/configure.ac b/gcc4/recipe/files/gcc/libunixlib/configure.ac
 index 53fe31c..87976b0 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/configure.ac
@@ -669,6 +887,172 @@ index 44f6236..842b108 100644
  
  scl_pos_block:
  	@ Start address of SharedCLibrary module.
+diff --git a/gcc4/recipe/files/gcc/libunixlib/gdtoa/gdtoaimp.h b/gcc4/recipe/files/gcc/libunixlib/gdtoa/gdtoaimp.h
+index 1f84106..9f5a844 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/gdtoa/gdtoaimp.h
++++ b/gcc4/recipe/files/gcc/libunixlib/gdtoa/gdtoaimp.h
+@@ -477,10 +477,17 @@ extern double rnd_prod(double, double), rnd_quot(double, double);
+ #endif
+ 
+ #if 1 /* UnixLib change */
++/* 2026 (P140): built as for threads.  The difference is dtoa_result: without
++   MULTIPLE_THREADS each dtoa call freed the previous call's result, kept in
++   one static for the whole program, which another thread may still be
++   reading.  Every caller here frees its own result with freedtoa (printf,
++   g__fmt).  The locks aren't needed: Balloc and Bfree use malloc and free,
++   and pow5mult builds its table under UnixLib's hold (misc.c).  */
+ #ifndef MULTIPLE_THREADS
++#define MULTIPLE_THREADS
++#endif
+ #define ACQUIRE_DTOA_LOCK(n)	/*nothing*/
+ #define FREE_DTOA_LOCK(n)	/*nothing*/
+-#endif
+ #else
+ #define MULTIPLE_THREADS
+ extern pthread_mutex_t __gdtoa_locks[2];
+diff --git a/gcc4/recipe/files/gcc/libunixlib/gdtoa/misc.c b/gcc4/recipe/files/gcc/libunixlib/gdtoa/misc.c
+index 8d2888e..83415f4 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/gdtoa/misc.c
++++ b/gcc4/recipe/files/gcc/libunixlib/gdtoa/misc.c
+@@ -30,15 +30,16 @@ THIS SOFTWARE.
+  * with " at " changed at "@" and " dot " changed to ".").	*/
+ 
+ #include "gdtoaimp.h"
++#include <pthread.h>	/* (P140) __pthread_disable_ints */
+ 
+- static Bigint *freelist[Kmax+1];
+-#ifndef Omit_Private_Memory
+-#ifndef PRIVATE_MEM
+-#define PRIVATE_MEM 2304
+-#endif
+-#define PRIVATE_mem ((PRIVATE_MEM+sizeof(double)-1)/sizeof(double))
+-static double private_mem[PRIVATE_mem], *pmem_next = private_mem;
+-#endif
++ /* 2026 (P140): every Bigint comes from malloc and goes back to free.  The
++    original kept freed ones on a static free list (and handed out the first
++    2304 bytes from a static pool), shared by every thread with no lock:
++    UnixLib built without MULTIPLE_THREADS.  printf's conversions were
++    covered by UnixLib's lock, but strtod, atof and strtold take none, so
++    two threads converting at once (on core 0 under preemption, or on two
++    cores with MWC) could hand out the same Bigint.  malloc's per-thread
++    caches make this about as quick, with no shared state here.  */
+ 
+  Bigint *
+ Balloc
+@@ -50,34 +51,13 @@ Balloc
+ {
+ 	int x;
+ 	Bigint *rv;
+-#ifndef Omit_Private_Memory
+-	unsigned int len;
+-#endif
+ 
+-	ACQUIRE_DTOA_LOCK(0);
+-	/* The k > Kmax case does not need ACQUIRE_DTOA_LOCK(0), */
+-	/* but this case seems very unlikely. */
+-	if (k <= Kmax && (rv = freelist[k]) !=0) {
+-		freelist[k] = rv->next;
+-		}
+-	else {
+-		x = 1 << k;
+-#ifdef Omit_Private_Memory
+-		rv = (Bigint *)MALLOC(sizeof(Bigint) + (x-1)*sizeof(ULong));
+-#else
+-		len = (sizeof(Bigint) + (x-1)*sizeof(ULong) + sizeof(double) - 1)
+-			/sizeof(double);
+-		if (k <= Kmax && pmem_next - private_mem + len <= PRIVATE_mem) {
+-			rv = (Bigint*)pmem_next;
+-			pmem_next += len;
+-			}
+-		else
+-			rv = (Bigint*)MALLOC(len*sizeof(double));
+-#endif
+-		rv->k = k;
+-		rv->maxwds = x;
+-		}
+-	FREE_DTOA_LOCK(0);
++	x = 1 << k;
++	rv = (Bigint *)MALLOC(sizeof(Bigint) + (x-1)*sizeof(ULong));
++	if (rv == NULL)
++		abort();	/* (P140) no memory: as the original's larger ones did, but at once */
++	rv->k = k;
++	rv->maxwds = x;
+ 	rv->sign = rv->wds = 0;
+ 	return rv;
+ 	}
+@@ -90,16 +70,8 @@ Bfree
+ 	(Bigint *v)
+ #endif
+ {
+-	if (v) {
+-		if (v->k > Kmax)
+-			free((void*)v);
+-		else {
+-			ACQUIRE_DTOA_LOCK(0);
+-			v->next = freelist[v->k];
+-			freelist[v->k] = v;
+-			FREE_DTOA_LOCK(0);
+-			}
+-		}
++	if (v)
++		free((void*)v);
+ 	}
+ 
+  int
+@@ -386,19 +358,19 @@ pow5mult
+ 
+ 	if (!(k >>= 2))
+ 		return b;
+-	if ((p5 = p5s) == 0) {
+-		/* first time */
+-#ifdef MULTIPLE_THREADS
+-		ACQUIRE_DTOA_LOCK(1);
++	/* (P140) The powers of 5 are built once and kept for good, shared by
++	   every thread: built under UnixLib's hold, published with a
++	   release store and read with an acquire load, so another thread
++	   (another core, with MWC) never sees a pointer before what it points
++	   to.  */
++	if ((p5 = __atomic_load_n(&p5s, __ATOMIC_ACQUIRE)) == 0) {
++		__pthread_disable_ints();
+ 		if (!(p5 = p5s)) {
+-			p5 = p5s = i2b(625);
++			p5 = i2b(625);
+ 			p5->next = 0;
++			__atomic_store_n(&p5s, p5, __ATOMIC_RELEASE);
+ 			}
+-		FREE_DTOA_LOCK(1);
+-#else
+-		p5 = p5s = i2b(625);
+-		p5->next = 0;
+-#endif
++		__pthread_enable_ints();
+ 		}
+ 	for(;;) {
+ 		if (k & 1) {
+@@ -408,18 +380,14 @@ pow5mult
+ 			}
+ 		if (!(k >>= 1))
+ 			break;
+-		if ((p51 = p5->next) == 0) {
+-#ifdef MULTIPLE_THREADS
+-			ACQUIRE_DTOA_LOCK(1);
++		if ((p51 = __atomic_load_n(&p5->next, __ATOMIC_ACQUIRE)) == 0) {
++			__pthread_disable_ints();
+ 			if (!(p51 = p5->next)) {
+-				p51 = p5->next = mult(p5,p5);
++				p51 = mult(p5,p5);
+ 				p51->next = 0;
++				__atomic_store_n(&p5->next, p51, __ATOMIC_RELEASE);
+ 				}
+-			FREE_DTOA_LOCK(1);
+-#else
+-			p51 = p5->next = mult(p5,p5);
+-			p51->next = 0;
+-#endif
++			__pthread_enable_ints();
+ 			}
+ 		p5 = p51;
+ 		}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/gen-auto.pl b/gcc4/recipe/files/gcc/libunixlib/gen-auto.pl
 index 052e8c2..4a4ecd9 100755
 --- a/gcc4/recipe/files/gcc/libunixlib/gen-auto.pl
@@ -1000,7 +1384,7 @@ index 0000000..45605aa
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h
-index e45417e..4ad0e0e 100644
+index e45417e..dfbc395 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h
 @@ -38,8 +38,9 @@ __BEGIN_DECLS
@@ -1014,7 +1398,7 @@ index e45417e..4ad0e0e 100644
  
  /* Call a device function, ensuring we don't refer to an invalid device */
  #define dev_funcall(type, func, args) __funcall ((*(__dev[(type) < NDEV ? (type) : DEV_NULL].func)), args)
-@@ -73,10 +74,21 @@ extern void *__fsopen (struct __unixlib_fd *__fd, const char *__fname, int __mod
+@@ -73,10 +74,24 @@ extern void *__fsopen (struct __unixlib_fd *__fd, const char *__fname, int __mod
  extern int __fsclose (struct __unixlib_fd *__fd);
  extern int __fsread (struct __unixlib_fd *__fd, void *__data, int __nbyte);
  extern int __fswrite (struct __unixlib_fd *__fd, const void *__data, int __nbyte);
@@ -1028,6 +1412,9 @@ index e45417e..4ad0e0e 100644
 +extern __off64_t __fslseek64 (struct __unixlib_fd *__fd, __off64_t __lpos,
 +			      int __whence);
  extern int __fsstat (const char *__filename, struct stat *__buf);
++/* 2026 (P146): WANT_INO 0 leaves st_ino 0 (for access).  */
++extern int __fsstat_ino (const char *__filename, struct stat *__buf,
++			int __want_ino);
  extern int __fsfstat (int __fd, struct stat *__buf);
  extern int __fslstat (const char *__filename, struct stat *__buf);
 +/* 2026: positions past the end of a file (unix/dev.c).  */
@@ -1036,7 +1423,7 @@ index e45417e..4ad0e0e 100644
  
  /* /dev/tty, /dev/console, /dev/rs423, /dev/ttyS0 support */
  extern void *__ttyopen (struct __unixlib_fd *__fd, const char *file, int __mode);
-@@ -100,6 +112,8 @@ extern int __nullread (struct __unixlib_fd *__fd, void *__data, int __nbyte);
+@@ -100,6 +115,8 @@ extern int __nullread (struct __unixlib_fd *__fd, void *__data, int __nbyte);
  extern int __nullwrite (struct __unixlib_fd *__fd, const void *__data, int __nbyte);
  extern __off_t __nulllseek (struct __unixlib_fd *__fd, __off_t __lpos, int __whence);
  extern int __nullioctl (struct __unixlib_fd *__fd, unsigned long __request, void *__arg);
@@ -1045,7 +1432,7 @@ index e45417e..4ad0e0e 100644
  extern int __nullselect (struct __unixlib_fd *__fd, int __fd1, fd_set *__read, fd_set *__write, fd_set *__except);
  extern int __nullstat (const char *filename, struct stat *buf);
  extern int __nullfstat (int fd, struct stat *buf);
-@@ -126,6 +140,12 @@ extern int __dspwrite (struct __unixlib_fd *__fd, const void *__data, int __nbyt
+@@ -126,6 +143,12 @@ extern int __dspwrite (struct __unixlib_fd *__fd, const void *__data, int __nbyt
  extern __off_t __dsplseek (struct __unixlib_fd *__fd, __off_t __lpos, int __whence);
  extern int __dspioctl (struct __unixlib_fd *__fd, unsigned long __request, void *__arg);
  
@@ -1894,6 +2281,30 @@ index 943fb0d..3b3d490 100644
  #define ARMEABISUPPORT_ERROR_ENOMEM		0x81DC2D
  #define ARMEABISUPPORT_ERROR_EOPSYS		0x81DC2E
 +#define ARMEABISUPPORT_ERROR_EOVERFLOW		0x81DC2F
+ 
+ #endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/symlinks.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/symlinks.h
+index 4770ea4..54a73d5 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/symlinks.h
++++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/symlinks.h
+@@ -24,6 +24,19 @@ int
+ __resolve_symlinks (const char *filename_in, char *filename_out,
+ 		    size_t fn_out_size, int one_step_only);
+ 
++/* 2026 (P145): catalogue information, as OS_File 17 gives it.  */
++struct __ul_catinfo
++{
++  int valid;
++  int load_ok;			/* LOAD is known (a typed file) */
++  unsigned int objtype, load, exec, length, attr;
++};
++
++int
++__resolve_symlinks_info (const char *filename_in, char *filename_out,
++			 size_t fn_out_size, int one_step_only,
++			 struct __ul_catinfo *info);
++
+ #endif
  
  #endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/ticker.s b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/ticker.s
@@ -3948,7 +4359,7 @@ index ee63f00..00832b2 100644
  
  __END_DECLS
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h b/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h
-index 4d0b744..2ab773b 100644
+index 4d0b744..0224e5d 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/stdlib.h
 @@ -153,6 +153,38 @@ extern int __REDIRECT (mkstemp, (char *__template), mkstemp64)
@@ -3990,6 +4401,51 @@ index 4d0b744..2ab773b 100644
  #endif /* __TARGET_SCL__ */
  
  __BEGIN_NAMESPACE_STD
+@@ -196,14 +228,12 @@ extern void *valloc (size_t __bytes) __THROW __attribute_malloc__ __wur;
+ #endif
+ 
+ #ifdef __USE_ISOC11
+-#  ifdef __TARGET_SCL__
+ __BEGIN_NAMESPACE_C11
+-/* ISO C variant of aligned allocation.  */
++/* ISO C variant of aligned allocation.  (2026, P142: in UnixLib too.)  */
+ extern void *aligned_alloc (size_t __alignment, size_t __size)
+      __THROW __attribute_malloc__ __attribute_alloc_align__ ((1))
+      __attribute_alloc_size__ ((2)) __wur;
+ __END_NAMESPACE_C11
+-#  endif
+ #endif
+ 
+ #ifndef __TARGET_SCL__
+@@ -424,6 +454,15 @@ extern void qsort (void *__base, size_t __nmemb, size_t __size,
+ 		   int (*__compare)(const void *,const void *))
+      __nonnull ((1, 4));
+ 
++#if defined (__USE_GNU) && !defined (__TARGET_SCL__)
++/* 2026 (P141): qsort with an argument for the comparison, as glibc has
++   it (it was in the library, but declared nowhere).  */
++extern void qsort_r (void *__base, size_t __nmemb, size_t __size,
++		     int (*__compare) (const void *, const void *, void *),
++		     void *__arg)
++     __nonnull ((1, 4));
++#endif
++
+ /* Return the number of bytes that make up the multibyte character
+    beginning at 'string', never examining more than 'size' bytes.  */
+ extern int mblen (const char *__string, size_t __size) __THROW;
+@@ -456,6 +495,12 @@ __END_NAMESPACE_STD
+ /* Efficient (?) internal decimal to ascii function used by printf() et al */
+ extern char *__dtoa(double __d, int __mode, int __ndigits,
+ 		    int *__decpt, int *__sign, char **__rve) __THROW;
++#ifndef __TARGET_SCL__
++/* 2026 (P140): each __dtoa result must be given back with __freedtoa (a
++   call no longer frees the previous call's result, which another thread
++   could still be reading).  */
++extern void __freedtoa (char *__s) __THROW;
++#endif
+ 
+ #ifdef __USE_XOPEN_EXTENDED
+ #  ifndef __TARGET_SCL__
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/string.h b/gcc4/recipe/files/gcc/libunixlib/include/string.h
 index ace9690..713a6ab 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/string.h
@@ -4793,6 +5249,60 @@ index 221a53c..8329d30 100644
  /* Return the RISC OS socket number given a socket handle returned by
     socket.  Is -1 when socket handle is not valid.  */
  extern int __get_ro_socket (int __sockfd);
+diff --git a/gcc4/recipe/files/gcc/libunixlib/libm-dbl64/e_sqrt.c b/gcc4/recipe/files/gcc/libunixlib/libm-dbl64/e_sqrt.c
+index f38d32e..1098635 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/libm-dbl64/e_sqrt.c
++++ b/gcc4/recipe/files/gcc/libunixlib/libm-dbl64/e_sqrt.c
+@@ -45,6 +45,19 @@
+ /* it computes the correctly rounded (to nearest) value of square    */
+ /* root of x.                                                        */
+ /*********************************************************************/
++#if defined(__VFP_FP__) && !defined(__SOFTFP__)
++/* 2026 (P154): VFP's square root, which IEEE 754 makes correctly rounded
++   (as this file's code is, in round to nearest), and which follows the
++   rounding mode.  libm's own callers (hypot, acosh, pow, the Bessel
++   functions) call this, not the vsqrt the compiler puts in user code.
++   Inline assembler, not __builtin_sqrt, which may call sqrt for errno,
++   and sqrt calls this.  */
++double __ieee754_sqrt(double x) {
++  double r;
++  __asm__ volatile ("vsqrt.f64 %P0, %P1" : "=w" (r) : "w" (x));
++  return r;
++}
++#else
+ double __ieee754_sqrt(double x) {
+ #include "uroot.h"
+   static const double
+@@ -89,3 +102,4 @@ double __ieee754_sqrt(double x) {
+     else return (a.i[LOW_HALF]==0)?x:(big1-big1)/(big-big);
+   }
+ }
++#endif
+diff --git a/gcc4/recipe/files/gcc/libunixlib/libm-flt32/e_sqrtf.c b/gcc4/recipe/files/gcc/libunixlib/libm-flt32/e_sqrtf.c
+index 7648ef4..afd0c27 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/libm-flt32/e_sqrtf.c
++++ b/gcc4/recipe/files/gcc/libunixlib/libm-flt32/e_sqrtf.c
+@@ -26,6 +26,15 @@ static	const float	one	= 1.0, tiny=1.0e-30;
+ static	float	one	= 1.0, tiny=1.0e-30;
+ #endif
+ 
++#if defined(__VFP_FP__) && !defined(__SOFTFP__)
++/* 2026 (P154): VFP's square root (see libm-dbl64/e_sqrt.c).  */
++float __ieee754_sqrtf(float x)
++{
++	float r;
++	__asm__ volatile ("vsqrt.f32 %0, %1" : "=t" (r) : "t" (x));
++	return r;
++}
++#else
+ #ifdef __STDC__
+ 	float __ieee754_sqrtf(float x)
+ #else
+@@ -95,3 +104,4 @@ static	float	one	= 1.0, tiny=1.0e-30;
+ 	SET_FLOAT_WORD(z,ix);
+ 	return z;
+ }
++#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/locale/iconv.c b/gcc4/recipe/files/gcc/libunixlib/locale/iconv.c
 index a01ab8f..feb5512 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/locale/iconv.c
@@ -8988,10 +9498,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..b756f3d
+index 0000000..d63c763
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2495 @@
+@@ -0,0 +1,2573 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -9479,9 +9989,20 @@ index 0000000..b756f3d
 +/* -------------------------------------------------------------------- */
 +/* The big lock.  */
 +
++/* (P155) LockStats' extra counts, kept from here (state below).  */
++static int ls_state;		/* 0 not read, 1 off, 2 on */
++static unsigned int bkl_spun;	/* the last aux taking's spins */
++static unsigned int ls_c0_contended;
++static unsigned long long ls_c0_spins;
++static int ls_cur = -1;		/* the slot whose hold is being timed */
++static void ls_stop (void);
++
 +static void
 +bkl_release (void)
 +{
++  /* (P155) An aux thread's timed hold ends, whichever way it lets go.  */
++  if (ls_cur >= 0 && bkl.owner != BKL_CORE0)
++    ls_stop ();
 +  bkl.count = 0;
 +  /* 2026 (P74, from Multicore's review, 9 Dec): a release store, then
 +     one full barrier before the waiter count is read (the store must be
@@ -9539,6 +10060,11 @@ index 0000000..b756f3d
 +				       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
 +	{
 +	  bkl.c0_depth = depth;
++	  if (spins > 1 && ls_state == 2)	/* (P155) held now */
++	    {
++	      ls_c0_contended++;
++	      ls_c0_spins += spins - 1;
++	    }
 +	  return;
 +	}
 +      /* An aux thread that faulted holding the lock never lets go: take
@@ -9551,6 +10077,7 @@ index 0000000..b756f3d
 +					  __ATOMIC_RELAXED))
 +	{
 +	  bkl.c0_depth = depth;
++	  ls_cur = -1;		/* (P155) the dead thread's hold isn't timed */
 +	  return;
 +	}
 +      if ((spins & 63) == 0)
@@ -9600,7 +10127,7 @@ index 0000000..b756f3d
 +     call ended in a futex sleep and wake (CuraEngine, 5 Dec: 1.1 million
 +     a slice, 4 threads slower per item than 1).  When core 0 holds the
 +     lock it may be descheduled, so sleep sooner then.  */
-+  unsigned int spins = 0;
++  unsigned int spins = 0, spun = 0;
 +  for (;;)
 +    {
 +      unsigned int expected = 0;
@@ -9608,6 +10135,8 @@ index 0000000..b756f3d
 +				       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
 +	{
 +	  bkl.count = 1;
++	  if (ls_state == 2)
++	    bkl_spun = spun + spins;	/* (P155) with the lock held */
 +	  return sleeps;
 +	}
 +      /* (P74) 1000 when core 0 holds it (was 100, under a microsecond):
@@ -9631,6 +10160,7 @@ index 0000000..b756f3d
 +	  sleeps++;
 +	}
 +      __atomic_fetch_sub (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
++      spun += spins;
 +      spins = 0;
 +    }
 +}
@@ -9653,10 +10183,16 @@ index 0000000..b756f3d
 +   library calls threads on other cores still queue for (CuraEngine,
 +   5 Dec).  */
 +#define LS_SLOTS 128
-+static int ls_state;		/* 0 not read, 1 off, 2 on */
 +static char ls_file[200];
-+static struct { unsigned int caller, count, sleeps; } ls_tab[LS_SLOTS];
++/* (P155) spins: yields spun before taking it; hold: counter ticks from
++   the outermost taking to the release (or to a let-go for a SWI, P77:
++   the rest isn't counted).  */
++static struct { unsigned int caller, count, sleeps;
++		unsigned long long spins, hold; } ls_tab[LS_SLOTS];
 +static unsigned int ls_total, ls_sleeps, ls_lost;
++static unsigned long long ls_spins;
++static unsigned long long ls_hold;
++static uint64_t ls_t0;
 +
 +int __ul_lock_stats_on;		/* read by the malloc cache (stdlib/alloc.c) */
 +
@@ -9706,6 +10242,7 @@ index 0000000..b756f3d
 +    return;			/* not the outermost taking */
 +  ls_total++;
 +  ls_sleeps += sleeps;
++  ls_spins += bkl_spun;		/* (P155) */
 +  unsigned int h = (caller >> 2) % LS_SLOTS;
 +  for (int i = 0; i < LS_SLOTS; i++, h = (h + 1) % LS_SLOTS)
 +    if (ls_tab[h].caller == caller || ls_tab[h].caller == 0)
@@ -9713,9 +10250,26 @@ index 0000000..b756f3d
 +	ls_tab[h].caller = caller;
 +	ls_tab[h].count++;
 +	ls_tab[h].sleeps += sleeps;
++	ls_tab[h].spins += bkl_spun;
++	/* (P155) The hold is timed from now (on a worker the counter is
++	   read directly).  */
++	ls_cur = (int) h;
++	ls_t0 = read_counter ();
 +	return;
 +      }
 +  ls_lost++;
++}
++
++/* (P155) The timed hold ends (with the lock still held).  */
++static void
++ls_stop (void)
++{
++  if (ls_cur < 0)
++    return;
++  uint64_t d = read_counter () - ls_t0;
++  ls_tab[ls_cur].hold += d;
++  ls_hold += d;
++  ls_cur = -1;
 +}
 +
 +static void
@@ -9750,6 +10304,20 @@ index 0000000..b756f3d
 +  return p;
 +}
 +
++#define LS_CLAMP(v) ((v) > 0xFFFFFFFFull ? 0xFFFFFFFFu : (unsigned int) (v))
++
++/* (P155) Counter ticks as microseconds (at most 2^32-1).  */
++static unsigned int
++ls_us (unsigned long long ticks)
++{
++  uint32_t f = __ul_mwc.freq;
++  if (f == 0)
++    return 0;
++  unsigned long long us = ticks / f * 1000000ull
++			  + ticks % f * 1000000ull / f;
++  return us > 0xFFFFFFFFull ? 0xFFFFFFFFu : (unsigned int) us;
++}
++
 +/* At exit (pthread/pthinit.c), with the file SWIs (no stdio, no heap).  */
 +void
 +__ul_lock_stats_write (void)
@@ -9775,6 +10343,21 @@ index 0000000..b756f3d
 +  p = ls_dec (p, ls_sleeps);
 +  for (const char *t = ", callers not counted "; *t; t++) *p++ = *t;
 +  p = ls_dec (p, ls_lost);
++  *p++ = '\n';
++  *p = '\0';
++  ls_put (fh, &ext, line);
++  /* (P155) */
++  p = line;
++  for (const char *t = "lockstats: aux spins before taking "; *t; t++)
++    *p++ = *t;
++  p = ls_dec (p, LS_CLAMP (ls_spins));
++  for (const char *t = ", held "; *t; t++) *p++ = *t;
++  p = ls_dec (p, ls_us (ls_hold));
++  for (const char *t = " us; core 0 takings that waited "; *t; t++)
++    *p++ = *t;
++  p = ls_dec (p, ls_c0_contended);
++  for (const char *t = ", spins "; *t; t++) *p++ = *t;
++  p = ls_dec (p, LS_CLAMP (ls_c0_spins));
 +  *p++ = '\n';
 +  *p = '\0';
 +  ls_put (fh, &ext, line);
@@ -9834,6 +10417,10 @@ index 0000000..b756f3d
 +      p = ls_dec (p, ls_tab[best].count);
 +      for (const char *t = " slept "; *t; t++) *p++ = *t;
 +      p = ls_dec (p, ls_tab[best].sleeps);
++      for (const char *t = " spun "; *t; t++) *p++ = *t;	/* (P155) */
++      p = ls_dec (p, LS_CLAMP (ls_tab[best].spins));
++      for (const char *t = " held us "; *t; t++) *p++ = *t;
++      p = ls_dec (p, ls_us (ls_tab[best].hold));
 +      *p++ = '\n';
 +      *p = '\0';
 +      ls_put (fh, &ext, line);
@@ -11200,6 +11787,7 @@ index 0000000..b756f3d
 +    }
 +  rt.failed = 1;
 +  __atomic_store_n (&__ul_mwc_on, 0, __ATOMIC_SEQ_CST);
++  ls_cur = -1;			/* (P155) */
 +  bkl.count = 0;
 +  bkl.owner = 0;
 +}
@@ -12053,7 +12641,7 @@ index 5119f7e..1d61de3 100644
 +  return __ul_self ();
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c b/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
-index 68da1bb..8f75c03 100644
+index 68da1bb..bf2c1db 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/sem.c
 @@ -77,18 +77,54 @@
@@ -12165,7 +12753,7 @@ index 68da1bb..8f75c03 100644
  
    sem_free (sem);
    return 0;
-@@ -199,176 +220,269 @@ sem_unlink(const char *name)
+@@ -199,176 +220,283 @@ sem_unlink(const char *name)
    return (-1);
  }
  
@@ -12416,7 +13004,12 @@ index 68da1bb..8f75c03 100644
 +
 +  PTHREAD_SAFE_CANCELLATION
 +
-+  /* POSIX: abstime isn't checked when the semaphore can be taken.  */
++  /* POSIX: abstime isn't checked when the semaphore can be taken.
++     (P153) With a compare-and-swap, without UnixLib's hold.  */
++#if __GCC_HAVE_SYNC_COMPARE_AND_SWAP_4
++  if (sem_take (sem))
++    return 0;
++#else
 +  __pthread_disable_ints ();
 +  if (sem_take (sem))
      {
@@ -12424,13 +13017,14 @@ index 68da1bb..8f75c03 100644
 +      __pthread_enable_ints ();
 +      return 0;
      }
-+  __pthread_enable_ints ();
- 
+-
 -  pthread_rwlock_unlock(&sem->usem_interlock);
 -#ifdef PTHREAD_DEBUG_SEMS
 -  __os_print ((retval == 0) ? "succeeded\r\n" : "failed\r\n");
--#endif
++  __pthread_enable_ints ();
+ #endif
 -  return retval;
++
 +  if (abstime == NULL || abstime->tv_nsec < 0
 +      || abstime->tv_nsec >= 1000000000)
 +    return __set_errno (EINVAL);
@@ -12454,14 +13048,19 @@ index 68da1bb..8f75c03 100644
 -  __os_print("-- sem_post: releasing semaphore (");
 -  __os_prhex((int)sem);
 -  __os_print(")\r\n");
--#endif
--
--  pthread_rwlock_wrlock(&sem->usem_interlock);
--  sem->usem_count++;
++  /* 2026 (P153): sem_take is a compare-and-swap where there is one: no
++     need for UnixLib's hold (with MWC, the program-wide lock).  */
++#if __GCC_HAVE_SYNC_COMPARE_AND_SWAP_4
++  int taken = sem_take (sem);
++#else
 +  __pthread_disable_ints ();
 +  int taken = sem_take (sem);
 +  __pthread_enable_ints ();
+ #endif
  
+-  pthread_rwlock_wrlock(&sem->usem_interlock);
+-  sem->usem_count++;
+-
 -  if (sem->usem_waiters != NULL)
 -    blocked = sem->usem_waiters->thread;
 -  else
@@ -12529,8 +13128,10 @@ index 68da1bb..8f75c03 100644
 +
 +  /* As before, give the woken thread a chance to run, but only where a
 +     yield is allowed (it used to stop a program that posted from a
-+     signal handler).  */
-+  if (sem_can_switch ())
++     signal handler).  2026 (P153): only if a thread was woken: with
++     nobody waiting the yield only gave the time away (on core 0 a whole
++     context switch, with MWC often by way of the idle thread).  */
++  if (blocked != NULL && sem_can_switch ())
 +    pthread_yield ();
    return 0;
  }
@@ -17799,7 +18400,7 @@ index 169ee9e..0ffdbe0 100644
  	ret = __vfprintf(fp, fmt0, ap);
  	/* FUNLOCKFILE(fp); */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..a516b20 100644
+index 46a40ba..4e8e0f0 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -741,20 +741,7 @@ extern "C" {
@@ -17824,7 +18425,7 @@ index 46a40ba..a516b20 100644
  
  /*
    SVID/XPG defines four standard parameter numbers for mallopt,
-@@ -1300,6 +1287,40 @@ void     public_mSTATs(void);
+@@ -1300,6 +1287,45 @@ void     public_mSTATs(void);
  
  #define M_MMAP_MAX             -4
  
@@ -17860,12 +18461,35 @@ index 46a40ba..a516b20 100644
 +    ul_map_state = __pmp_available () ? 1 : -1;
 +  return ul_map_state > 0;
 +}
++/* 2026 (P152): the block's pages from the own area without zeroing them
++   (malloc's memory needn't be zero; calloc zeroes what it hands out).
++   If the area can't, mmap as before (which zeroes).  */
++extern void *__pmp_mmap_nozero (size_t len);
++static void *ul_map_nozero (size_t size);	/* below MMAP */
 +#endif
 +
  #ifndef DEFAULT_MMAP_MAX
  #if HAVE_MMAP
  #define DEFAULT_MMAP_MAX       (65536)
-@@ -1404,6 +1425,14 @@ struct malloc_chunk {
+@@ -1385,6 +1411,17 @@ static int dev_zero_fd = -1; /* Cached file descriptor for /dev/zero. */
+ 
+ #endif /* HAVE_MMAP */
+ 
++#ifdef UL_BIG_AREAS
++static void *
++ul_map_nozero (size_t size)
++{
++  void *p = __pmp_mmap_nozero (size);
++  if (p != (void *) -1 && p != (void *) -2)
++    return p;
++  return MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE);
++}
++#endif
++
+ 
+ /*
+   -----------------------  Chunk representations -----------------------
+@@ -1404,6 +1441,14 @@ struct malloc_chunk {
  
    struct malloc_chunk* fd;         /* double links -- used only if free. */
    struct malloc_chunk* bk;
@@ -17880,7 +18504,7 @@ index 46a40ba..a516b20 100644
  };
  
  
-@@ -1506,7 +1535,7 @@ nextchunk-> +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+@@ -1506,7 +1551,7 @@ nextchunk-> +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  #define mem2chunk(mem) ((mchunkptr)(void*)((char*)(mem) - 2*SIZE_SZ))
  
  /* The smallest possible chunk */
@@ -17889,7 +18513,7 @@ index 46a40ba..a516b20 100644
  
  /* The smallest size we can malloc is an aligned minimal chunk */
  
-@@ -1692,8 +1721,15 @@ typedef struct malloc_chunk* mbinptr;
+@@ -1692,8 +1737,15 @@ typedef struct malloc_chunk* mbinptr;
    BK = P->bk;                                                          \
    FD->bk = BK;                                                         \
    BK->fd = FD;                                                         \
@@ -17905,7 +18529,7 @@ index 46a40ba..a516b20 100644
  /*
    Indexing
  
-@@ -1712,7 +1748,11 @@ typedef struct malloc_chunk* mbinptr;
+@@ -1712,7 +1764,11 @@ typedef struct malloc_chunk* mbinptr;
      requests via mmap.
  */
  
@@ -17918,7 +18542,7 @@ index 46a40ba..a516b20 100644
  #define NSMALLBINS         32
  #define SMALLBIN_WIDTH      8
  #define MIN_LARGE_SIZE    256
-@@ -1750,8 +1790,10 @@ static int largebin_index(unsigned int sz) {
+@@ -1750,8 +1806,10 @@ static int largebin_index(unsigned int sz) {
      m = 13 - n + (x & ~(x>>1));
    }
  
@@ -17931,7 +18555,7 @@ index 46a40ba..a516b20 100644
  }
  
  #define bin_index(sz) \
-@@ -1989,6 +2031,54 @@ typedef struct malloc_state *mstate;
+@@ -1989,6 +2047,54 @@ typedef struct malloc_state *mstate;
  
  static void malloc_consolidate (mstate av);
  
@@ -17986,7 +18610,7 @@ index 46a40ba..a516b20 100644
  /*
     All uses of av_ are via get_malloc_state().
     At most one "call" to get_malloc_state is made per invocation of
-@@ -2019,6 +2109,11 @@ static __inline void malloc_init_state(mstate av)
+@@ -2019,6 +2125,11 @@ static __inline void malloc_init_state(mstate av)
    av->top_pad        = DEFAULT_TOP_PAD;
    av->n_mmaps_max    = DEFAULT_MMAP_MAX;
    av->mmap_threshold = DEFAULT_MMAP_THRESHOLD;
@@ -17998,7 +18622,7 @@ index 46a40ba..a516b20 100644
    av->trim_threshold = DEFAULT_TRIM_THRESHOLD;
  
  #if MORECORE_CONTIGUOUS
-@@ -2406,6 +2501,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2406,6 +2517,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    CHUNK_SIZE_T    sum;            /* for updating stats */
  
    size_t          pagemask  = av->pagesize - 1;
@@ -18007,7 +18631,7 @@ index 46a40ba..a516b20 100644
  
    /*
      If there is space available in fastbins, consolidate and retry
-@@ -2431,8 +2528,19 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2431,8 +2544,19 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
      rather than expanding top.
    */
  
@@ -18027,21 +18651,21 @@ index 46a40ba..a516b20 100644
  
      char* mm;             /* return value from mmap call*/
  
-@@ -2446,7 +2554,13 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2446,7 +2570,13 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
      /* Don't try if size wraps around 0 */
      if ((CHUNK_SIZE_T)(size) > (CHUNK_SIZE_T)(nb)) {
  
 +#ifdef UL_BIG_AREAS
 +      mm = ul_big ? (char*)__heap_big_map(size) : (char*)(MORECORE_FAILURE);
 +      if (mm == (char*)(MORECORE_FAILURE) && ul_map_on ())
-+        mm = (char*)(MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE));
++        mm = (char*)(ul_map_nozero(size));	/* (P152) */
 +#else
        mm = (char*)(MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE));
 +#endif
  
        if (mm != (char*)(MORECORE_FAILURE)) {
  
-@@ -2528,6 +2642,12 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2528,6 +2658,12 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    if (contiguous(av))
      size -= old_size;
  
@@ -18054,7 +18678,7 @@ index 46a40ba..a516b20 100644
    /*
      Round to a multiple of page size.
      If MORECORE is not contiguous, this ensures that we only call it
-@@ -2544,8 +2664,23 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2544,8 +2680,23 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
      below even if we cannot call MORECORE.
    */
  
@@ -18079,7 +18703,7 @@ index 46a40ba..a516b20 100644
  
    /*
      If have mmap, try using it as a backup when MORECORE fails or
-@@ -2557,7 +2692,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2557,7 +2708,11 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    */
  
  #if HAVE_MMAP
@@ -18092,7 +18716,7 @@ index 46a40ba..a516b20 100644
  
      /* Cannot merge with old top, so add its size back in */
      if (contiguous(av))
-@@ -2768,6 +2907,9 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2768,6 +2923,9 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
        }
      }
  
@@ -18102,7 +18726,7 @@ index 46a40ba..a516b20 100644
      /* Update statistics */
      sum = av->sbrked_mem;
      if (sum > (CHUNK_SIZE_T)(av->max_sbrked_mem))
-@@ -2798,6 +2940,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
+@@ -2798,6 +2956,8 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
    }
  
    /* catch all failure paths */
@@ -18111,7 +18735,7 @@ index 46a40ba..a516b20 100644
    MALLOC_FAILURE_ACTION;
    return 0;
  }
-@@ -2904,6 +3048,9 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -2904,6 +3064,9 @@ void *malloc_unlocked (void *state, size_t bytes)
    */
  
    checked_request2size(bytes, nb);
@@ -18121,7 +18745,7 @@ index 46a40ba..a516b20 100644
  
    /*
      Bypass search if no frees yet
-@@ -2961,8 +3108,10 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -2961,8 +3124,10 @@ void *malloc_unlocked (void *state, size_t bytes)
  
    else {
      idx = largebin_index(nb);
@@ -18133,7 +18757,7 @@ index 46a40ba..a516b20 100644
    }
  
    /*
-@@ -2976,6 +3125,7 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -2976,6 +3141,7 @@ void *malloc_unlocked (void *state, size_t bytes)
    while ( (victim = unsorted_chunks(av)->bk) != unsorted_chunks(av)) {
      bck = victim->bk;
      size = chunksize(victim);
@@ -18141,7 +18765,7 @@ index 46a40ba..a516b20 100644
  
      /*
         If a small request, try to use last remainder if it is the
-@@ -2996,6 +3146,7 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -2996,6 +3162,7 @@ void *malloc_unlocked (void *state, size_t bytes)
        unsorted_chunks(av)->bk = unsorted_chunks(av)->fd = remainder;
        av->last_remainder = remainder;
        remainder->bk = remainder->fd = unsorted_chunks(av);
@@ -18149,7 +18773,7 @@ index 46a40ba..a516b20 100644
  
        set_head(victim, nb | PREV_INUSE);
        set_head(remainder, remainder_size | PREV_INUSE);
-@@ -3029,22 +3180,44 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -3029,22 +3196,44 @@ void *malloc_unlocked (void *state, size_t bytes)
        bck = bin_at(av, victim_index);
        fwd = bck->fd;
  
@@ -18202,7 +18826,7 @@ index 46a40ba..a516b20 100644
      }
  
      mark_bin(av, victim_index);
-@@ -3066,10 +3239,20 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -3066,10 +3255,20 @@ void *malloc_unlocked (void *state, size_t bytes)
    if (!in_smallbin_range(nb)) {
      bin = bin_at(av, idx);
  
@@ -18227,7 +18851,7 @@ index 46a40ba..a516b20 100644
          remainder_size = size - nb;
          unlink(victim, bck, fwd);
  
-@@ -3084,6 +3267,7 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -3084,6 +3283,7 @@ void *malloc_unlocked (void *state, size_t bytes)
            remainder = chunk_at_offset(victim, nb);
            unsorted_chunks(av)->bk = unsorted_chunks(av)->fd = remainder;
            remainder->bk = remainder->fd = unsorted_chunks(av);
@@ -18235,7 +18859,7 @@ index 46a40ba..a516b20 100644
            set_head(victim, nb | PREV_INUSE);
            set_head(remainder, remainder_size | PREV_INUSE);
            set_foot(remainder, remainder_size);
-@@ -3147,10 +3331,8 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -3147,10 +3347,8 @@ void *malloc_unlocked (void *state, size_t bytes)
  
        remainder_size = size - nb;
  
@@ -18248,7 +18872,7 @@ index 46a40ba..a516b20 100644
  
        /* Exhaust */
        if (remainder_size < MINSIZE) {
-@@ -3165,6 +3347,7 @@ void *malloc_unlocked (void *state, size_t bytes)
+@@ -3165,6 +3363,7 @@ void *malloc_unlocked (void *state, size_t bytes)
  
          unsorted_chunks(av)->bk = unsorted_chunks(av)->fd = remainder;
          remainder->bk = remainder->fd = unsorted_chunks(av);
@@ -18256,7 +18880,7 @@ index 46a40ba..a516b20 100644
          /* advertise as last remainder */
          if (in_smallbin_range(nb))
            av->last_remainder = remainder;
-@@ -3235,6 +3418,7 @@ void free_unlocked (void *state, void * mem)
+@@ -3235,6 +3434,7 @@ void free_unlocked (void *state, void * mem)
    if (mem != 0) {
      p = mem2chunk(mem);
      size = chunksize(p);
@@ -18264,7 +18888,7 @@ index 46a40ba..a516b20 100644
  
      check_inuse_chunk(p);
      /*
-@@ -3300,6 +3484,7 @@ void free_unlocked (void *state, void * mem)
+@@ -3300,6 +3500,7 @@ void free_unlocked (void *state, void * mem)
          p->fd = fwd;
          bck->fd = p;
          fwd->bk = p;
@@ -18272,7 +18896,7 @@ index 46a40ba..a516b20 100644
  
          set_head(p, size | PREV_INUSE);
          set_foot(p, size);
-@@ -3333,8 +3518,10 @@ void free_unlocked (void *state, void * mem)
+@@ -3333,8 +3534,10 @@ void free_unlocked (void *state, void * mem)
        */
  
        if ((CHUNK_SIZE_T)(size) >= FASTBIN_CONSOLIDATION_THRESHOLD) {
@@ -18284,7 +18908,7 @@ index 46a40ba..a516b20 100644
  
  #ifndef MORECORE_CANNOT_TRIM
          if ((CHUNK_SIZE_T)(chunksize(av->top)) >=
-@@ -3358,7 +3545,13 @@ void free_unlocked (void *state, void * mem)
+@@ -3358,7 +3561,13 @@ void free_unlocked (void *state, void * mem)
        INTERNAL_SIZE_T offset = p->prev_size;
        av->n_mmaps--;
        av->mmapped_mem -= (size + offset);
@@ -18298,7 +18922,7 @@ index 46a40ba..a516b20 100644
        /* munmap returns non-zero on failure */
        assert(ret == 0);
  #endif
-@@ -3424,6 +3617,7 @@ static void malloc_consolidate(mstate av)
+@@ -3424,6 +3633,7 @@ static void malloc_consolidate(mstate av)
          do {
            check_inuse_chunk(p);
            nextp = p->fd;
@@ -18306,7 +18930,7 @@ index 46a40ba..a516b20 100644
  
            /* Slightly streamlined version of consolidation code in free() */
            size = p->size & ~PREV_INUSE;
-@@ -3453,6 +3647,7 @@ static void malloc_consolidate(mstate av)
+@@ -3453,6 +3663,7 @@ static void malloc_consolidate(mstate av)
              set_head(p, size | PREV_INUSE);
              p->bk = unsorted_bin;
              p->fd = first_unsorted;
@@ -18314,7 +18938,7 @@ index 46a40ba..a516b20 100644
              set_foot(p, size);
            }
  
-@@ -3645,7 +3840,16 @@ void *realloc_unlocked (void *state, void * oldmem, size_t bytes)
+@@ -3645,7 +3856,16 @@ void *realloc_unlocked (void *state, void * oldmem, size_t bytes)
      if (oldsize == newsize - offset)
        return oldmem;
  
@@ -18331,7 +18955,7 @@ index 46a40ba..a516b20 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +4109,384 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +4125,384 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -18716,7 +19340,7 @@ index 46a40ba..a516b20 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3917,6 +4499,44 @@ void *__malloc (size_t bytes)
+@@ -3917,6 +4515,44 @@ void *__malloc (size_t bytes)
    struct ul_global *gbl = &__ul_global;
  
    void *ptr;
@@ -18761,7 +19385,7 @@ index 46a40ba..a516b20 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4550,76 @@ void __free (void *ptr)
+@@ -3930,6 +4566,76 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -18838,7 +19462,7 @@ index 46a40ba..a516b20 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
-@@ -3942,6 +4632,37 @@ void *__realloc (void *ptr, size_t bytes)
+@@ -3942,6 +4648,37 @@ void *__realloc (void *ptr, size_t bytes)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -18876,7 +19500,43 @@ index 46a40ba..a516b20 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = realloc_unlocked (gbl->malloc_state, ptr, bytes);
-@@ -4015,6 +4736,26 @@ void *__calloc (size_t n, size_t elem_size)
+@@ -3957,6 +4694,12 @@ void *__memalign (size_t alignment, size_t bytes)
+   void *ptr;
+   struct ul_global *gbl = &__ul_global;
+ 
++  /* 2026 (P142): an alignment malloc gives anyway (memalign_unlocked would
++     call it): through __malloc, so it uses the thread's cache and, on a
++     hit, takes no lock.  C++'s aligned new and NEON code ask for 8.  */
++  if (alignment <= MALLOC_ALIGNMENT)
++    return __malloc (bytes);
++
+   if (gbl->pthread_system_running)
+     __pthread_disable_ints ();
+   ptr = memalign_unlocked (gbl->malloc_state, alignment, bytes);
+@@ -3982,6 +4725,22 @@ int __posix_memalign(void **memptr, size_t alignment, size_t size)
+ }
+ weak_alias (__posix_memalign, posix_memalign)
+ 
++/* 2026 (P142): C11's aligned_alloc (it was declared for the SharedCLibrary
++   build only, and defined nowhere).  ALIGNMENT must be a power of 2;
++   C17 dropped the rule that SIZE be a multiple of it.  */
++void *__aligned_alloc (size_t alignment, size_t size)
++{
++  if (alignment == 0 || (alignment & (alignment - 1)) != 0)
++    {
++      errno = EINVAL;
++      return NULL;
++    }
++  return __memalign (alignment, size);
++}
++/* Weak, as malloc's other names: a program with its own aligned_alloc
++   (a common shim for C libraries without one) still links (review).  */
++weak_alias (__aligned_alloc, aligned_alloc)
++
+ void *__valloc (size_t bytes)
+ {
+   void *ptr;
+@@ -4015,6 +4774,26 @@ void *__calloc (size_t n, size_t elem_size)
    void *ptr;
    struct ul_global *gbl = &__ul_global;
  
@@ -18903,7 +19563,7 @@ index 46a40ba..a516b20 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = int_calloc (gbl->malloc_state, n, elem_size);
-@@ -4050,6 +4791,448 @@ int __malloc_trim (size_t bytes)
+@@ -4050,6 +4829,448 @@ int __malloc_trim (size_t bytes)
  }
  weak_alias (__malloc_trim, malloc_trim)
  
@@ -19352,7 +20012,7 @@ index 46a40ba..a516b20 100644
  
  /*
     There is exactly one instance of this struct in this malloc.
-@@ -4066,4 +5249,5 @@ void __ul_malloc_init (void)
+@@ -4066,4 +5287,5 @@ void __ul_malloc_init (void)
  {
    __ul_global.malloc_state = (void *) &gbl_state;
    malloc_init_state (__ul_global.malloc_state);
@@ -19666,7 +20326,7 @@ index 0000000..5c71418
 +strong_alias (mkostemp, mkostemp64)
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/msort.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/msort.c
-index a4c2a36..f9c67b8 100644
+index a4c2a36..0dc5342 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/msort.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/msort.c
 @@ -38,6 +38,10 @@
@@ -19680,6 +20340,100 @@ index a4c2a36..f9c67b8 100644
  #include <errno.h>
  
  typedef int (*__compar_fn_t) (__const void *, __const void *);
+@@ -179,6 +183,52 @@ msort_with_tmp (const struct msort_param *p, void *b, size_t n)
+ }
+ 
+ 
++/* 2026 (P141): sort in place, with no memory: a heap sort, for when the
++   temporary array can't be had (glibc's _quicksort, which this file
++   would use, isn't in UnixLib).  Not stable, as qsort needn't be.  */
++static void
++heap_swap (char *a, char *b, size_t s)
++{
++  while (s-- > 0)
++    {
++      char t = *a;
++      *a++ = *b;
++      *b++ = t;
++    }
++}
++
++static void
++heap_sift (char *b, size_t root, size_t n, size_t s,
++	   __compar_d_fn_t cmp, void *arg)
++{
++  for (;;)
++    {
++      size_t child = 2 * root + 1;
++      if (child >= n)
++	return;
++      if (child + 1 < n && cmp (b + child * s, b + (child + 1) * s, arg) < 0)
++	child++;
++      if (cmp (b + root * s, b + child * s, arg) >= 0)
++	return;
++      heap_swap (b + root * s, b + child * s, s);
++      root = child;
++    }
++}
++
++static void
++heap_sort (char *b, size_t n, size_t s, __compar_d_fn_t cmp, void *arg)
++{
++  if (n < 2 || s == 0)
++    return;
++  for (size_t i = n / 2; i-- > 0;)
++    heap_sift (b, i, n, s, cmp, arg);
++  for (size_t end = n - 1; end > 0; end--)
++    {
++      heap_swap (b, b + end * s, s);
++      heap_sift (b, 0, end, s, cmp, arg);
++    }
++}
++
+ void
+ qsort_r (void *b, size_t n, size_t s, __compar_d_fn_t cmp, void *arg)
+ {
+@@ -186,6 +236,16 @@ qsort_r (void *b, size_t n, size_t s, __compar_d_fn_t cmp, void *arg)
+   char *tmp = NULL;
+   struct msort_param p;
+ 
++  /* (P141) A size that doesn't fit in size_t: no temporary array.  */
++  if (s != 0
++      && (s > 32
++	  ? n > ((size_t) -1 - s) / (2 * sizeof (void *))
++	  : n > (size_t) -1 / s))
++    {
++      heap_sort (b, n, s, cmp, arg);
++      return;
++    }
++
+   /* For large object sizes use indirect sorting.  */
+   if (s > 32)
+     size = 2 * n * sizeof (void *) + s;
+@@ -235,20 +295,17 @@ qsort_r (void *b, size_t n, size_t s, __compar_d_fn_t cmp, void *arg)
+ #endif
+ 
+       /* It's somewhat large, so malloc it.  */
+-#if 0
+-      int save = errno;
+-#endif
++      int save = errno;		/* (P141) qsort sets no errno */
+       tmp = malloc (size);
+-#if 0
+       __set_errno (save);
++      /* (P141) It used to go on with p.t NULL, and write through it.  */
+       if (tmp == NULL)
+ 	{
+ 	  /* Couldn't get space, so use the slower algorithm
+ 	     that doesn't need a temporary array.  */
+-	  _quicksort (b, n, s, cmp, arg);
++	  heap_sort (b, n, s, cmp, arg);
+ 	  return;
+ 	}
+-#endif
+       p.t = tmp;
+     }
+ 
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/reallocarray.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/reallocarray.c
 new file mode 100644
 index 0000000..5e1ea41
@@ -23750,10 +24504,10 @@ index 14d4f3e..0ed5f79 100644
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
 new file mode 100644
-index 0000000..6134633
+index 0000000..aec2af6
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
-@@ -0,0 +1,1479 @@
+@@ -0,0 +1,1510 @@
 +/* Anonymous memory mappings in UnixLib's own dynamic area.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -24289,9 +25043,11 @@ index 0000000..6134633
 +   are zeroed and used as they are (given PROT if it isn't read/write).
 +   (P77) So are KEPT pages; STALE ones are mapped in and zeroed.  The
 +   SWIs and the zeroing are made with the lock let go of (if it may be),
-+   the pages BUSY meanwhile (P78).  The range is settled.  */
++   the pages BUSY meanwhile (P78).  The range is settled.
++   (P152) Without ZERO, pages new to the range aren't zeroed: for malloc,
++   whose memory needn't be (calloc zeroes its own).  */
 +static int
-+pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
++pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot, int zero)
 +{
 +  if (!pmp_grow_phys (a, first + n))
 +    return 0;
@@ -24395,8 +25151,9 @@ index 0000000..6134633
 +		}
 +	      else
 +		{
-+		  memset (a->base + (size_t) (first + i) * PAGE, 0,
-+			  run * PAGE);
++		  if (zero)
++		    memset (a->base + (size_t) (first + i) * PAGE, 0,
++			    run * PAGE);
 +		  if (ap != ap_fill)
 +		    {
 +		      for (unsigned k = 0; k < run; k++)
@@ -24445,7 +25202,8 @@ index 0000000..6134633
 +	      list[k][2] = ap;
 +	    }
 +	  int out = pmp_let_go ();
-+	  memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
++	  if (zero)
++	    memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
 +	  /* (P112, from Strada, 11 Dec: a prefetch abort in JIT code)  The
 +	     test was ap == ap_fill, which holds for PROT_READ|PROT_WRITE|
 +	     PROT_EXEC too: cached pages kept read/write, not executable.
@@ -24482,7 +25240,8 @@ index 0000000..6134633
 +	  int ok = in;
 +	  if (in)
 +	    {
-+	      memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
++	      if (zero)
++		memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
 +	      if (ap != ap_fill)
 +		{
 +		  for (unsigned k = 0; k < run; k++)
@@ -24832,8 +25591,29 @@ index 0000000..6134633
 +
 +/* mmap for an anonymous private mapping, or (void *) -2 if it isn't
 +   ours to do (UnixLib then uses ARMEABISupport as before).  */
++static void *pmp_mmap_z (void *addr, size_t len, int prot, int flags,
++			 int zero);
++
 +void *
 +__pmp_mmap (void *addr, size_t len, int prot, int flags)
++{
++  return pmp_mmap_z (addr, len, prot, flags, 1);
++}
++
++/* 2026 (P152): for malloc (stdlib/alloc.c): anonymous read/write memory
++   whose new pages aren't zeroed.  A malloc of 64 KB or more comes from
++   here; every page was zeroed (cached ones too, from blocks this program
++   freed), under malloc's lock, and calloc then zeroed it all again:
++   about 4 ms a megabyte on the ARMX6.  Results as __pmp_mmap.  */
++void *
++__pmp_mmap_nozero (size_t len)
++{
++  return pmp_mmap_z (NULL, len, PROT_READ | PROT_WRITE,
++		     MAP_ANON | MAP_PRIVATE, 0);
++}
++
++static void *
++pmp_mmap_z (void *addr, size_t len, int prot, int flags, int zero)
 +{
 +  /* W34: MAP_SHARED|MAP_ANON too.  Nothing else can reach an anonymous
 +     mapping (there is no descriptor to open it by, and RISC OS has no
@@ -24902,7 +25682,7 @@ index 0000000..6134633
 +	 stay, mapped out).  */
 +      if (prot == PROT_NONE && kept)
 +	pmp_release_kept (a, first, n);
-+      if (prot == PROT_NONE || pmp_commit (a, first, n, prot))
++      if (prot == PROT_NONE || pmp_commit (a, first, n, prot, zero))
 +	result = a->base + (size_t) first * PAGE;
 +      else
 +	{
@@ -24986,7 +25766,7 @@ index 0000000..6134633
 +	}
 +    }
 +  else
-+    ok = pmp_commit (a, first, n, prot);
++    ok = pmp_commit (a, first, n, prot, 1);
 +  __pthread_enable_ints ();
 +  *result = ok ? 0 : __set_errno (ENOMEM);
 +  return 1;
@@ -25051,7 +25831,8 @@ index 0000000..6134633
 +      if (pmp_claim_range (a, first + old_n, new_n - old_n)
 +	  && prot == PROT_NONE)
 +	pmp_release_kept (a, first + old_n, new_n - old_n);
-+      if (prot == PROT_NONE || pmp_commit (a, first + old_n, new_n - old_n, prot))
++      if (prot == PROT_NONE
++	  || pmp_commit (a, first + old_n, new_n - old_n, prot, 1))
 +	*result = addr;
 +      else
 +	{
@@ -25067,14 +25848,18 @@ index 0000000..6134633
 +      *result = (void *) __set_errno (ENOMEM);
 +      return 1;
 +    }
-+  void *moved = __pmp_mmap (NULL, new_len, prot | PROT_READ | PROT_WRITE,
-+			    MAP_ANON | MAP_PRIVATE);
++  /* (P152) Not zeroed: the old pages are copied over the start, and only
++     the rest is zeroed (it was all zeroed, then mostly copied over).  */
++  void *moved = pmp_mmap_z (NULL, new_len, prot | PROT_READ | PROT_WRITE,
++			    MAP_ANON | MAP_PRIVATE, 0);
 +  if (moved == (void *) -1 || moved == (void *) -2)
 +    {
 +      *result = (void *) __set_errno (ENOMEM);
 +      return 1;
 +    }
 +  memcpy (moved, addr, old_n * PAGE);
++  memset ((char *) moved + (size_t) old_n * PAGE, 0,
++	  (size_t) (new_n - old_n) * PAGE);
 +  int dummy;
 +  if (!(prot & PROT_WRITE))
 +    __pmp_mprotect (moved, new_len, prot, &dummy);
@@ -26579,6 +27364,50 @@ index 68e5be6..4dae918 100644
 +  __atomic_store_n (&tz_valid, 1, __ATOMIC_RELEASE);
 +#endif
  }
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/access.c b/gcc4/recipe/files/gcc/libunixlib/unix/access.c
+index a02c051..77bdd20 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/unix/access.c
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/access.c
+@@ -3,20 +3,35 @@
+  */
+ 
+ #include <errno.h>
++#include <string.h>
+ #include <unistd.h>
+ #include <sys/stat.h>
++#include <pthread.h>
++#include <unixlib/local.h>
++#include <internal/dev.h>
++#include <internal/unix.h>
+ 
+ int
+ access (const char *path, int mode)
+ {
+   struct stat stats;
+ 
+-  if (stat (path, &stats))
++  PTHREAD_UNSAFE
++
++  /* 2026 (P146): a RISC OS file's stat without the inode number, which
++     access doesn't use (a canonicalise and more).  Anything else (a
++     device) through stat as before.  */
++  int r;
++  if (__getdevtype (path, __get_riscosify_control ()) == DEV_RISCOS)
++    {
++      memset (&stats, 0, sizeof (stats));
++      r = __fsstat_ino (path, &stats, 0);
++    }
++  else
++    r = stat (path, &stats);
++  if (r)
+     return -1;
+ 
+-  if (mode & F_OK)
+-    return 0;  /* File exists.  */
+-
+   /* Clear any bad bits.  */
+   mode &= (X_OK | W_OK | R_OK);
+ 
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/atpath.c b/gcc4/recipe/files/gcc/libunixlib/unix/atpath.c
 new file mode 100644
 index 0000000..d50ca18
@@ -26651,7 +27480,7 @@ index 0000000..d50ca18
 +  return buf;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c b/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
-index de312db..ae4b43e 100644
+index de312db..1bca687 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
 @@ -22,6 +22,9 @@
@@ -26695,7 +27524,7 @@ index de312db..ae4b43e 100644
    {"custom", DEV_CUSTOM},
  /*   {"pipe", DEV_PIPE}, does open on /dev/pipe make sense ?  */
  /*   {"socket", DEV_SOCKET}, does open on /dev/socket make sense ?  */
-@@ -151,6 +162,154 @@ __getdevtype (const char *filename, int ro_control)
+@@ -151,21 +162,177 @@ __getdevtype (const char *filename, int ro_control)
    return DEV_RISCOS;
  }
  
@@ -26850,7 +27679,55 @@ index de312db..ae4b43e 100644
  void *
  __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
  {
-@@ -339,12 +498,30 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
+-  int sftype, fflag = file_desc->fflag;
++  int sftype = __RISCOSIFY_FILETYPE_NOTFOUND, fflag = file_desc->fflag;
+   char file[MAXPATHLEN + 2];	/* Want two chars for ".^" below.  */
++  /* (P144) The suffix directory only when creating: a write-mode open of
++     a missing "foo.c" without O_CREAT made an empty "c" directory, then
++     failed with ENOENT.  (P147) The file type (MimeMap_Translate) only
++     when creating too: it's only used for a new file.  */
+   char *end_of_filename = __riscosify_std (ux_filename,
+-					   fflag & (O_CREAT | O_WRONLY | O_RDWR),
+-					   file, sizeof (file) - 2, &sftype);
++					   fflag & O_CREAT,
++					   file, sizeof (file) - 2,
++					   (fflag & O_CREAT) ? &sftype : NULL);
+   if (end_of_filename == NULL)
+     return (void *) __set_errno (ENAMETOOLONG);
+ 
+   const char *ro_filename;
++  const _kernel_oserror *err;
++  int objtype, attr;
+ #if __UNIXLIB_SYMLINKS
+   char target[MAXPATHLEN + 2];
+-  if (__resolve_symlinks (file, target, MAXPATHLEN, 0) != 0)
++  struct __ul_catinfo ci;
++  if (__resolve_symlinks_info (file, target, MAXPATHLEN, 0, &ci) != 0)
+     return (void *) -1;
+ 
+   ro_filename = target;
+@@ -174,8 +341,18 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
+ #endif
+ 
+   /* Get file vital statistics.  */
+-  const _kernel_oserror *err;
+-  int objtype, attr;
++#if __UNIXLIB_SYMLINKS
++  /* (P145) The symlink check's OS_File 23 has read them already: used
++     only for a typed file, where its results have been checked against
++     OS_File 17's (review: its r2 isn't the load address).  */
++  if (ci.valid && ci.load_ok)
++    {
++      objtype = ci.objtype == 3
++		? (__get_feature_imagefs_is_file () ? 1 : 2) : (int) ci.objtype;
++      attr = ci.attr;
++    }
++  else
++#endif
+   if ((err = SWI_OS_File_ReadCatInfo (ro_filename, &objtype, NULL, NULL,
+ 				      NULL, &attr)) != NULL)
+     return (void *) __ul_seterr (err, EOPSYS);
+@@ -339,12 +516,30 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
        return (void *) __set_errno (EAGAIN);
      }
  
@@ -26881,7 +27758,7 @@ index de312db..ae4b43e 100644
    /* If we got the RISC OS file handle from OS, we don't close it.  */
    if (file_desc->dflag & FILE_HANDLE_FROM_OS)
      return 0;
-@@ -367,7 +544,10 @@ __fsclose (struct __unixlib_fd *file_desc)
+@@ -367,7 +562,10 @@ __fsclose (struct __unixlib_fd *file_desc)
      return __ul_seterr (err, EOPSYS);
  
    char *buffer;
@@ -26893,7 +27770,7 @@ index de312db..ae4b43e 100644
      buffer = __canonicalise_handle (fhandle);
    else
      buffer = NULL;
-@@ -390,6 +570,105 @@ __fsclose (struct __unixlib_fd *file_desc)
+@@ -390,6 +588,105 @@ __fsclose (struct __unixlib_fd *file_desc)
    return (!err) ? 0 : __ul_seterr (err, EOPSYS);
  }
  
@@ -26999,7 +27876,7 @@ index de312db..ae4b43e 100644
  int
  __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
  {
-@@ -414,8 +693,51 @@ __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
+@@ -414,8 +711,52 @@ __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
      {
        const _kernel_oserror *err;
        unsigned not_read;
@@ -27024,6 +27901,7 @@ index de312db..ae4b43e 100644
 +	  /* (Opened here with OPENIN; a handle from the OS, such as a
 +	     redirection's, may be open for writing whatever the fd says.)  */
 +	  int rdonly = (file_desc->fflag & O_ACCMODE) == O_RDONLY
++		       && !(file_desc->fflag & O_TRUNC)	/* (P151) OPENOUT */
 +		       && !(file_desc->dflag & FILE_HANDLE_FROM_OS);
 +	  __off_t extent;
 +	  if (!rdonly)
@@ -27053,7 +27931,7 @@ index de312db..ae4b43e 100644
  	return __ul_seterr (err, EOPSYS);
  
        return nbyte - not_read;
-@@ -431,6 +753,10 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+@@ -431,6 +772,10 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
  #endif
    const _kernel_oserror *err;
    unsigned not_written;
@@ -27064,7 +27942,7 @@ index de312db..ae4b43e 100644
    if ((err = SWI_OS_GBPB_WriteBytes ((int) file_desc->devicehandle->handle,
  				     data, nbyte, &not_written)) != NULL)
      return __ul_seterr (err, EOPSYS);
-@@ -438,6 +764,84 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+@@ -438,6 +783,101 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
    return nbyte - not_written;
  }
  
@@ -27095,7 +27973,24 @@ index de312db..ae4b43e 100644
 +#endif
 +  __pthread_disable_ints ();
 +  /* (P117) The position: a remembered one costs no SWI.  */
-+  if ((err = fs_get_ptr (handle, &ptr)) == NULL
++  err = fs_get_ptr (handle, &ptr);
++  /* (P151) A handle opened here read-only can't be extended by reading
++     past its end, so read straight away, as read () does (P122): one SWI,
++     not two.  An error (a position past the end, say) is left to the
++     usual way below, which tells the end of the file from a real error.  */
++  if (err == NULL && nbyte > 0
++      && (file_desc->fflag & O_ACCMODE) == O_RDONLY
++      /* (review) O_RDONLY|O_TRUNC is opened with OPENOUT (__fsopen): a
++	 read past its end would extend it.  */
++      && !(file_desc->fflag & O_TRUNC)
++      && !(file_desc->dflag & FILE_HANDLE_FROM_OS)
++      && _swix (OS_GBPB, _INR (0, 4) | _OUT (3), 3, handle, data,
++		(unsigned) nbyte, (unsigned) off, &left) == NULL)
++    {
++      done = (ssize_t) (nbyte - left);
++      err = fs_keep_ptr (handle, ptr);
++    }
++  else if (err == NULL
 +      && (err = SWI_OS_Args_GetExtent (handle, &extent)) == NULL
 +      && off < (unsigned long) extent)
 +    {
@@ -27149,7 +28044,7 @@ index de312db..ae4b43e 100644
  __off_t
  __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
  {
-@@ -446,18 +850,19 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
+@@ -446,18 +886,19 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
  
    const _kernel_oserror *err;
    int handle = (int) file_desc->devicehandle->handle;
@@ -27174,7 +28069,7 @@ index de312db..ae4b43e 100644
  	}
      }
    else if (whence == SEEK_END)
-@@ -466,7 +871,7 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
+@@ -466,7 +907,7 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
        if ((err = SWI_OS_Args_GetExtent (handle, &extent)) == NULL)
  	{
  	  lpos += extent;
@@ -27183,7 +28078,7 @@ index de312db..ae4b43e 100644
  	}
      }
    else
-@@ -475,6 +880,48 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
+@@ -475,8 +916,58 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
    return !err ? lpos : __ul_seterr (err, EOPSYS);
  }
  
@@ -27231,8 +28126,39 @@ index de312db..ae4b43e 100644
 +
  int
  __fsstat (const char *ux_filename, struct stat *buf)
++{
++  return __fsstat_ino (ux_filename, buf, 1);
++}
++
++/* (P146) WANT_INO 0: st_ino is left 0, which saves a canonicalise
++   (FSControl 37) and more; for access (), which doesn't use it.  */
++int
++__fsstat_ino (const char *ux_filename, struct stat *buf, int want_ino)
  {
-@@ -658,6 +1105,29 @@ __pipewrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+   if (buf == NULL)
+     return __set_errno (EINVAL);
+@@ -509,14 +1000,19 @@ __fsstat (const char *ux_filename, struct stat *buf)
+ 
+   if (rtrn_get_attrs)
+     {
++      /* (P146) Suffix swapping only changes a name whose leaf has a '.':
++	 for any other the second try would ask about the same object.  */
++      const char *leaf = strrchr (ux_filename, '/');
++      leaf = leaf ? leaf + 1 : ux_filename;
+       if (dir_suffix_check == 0
++	  || strchr (leaf, '.') == NULL
+ 	  || __object_get_attrs (ux_filename, filename, sizeof (filename),
+ 				 &objtype, NULL, &load, &exec, &length,
+ 				 &attr))
+ 	return -1;
+     }
+ 
+-  buf->st_ino = __get_file_ino (NULL, filename);
++  buf->st_ino = want_ino ? __get_file_ino (NULL, filename) : 0;
+ 
+   return __stat (objtype, load, exec, length, attr, buf);
+ }
+@@ -658,6 +1154,29 @@ __pipewrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
    return __ul_seterr (err, EPIPE);
  }
  
@@ -27263,10 +28189,22 @@ index de312db..ae4b43e 100644
  __pipeselect (struct __unixlib_fd *file_desc, int fd,
  	      __fd_set * pread, __fd_set * pwrite, __fd_set * except)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c b/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
-index 4b0e7fe..6c991cf 100644
+index 4b0e7fe..6b62b29 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
-@@ -133,6 +133,40 @@ newstream (const char *name, __off_t offset)
+@@ -30,7 +30,10 @@
+    performance is severly reduced. A 1K buffer is sufficient until
+    long filenames. It should at least to be big enough to contain
+    1 OS_GBPB 10 record otherwise we loop forever !  */
+-#define CACHE_SIZE 1024
++/* 2026 (P148): 8 KB (was 1 KB): one OS_GBPB 10 per ~250 entries rather
++   than ~32.  Each call on FileCore costs more the further into a big
++   directory it starts.  Malloc'd per open DIR.  */
++#define CACHE_SIZE 8192
+ 
+ /* It is a common mistake to assume that the offsets returned from
+    OS_GBPB is monotonic increasing with unity steps from the start
+@@ -133,6 +136,40 @@ newstream (const char *name, __off_t offset)
  }
  
  
@@ -27307,7 +28245,7 @@ index 4b0e7fe..6c991cf 100644
  /* Open 'name' as a directory stream. */
  DIR *
  opendir (const char *ux_name)
-@@ -187,7 +221,9 @@ opendir (const char *ux_name)
+@@ -187,7 +224,9 @@ opendir (const char *ux_name)
        debug_printf ("name 0x%p, leafname 0x%p\n", name, leafname);
        debug_printf ("name '%s', leafname '%s'\n", name, leafname);
  #endif
@@ -27318,7 +28256,7 @@ index 4b0e7fe..6c991cf 100644
  	{
  	  (void) __set_errno (ENOENT);
  	  return NULL;
-@@ -527,6 +563,9 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
+@@ -527,6 +566,9 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
                char *str = stpcpy (name, stream->dd_name_can);
                *str++ = '.';
                strcpy(str, entry->d_name);
@@ -28260,6 +29198,125 @@ index 0000000..a44510f
 +  return open (p, oflag, mode);
 +}
 +strong_alias (openat, openat64)
+diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/poll.c b/gcc4/recipe/files/gcc/libunixlib/unix/poll.c
+index a50fc1f..4d5bc4d 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/unix/poll.c
++++ b/gcc4/recipe/files/gcc/libunixlib/unix/poll.c
+@@ -10,6 +10,7 @@
+ 
+ #include <pthread.h>
+ #include <internal/unix.h>
++#include <internal/fd.h>
+ 
+ /* Poll the file descriptors described by the NFDS structures starting at
+    FDS.  If TIMEOUT is nonzero and not -1, allow TIMEOUT milliseconds for
+@@ -17,14 +18,21 @@
+    Returns the number of file descriptors with events, zero if timed out,
+    or -1 for errors.  */
+ 
++/* 2026 (P143): as POSIX has it.  It used to:
++   - leave revents as they were when nothing was ready (or on an error);
++   - count an fd ready both to read and to write twice (select's count);
++   - fail as a whole (EBADF) for one bad fd, where POSIX reports POLLNVAL
++     for that entry; and write past the fd_sets for fd >= FD_SETSIZE;
++   - take a negative timeout other than -1 as a negative time.
++   POLLHUP and POLLERR still aren't reported: select doesn't tell.  */
+ int
+ poll (struct pollfd *fds, nfds_t nfds, int timeout)
+ {
+   struct timeval tv;
+   fd_set rset, wset, xset;
+   struct pollfd *f;
+-  int ready;
+-  int maxfd = 0;
++  int ready, invalid = 0;
++  int maxfd = -1;
+ 
+   PTHREAD_SAFE_CANCELLATION
+ 
+@@ -33,37 +41,53 @@ poll (struct pollfd *fds, nfds_t nfds, int timeout)
+   FD_ZERO (&xset);
+ 
+   for (f = fds; f < &fds[nfds]; ++f)
+-    if (f->fd >= 0)
+-      {
+-	if (f->events & POLLIN)
+-	  FD_SET (f->fd, &rset);
+-	if (f->events & POLLOUT)
+-	  FD_SET (f->fd, &wset);
+-	if (f->events & POLLPRI)
+-	  FD_SET (f->fd, &xset);
+-	if (f->fd > maxfd && (f->events & (POLLIN | POLLOUT | POLLPRI)))
+-	  maxfd = f->fd;
+-      }
++    {
++      f->revents = 0;
++      if (f->fd < 0)
++	continue;
++      if (f->fd >= FD_SETSIZE || BADF (f->fd))
++	{
++	  f->revents = POLLNVAL;
++	  invalid++;
++	  continue;
++	}
++      if (f->events & POLLIN)
++	FD_SET (f->fd, &rset);
++      if (f->events & POLLOUT)
++	FD_SET (f->fd, &wset);
++      if (f->events & POLLPRI)
++	FD_SET (f->fd, &xset);
++      if (f->fd > maxfd && (f->events & (POLLIN | POLLOUT | POLLPRI)))
++	maxfd = f->fd;
++    }
+ 
+-  tv.tv_sec = timeout / 1000;
+-  tv.tv_usec = (timeout % 1000) * 1000;
++  /* An invalid entry is an event: don't wait.  */
++  if (invalid)
++    timeout = 0;
++  if (timeout >= 0)
++    {
++      tv.tv_sec = timeout / 1000;
++      tv.tv_usec = (timeout % 1000) * 1000;
++    }
+ 
+-  ready = select (maxfd + 1, &rset, &wset, &xset,
+-		  timeout == -1 ? NULL : &tv);
+-  if (ready > 0)
+-    for (f = fds; f < &fds[nfds]; ++f)
+-      {
+-	f->revents = 0;
+-	if (f->fd >= 0)
+-	  {
+-	    if (FD_ISSET (f->fd, &rset))
+-	      f->revents |= POLLIN;
+-	    if (FD_ISSET (f->fd, &wset))
+-	      f->revents |= POLLOUT;
+-	    if (FD_ISSET (f->fd, &xset))
+-	      f->revents |= POLLPRI;
+-	  }
+-      }
++  ready = select (maxfd + 1, &rset, &wset, &xset, timeout < 0 ? NULL : &tv);
++  if (ready < 0)
++    return -1;
+ 
++  ready = invalid;
++  for (f = fds; f < &fds[nfds]; ++f)
++    {
++      if (f->fd < 0 || f->revents == POLLNVAL)
++	continue;
++      /* Only what this entry asked for (two entries may share an fd).  */
++      if ((f->events & POLLIN) && FD_ISSET (f->fd, &rset))
++	f->revents |= POLLIN;
++      if ((f->events & POLLOUT) && FD_ISSET (f->fd, &wset))
++	f->revents |= POLLOUT;
++      if ((f->events & POLLPRI) && FD_ISSET (f->fd, &xset))
++	f->revents |= POLLPRI;
++      if (f->revents)
++	ready++;
++    }
+   return ready;
+ }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/pread.c b/gcc4/recipe/files/gcc/libunixlib/unix/pread.c
 new file mode 100644
 index 0000000..355e35c
@@ -29430,7 +30487,7 @@ index 64df871..495e32a 100644
 +  return truncate (ux_file, (__off_t) (unsigned long) length);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/tty.c b/gcc4/recipe/files/gcc/libunixlib/unix/tty.c
-index 34fa1e6..f7f49c7 100644
+index 34fa1e6..c7d2284 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/tty.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/tty.c
 @@ -665,7 +665,7 @@ __ttyiraw (const struct __unixlib_fd *file_desc, void *buf, int nbyte,
@@ -29460,6 +30517,34 @@ index 34fa1e6..f7f49c7 100644
      }
  
    return i;
+@@ -784,8 +784,26 @@ __ttywrite (struct __unixlib_fd *file_desc, const void *buf, int nbyte)
+ 	__ttycr (tty, oflag);
+       else
+ 	{
++	  /* 2026 (P150): a run of ordinary characters to the console goes
++	     out with one OS_WriteN, not an OS_WriteC each: an 80-character
++	     line was 80 SWIs (on another core under MWC, 80 round trips to
++	     core 0).  OS_WriteN goes through WrchV a character at a time
++	     just the same.  The cursor position is kept per character.  */
++	  int start = i - 1;
+ 	  __ttyx (tty, 1);
+-	  out(c);
++	  while (i < nbyte)
++	    {
++	      int d = s[i];	/* (as c above) */
++	      if (d == cc[VERASE] || d == '\t' || d == '\n' || d == '\r')
++		break;
++	      __ttyx (tty, 1);
++	      i++;
++	    }
++	  if (out == __os_vdu && i - start > 1)
++	    (void) _swix (OS_WriteN, _INR (0, 1), s + start, i - start);
++	  else
++	    for (int k = start; k < i; k++)
++	      out (s[k]);
+ 	}
+     }
+ 
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/ul_close.c b/gcc4/recipe/files/gcc/libunixlib/unix/ul_close.c
 index 950254e..f708375 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/ul_close.c
