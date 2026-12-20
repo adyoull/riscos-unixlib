@@ -3734,6 +3734,46 @@ POSIX: before each destructor call only *that* key's value is set to NULL; other
   - `keydtest` (extended): on a core-0 thread and on an MWC thread, "B's destructor saw A's value". Then 118 short-lived threads ran, with 944 values set, 944 destructors run and 0 damaged blocks. PASS.
   - The default `mwcruntest` set (keys, `__thread`/emulated TLS from aux threads) passes.
 
+### P136. A read into the thread's own stack makes no StackOp call (`unix/dev.c`) - commit `9ca2bbf`
+
+**Problem.** Before a SWI fills a buffer, `touch_stack_pages` touches the buffer's stack pages (ARMEABISupport maps them on first touch, which a SWI can't trigger). P122 left out heap and mmap buffers, but a buffer on a stack still cost two `ARMEABISupport_StackOp` calls (find the stack, then its bounds) on every read and write. On an MWC worker each is a round trip to core 0. Pi 4, 20 Dec: 2,000 reads into a stack buffer on a worker made 2,001 StackOp calls that waited 681 ms in all.
+
+**Change.**
+- A buffer in the calling thread's own mmap stack (P16, P100) returns at once: that stack was mapped whole when it was made.
+- For an ARMEABISupport stack, the bounds are asked for once and kept in the thread's node (`stack_lo`, `stack_hi`, new internal fields at the end of `struct __pthread_thread`, cleared in `__pthread_new_node`). A buffer inside them is touched as before, with no SWI. If the bounds can't be had, 1, 1 is kept: it matches nothing and isn't asked for again.
+- A buffer in another thread's stack, or only partly in this one, is asked about as before.
+
+**Verification.** New `perftest read` (2,000 lseek + read into a stack buffer, then a 48 KB read into an untouched stack buffer, on core 0 and on an MWC-asked thread), Pi 4, MWC 1.16: data right on both. On the worker StackOp calls fell from 2,001 to 0, and the run from 1,172 to 1,084 ms; core 0's OS_GBPB is the rest (as rc6 found).
+
+### P137. A core-0 thread's sleep is a timed wait (`signal/sleep.c`, `pthread/mwcrun.c`) - commit `e6c4652`
+
+**Problem.** In a Wimp task (a TaskWindow, a desktop program) `sleep`, `usleep` and `nanosleep` on core 0 looped, reading the clock and yielding, and `nanosleep` did the same for its last 20 ms everywhere. The sleeping thread stayed runnable: it was switched to on every tick, and with MWC core 0's idle thread could never wait for an interrupt (P19, P20) while any core-0 thread slept. The loop also ended up to a centisecond early: `usleep (20000)` lasted 19.94 ms and `sleep (1)` 999 ms.
+
+**Change.**
+- `core0_sleep_until` puts the thread on a private condition that nothing signals, as `STATE_COND_TIMED_WAIT`, and blocks. The switcher times it out (and takes it off the list), as for `pthread_cond_timedwait`.
+- With MWC the deadline is to the microsecond (`mwc_deadline`, from the new `__ul_mwc_ticks_after_ns`), and `condtimeout` is a backstop after it. Without MWC it is the last tick at or before the target, and each wait is at most 2 cs: when no other thread can run, the switcher waits in its own loop, where Escape and signals are held back, so the thread comes back regularly to take them (review). What is left (under a centisecond) is waited out as before.
+- Not used before threads start, with switching held, on an aux thread (MWC_FutexWait there, P17), in a signal handler, or by a thread that isn't running (a handler taken just as the thread joined the list mustn't join it twice: review). Single-tasking sleeps of 20 ms or more still use the alarm, with EINTR and `rem` as before.
+
+**Verification.** `perftest sleep` in a TaskWindow, a thread parked in `pthread_cond_wait`, from the main thread and from a second core-0 thread, Pi 4 with MWC 1.16: `usleep (1500)`, `usleep (20000)`, `nanosleep` of 15 and 35 ms and `sleep (1)` all last at least what was asked and at most 30 ms (60 ms for `sleep (1)`) more; 5.0.3.14 fails two (early wakes). **Still to check on the ARMX6:** whether a wait handed to `MWC_Core0Wait` can overrun when every core is in WFI.
+
+### P138. `getenv` of a RISC OS variable with one OS_ReadVarVal (`unix/ul_getenv.c`) - commit `b9c22eb`
+
+**Problem.** `__getenv_from_os` asked for a value's length, then read it: two SWIs, and on an MWC worker two round trips to core 0. The 19 Dec Pi regression run had 137,762 forwarded OS_ReadVarVal calls, waiting 11.5 s.
+
+**Change.** A value (not an enumeration) is first read straight into a 256-byte buffer, with macros and numbers expanded as before (reason 3). If it fits, that buffer is returned (not trimmed with `realloc`, which made core 0 slower). Not found and other errors are handled as before (errno only for errors with r2 non-zero). A value that doesn't fit (error &1E4) takes the old two-call way.
+
+**Verification.** `perftest getenv`: short, 254- and 255-byte, 300-byte, number, macro and missing variables, on core 0 and on an MWC-asked thread, give the same results as 5.0.3.14. 2,000 reads of a short value, Pi 4: core 0 3.1-3.2 ms before, 1.4 ms after; worker 16-26 ms before, 8.2-10.5 ms after; forwarded OS_ReadVarVal calls halved.
+
+### P139. A recursive mutex is relocked and unlocked without the hold (`pthread/mutex.c`) - commit `503051a`
+
+**Problem.** P74 took a free mutex, and gave one up held once, with an atomic and nothing held. Relocking a recursive mutex the thread already held, and unlocking it while held more than once, still went through `lock.c` with switching held off: with MWC that is the program-wide lock. GLib's `GRecMutex`, Mesa and C++'s `std::recursive_mutex` do this often.
+
+**Change.** The owner of a `PTHREAD_MUTEX_RECURSIVE` mutex adds one to the count (below UINT_MAX), or takes one off (above 1), with nothing held. Only the owner changes the count, and nobody else changes the owner while it holds the mutex, so this is what `lock.c` does under the hold. At UINT_MAX, and for a count of 1, the old paths are used. The old unlock with a count above 1 yielded if threads were waiting, though they could not get the mutex yet; that yield has gone.
+
+**Verification.** `perftest mutex`, Pi 4 with MWC 1.16: 1,000 deep, then another thread's trylock is EBUSY until the 1,000th unlock; another thread's unlock while held twice is EPERM; four threads (two MWC-asked) taking it 3 deep 20,000 times each count to 80,000. 100,000 relock-and-unlock pairs on core 0: 22.9 ms before, 2.9 ms after. The four threads: 504 ms before, 28 ms after.
+
+**Review (P136-P139).** Two separate reviews (one of concurrency and the switcher, one of behaviour against the old code) found no bugs. Their points taken: P137's 2 cs slices without MWC, the signal-handler guard, and reading the taskhandle once; P136's 1, 1 for bounds that can't be had; P139's atomic read in the unlock.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

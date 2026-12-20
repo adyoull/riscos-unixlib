@@ -5,6 +5,17 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.15-rc1 (2026-12-20, pre-release, tag v5.0.3.15-rc1)
+
+Performance: fewer SWIs sent to core 0 from threads on other cores (MWC), and less use of UnixLib's program-wide lock. No interface changes (libtool `-version-info` 22:0:17, as 5.0.3.14).
+- **P136:** a read or write into the calling thread's own stack makes no `ARMEABISupport_StackOp` call (it was two per call).
+- **P137:** a core-0 thread's `sleep`/`usleep`/`nanosleep` in a Wimp task (and `nanosleep`'s last 20 ms) is a timed wait rather than a loop of yields, so with MWC core 0 can idle. Sleeps no longer end up to a centisecond early.
+- **P138:** `getenv` of a RISC OS variable takes one OS_ReadVarVal, not two (values under 255 bytes).
+- **P139:** relocking a recursive mutex the thread holds, and unlocking it while held more than once, take nothing (P74 did this for the first lock and last unlock).
+- **New test** `perftest` (`getenv`, `mutex`, `read`, `sleep`).
+
+**Tested:** Pi 4 (RISC OS 5.31, MWC 1.16): `perftest` passes (5.0.3.14 fails two of its sleep checks); the regression set (`RA`, the MWC set `RB` with `mwcruntest regcheck`, `regcheckwimp`, `lseekread`) gives the same results as 5.0.3.14. Timings (5.0.3.14 → rc1): 2,000 `getenv` on core 0 3.2 → 1.4 ms, on a worker 16-26 → 8-11 ms; 100,000 recursive relocks 22.9 → 2.9 ms; four threads sharing a recursive mutex 504 → 28 ms; 2,000 reads into a stack buffer on a worker 1,172 → 1,084 ms (StackOp calls 2,001 → 0); regcheck sender rounds 37,899 → 40,465. Not yet run on the ARMX6.
+
 ## 5.0.3.14 (2026-12-17, tag v5.0.3.14)
 
 The same code as 5.0.3.14-rc16. libtool `-version-info` 22:0:17 (functions added since 5.0.3.13: `fegetexceptflag`, `feupdateenv`; the shared library is still `libunixlib.so.5`).
