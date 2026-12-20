@@ -3,6 +3,7 @@
    Copyright (c) 2002, 2003, 2004, 2005, 2006 UnixLib Developers.  */
 
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 
 #include <internal/unix.h>
@@ -125,6 +126,18 @@ pthread_mutex_lock (pthread_mutex_t *mutex)
       mutex->count = 1;
       return 0;
     }
+  /* 2026 (P139): a recursive mutex this thread holds already: one more
+     count, again with nothing held.  Only the owner changes the count,
+     and nobody else changes the owner while it holds the mutex, so this
+     is what lock.c does under the hold.  */
+  if (mutex->attr.type == PTHREAD_MUTEX_RECURSIVE
+      && __atomic_load_n (&mutex->owner, __ATOMIC_RELAXED)
+	 == __pthread_running_thread
+      && mutex->count != 0 && mutex->count != UINT_MAX)
+    {
+      mutex->count++;
+      return 0;
+    }
   return __pthread_lock_lock (mutex, LOCK_MUTEX, 0);
 #else
   /* 2026 (P10): the common case, a free mutex, without the general code
@@ -170,6 +183,17 @@ pthread_mutex_unlock (pthread_mutex_t *mutex)
       __atomic_thread_fence (__ATOMIC_SEQ_CST);
       if (__atomic_load_n (&mutex->waiting, __ATOMIC_RELAXED) != NULL)
 	__pthread_lock_wake (mutex);
+      return 0;
+    }
+  /* (P139) A recursive mutex held more than once by this thread: one
+     count fewer; it is still held, so there's nobody to wake.  */
+  if (mutex != NULL && mutex->type == LOCK_MUTEX
+      && mutex->attr.type == PTHREAD_MUTEX_RECURSIVE
+      && __atomic_load_n (&mutex->owner, __ATOMIC_RELAXED)
+	 == __pthread_running_thread
+      && mutex->count > 1)
+    {
+      mutex->count--;
       return 0;
     }
   return __pthread_lock_unlock (mutex, 1);
