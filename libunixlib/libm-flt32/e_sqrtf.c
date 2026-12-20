@@ -26,6 +26,15 @@ static	const float	one	= 1.0, tiny=1.0e-30;
 static	float	one	= 1.0, tiny=1.0e-30;
 #endif
 
+#if defined(__VFP_FP__) && !defined(__SOFTFP__)
+/* 2026 (P154): VFP's square root (see libm-dbl64/e_sqrt.c).  */
+float __ieee754_sqrtf(float x)
+{
+	float r;
+	__asm__ volatile ("vsqrt.f32 %0, %1" : "=t" (r) : "t" (x));
+	return r;
+}
+#else
 #ifdef __STDC__
 	float __ieee754_sqrtf(float x)
 #else
@@ -95,3 +104,4 @@ static	float	one	= 1.0, tiny=1.0e-30;
 	SET_FLOAT_WORD(z,ix);
 	return z;
 }
+#endif

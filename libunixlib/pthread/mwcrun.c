@@ -485,9 +485,20 @@ work_semaphore (void)
 /* -------------------------------------------------------------------- */
 /* The big lock.  */
 
+/* (P155) LockStats' extra counts, kept from here (state below).  */
+static int ls_state;		/* 0 not read, 1 off, 2 on */
+static unsigned int bkl_spun;	/* the last aux taking's spins */
+static unsigned int ls_c0_contended;
+static unsigned long long ls_c0_spins;
+static int ls_cur = -1;		/* the slot whose hold is being timed */
+static void ls_stop (void);
+
 static void
 bkl_release (void)
 {
+  /* (P155) An aux thread's timed hold ends, whichever way it lets go.  */
+  if (ls_cur >= 0 && bkl.owner != BKL_CORE0)
+    ls_stop ();
   bkl.count = 0;
   /* 2026 (P74, from Multicore's review, 9 Dec): a release store, then
      one full barrier before the waiter count is read (the store must be
@@ -545,6 +556,11 @@ bkl_lock_core0 (int depth)
 				       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
 	{
 	  bkl.c0_depth = depth;
+	  if (spins > 1 && ls_state == 2)	/* (P155) held now */
+	    {
+	      ls_c0_contended++;
+	      ls_c0_spins += spins - 1;
+	    }
 	  return;
 	}
       /* An aux thread that faulted holding the lock never lets go: take
@@ -557,6 +573,7 @@ bkl_lock_core0 (int depth)
 					  __ATOMIC_RELAXED))
 	{
 	  bkl.c0_depth = depth;
+	  ls_cur = -1;		/* (P155) the dead thread's hold isn't timed */
 	  return;
 	}
       if ((spins & 63) == 0)
@@ -606,7 +623,7 @@ bkl_lock_aux (pthread_t self)
      call ended in a futex sleep and wake (CuraEngine, 5 Dec: 1.1 million
      a slice, 4 threads slower per item than 1).  When core 0 holds the
      lock it may be descheduled, so sleep sooner then.  */
-  unsigned int spins = 0;
+  unsigned int spins = 0, spun = 0;
   for (;;)
     {
       unsigned int expected = 0;
@@ -614,6 +631,8 @@ bkl_lock_aux (pthread_t self)
 				       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
 	{
 	  bkl.count = 1;
+	  if (ls_state == 2)
+	    bkl_spun = spun + spins;	/* (P155) with the lock held */
 	  return sleeps;
 	}
       /* (P74) 1000 when core 0 holds it (was 100, under a microsecond):
@@ -637,6 +656,7 @@ bkl_lock_aux (pthread_t self)
 	  sleeps++;
 	}
       __atomic_fetch_sub (&bkl.waiters, 1, __ATOMIC_SEQ_CST);
+      spun += spins;
       spins = 0;
     }
 }
@@ -659,10 +679,16 @@ bkl_unlock_aux (pthread_t self)
    library calls threads on other cores still queue for (CuraEngine,
    5 Dec).  */
 #define LS_SLOTS 128
-static int ls_state;		/* 0 not read, 1 off, 2 on */
 static char ls_file[200];
-static struct { unsigned int caller, count, sleeps; } ls_tab[LS_SLOTS];
+/* (P155) spins: yields spun before taking it; hold: counter ticks from
+   the outermost taking to the release (or to a let-go for a SWI, P77:
+   the rest isn't counted).  */
+static struct { unsigned int caller, count, sleeps;
+		unsigned long long spins, hold; } ls_tab[LS_SLOTS];
 static unsigned int ls_total, ls_sleeps, ls_lost;
+static unsigned long long ls_spins;
+static unsigned long long ls_hold;
+static uint64_t ls_t0;
 
 int __ul_lock_stats_on;		/* read by the malloc cache (stdlib/alloc.c) */
 
@@ -712,6 +738,7 @@ ls_note (unsigned int caller, int sleeps)
     return;			/* not the outermost taking */
   ls_total++;
   ls_sleeps += sleeps;
+  ls_spins += bkl_spun;		/* (P155) */
   unsigned int h = (caller >> 2) % LS_SLOTS;
   for (int i = 0; i < LS_SLOTS; i++, h = (h + 1) % LS_SLOTS)
     if (ls_tab[h].caller == caller || ls_tab[h].caller == 0)
@@ -719,9 +746,26 @@ ls_note (unsigned int caller, int sleeps)
 	ls_tab[h].caller = caller;
 	ls_tab[h].count++;
 	ls_tab[h].sleeps += sleeps;
+	ls_tab[h].spins += bkl_spun;
+	/* (P155) The hold is timed from now (on a worker the counter is
+	   read directly).  */
+	ls_cur = (int) h;
+	ls_t0 = read_counter ();
 	return;
       }
   ls_lost++;
+}
+
+/* (P155) The timed hold ends (with the lock still held).  */
+static void
+ls_stop (void)
+{
+  if (ls_cur < 0)
+    return;
+  uint64_t d = read_counter () - ls_t0;
+  ls_tab[ls_cur].hold += d;
+  ls_hold += d;
+  ls_cur = -1;
 }
 
 static void
@@ -756,6 +800,20 @@ ls_dec (char *p, unsigned int v)
   return p;
 }
 
+#define LS_CLAMP(v) ((v) > 0xFFFFFFFFull ? 0xFFFFFFFFu : (unsigned int) (v))
+
+/* (P155) Counter ticks as microseconds (at most 2^32-1).  */
+static unsigned int
+ls_us (unsigned long long ticks)
+{
+  uint32_t f = __ul_mwc.freq;
+  if (f == 0)
+    return 0;
+  unsigned long long us = ticks / f * 1000000ull
+			  + ticks % f * 1000000ull / f;
+  return us > 0xFFFFFFFFull ? 0xFFFFFFFFu : (unsigned int) us;
+}
+
 /* At exit (pthread/pthinit.c), with the file SWIs (no stdio, no heap).  */
 void
 __ul_lock_stats_write (void)
@@ -781,6 +839,21 @@ __ul_lock_stats_write (void)
   p = ls_dec (p, ls_sleeps);
   for (const char *t = ", callers not counted "; *t; t++) *p++ = *t;
   p = ls_dec (p, ls_lost);
+  *p++ = '\n';
+  *p = '\0';
+  ls_put (fh, &ext, line);
+  /* (P155) */
+  p = line;
+  for (const char *t = "lockstats: aux spins before taking "; *t; t++)
+    *p++ = *t;
+  p = ls_dec (p, LS_CLAMP (ls_spins));
+  for (const char *t = ", held "; *t; t++) *p++ = *t;
+  p = ls_dec (p, ls_us (ls_hold));
+  for (const char *t = " us; core 0 takings that waited "; *t; t++)
+    *p++ = *t;
+  p = ls_dec (p, ls_c0_contended);
+  for (const char *t = ", spins "; *t; t++) *p++ = *t;
+  p = ls_dec (p, LS_CLAMP (ls_c0_spins));
   *p++ = '\n';
   *p = '\0';
   ls_put (fh, &ext, line);
@@ -840,6 +913,10 @@ __ul_lock_stats_write (void)
       p = ls_dec (p, ls_tab[best].count);
       for (const char *t = " slept "; *t; t++) *p++ = *t;
       p = ls_dec (p, ls_tab[best].sleeps);
+      for (const char *t = " spun "; *t; t++) *p++ = *t;	/* (P155) */
+      p = ls_dec (p, LS_CLAMP (ls_tab[best].spins));
+      for (const char *t = " held us "; *t; t++) *p++ = *t;
+      p = ls_dec (p, ls_us (ls_tab[best].hold));
       *p++ = '\n';
       *p = '\0';
       ls_put (fh, &ext, line);
@@ -2206,6 +2283,7 @@ __ul_mwc_task_exit (void)
     }
   rt.failed = 1;
   __atomic_store_n (&__ul_mwc_on, 0, __ATOMIC_SEQ_CST);
+  ls_cur = -1;			/* (P155) */
   bkl.count = 0;
   bkl.owner = 0;
 }

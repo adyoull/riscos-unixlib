@@ -402,7 +402,12 @@ sem_timedwait (sem_t *sem, const struct timespec *abstime)
 
   PTHREAD_SAFE_CANCELLATION
 
-  /* POSIX: abstime isn't checked when the semaphore can be taken.  */
+  /* POSIX: abstime isn't checked when the semaphore can be taken.
+     (P153) With a compare-and-swap, without UnixLib's hold.  */
+#if __GCC_HAVE_SYNC_COMPARE_AND_SWAP_4
+  if (sem_take (sem))
+    return 0;
+#else
   __pthread_disable_ints ();
   if (sem_take (sem))
     {
@@ -410,6 +415,7 @@ sem_timedwait (sem_t *sem, const struct timespec *abstime)
       return 0;
     }
   __pthread_enable_ints ();
+#endif
 
   if (abstime == NULL || abstime->tv_nsec < 0
       || abstime->tv_nsec >= 1000000000)
@@ -424,9 +430,15 @@ sem_trywait (sem_t *sem)
   if (sem_check_validity (sem))
     return -1;
 
+  /* 2026 (P153): sem_take is a compare-and-swap where there is one: no
+     need for UnixLib's hold (with MWC, the program-wide lock).  */
+#if __GCC_HAVE_SYNC_COMPARE_AND_SWAP_4
+  int taken = sem_take (sem);
+#else
   __pthread_disable_ints ();
   int taken = sem_take (sem);
   __pthread_enable_ints ();
+#endif
 
   return taken ? 0 : __set_errno (EAGAIN);
 }
@@ -468,8 +480,10 @@ sem_post (sem_t *sem)
 
   /* As before, give the woken thread a chance to run, but only where a
      yield is allowed (it used to stop a program that posted from a
-     signal handler).  */
-  if (sem_can_switch ())
+     signal handler).  2026 (P153): only if a thread was woken: with
+     nobody waiting the yield only gave the time away (on core 0 a whole
+     context switch, with MWC often by way of the idle thread).  */
+  if (blocked != NULL && sem_can_switch ())
     pthread_yield ();
   return 0;
 }

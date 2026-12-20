@@ -45,6 +45,19 @@
 /* it computes the correctly rounded (to nearest) value of square    */
 /* root of x.                                                        */
 /*********************************************************************/
+#if defined(__VFP_FP__) && !defined(__SOFTFP__)
+/* 2026 (P154): VFP's square root, which IEEE 754 makes correctly rounded
+   (as this file's code is, in round to nearest), and which follows the
+   rounding mode.  libm's own callers (hypot, acosh, pow, the Bessel
+   functions) call this, not the vsqrt the compiler puts in user code.
+   Inline assembler, not __builtin_sqrt, which may call sqrt for errno,
+   and sqrt calls this.  */
+double __ieee754_sqrt(double x) {
+  double r;
+  __asm__ volatile ("vsqrt.f64 %P0, %P1" : "=w" (r) : "w" (x));
+  return r;
+}
+#else
 double __ieee754_sqrt(double x) {
 #include "uroot.h"
   static const double
@@ -89,3 +102,4 @@ double __ieee754_sqrt(double x) {
     else return (a.i[LOW_HALF]==0)?x:(big1-big1)/(big-big);
   }
 }
+#endif
