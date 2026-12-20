@@ -25,6 +25,11 @@
    sem     (rc2) 100,000 sem_post with nobody waiting, and sem_trywait,
 	   timed (P153); a ping-pong between two threads.
 
+   held    (rc3, P156) a thread on another core that sleeps (usleep, a
+	   timed condition wait) while it holds UnixLib's lock must not
+	   stop the other threads: they get the lock while it sleeps.
+	   Bounded: the old library only makes the waits long.
+
    Every check prints PASS or FAIL; the last line is "PerfTest: PASS" or
    "PerfTest: FAIL".  */
 
@@ -630,6 +635,108 @@ test_sem (void)
   sem_destroy (&s);
 }
 
+/* ---- rc3: sleeping while holding UnixLib's lock (P156) ---- */
+
+extern int __pthread_disable_ints (void);
+extern int __pthread_enable_ints (void);
+extern int __pthread_held (void);
+extern int __ul_mwc_aux_self (void);
+
+static pthread_mutex_t hm = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t hc = PTHREAD_COND_INITIALIZER;
+static volatile int held_phase, held_signalled;
+
+static void *
+held_thread (void *arg)
+{
+  int which = (int) (size_t) arg;
+  /* Only on another core: on core 0 a wait with the hold taken is a
+     fatal error, as it should be (review).  */
+  if (!__ul_mwc_aux_self ())
+    {
+      held_phase = 2;
+      return (void *) -1;
+    }
+  __pthread_disable_ints ();		/* hold the lock, as a bug would */
+  held_phase = 1;
+  int r = 0;
+  if (which == 0)
+    usleep (300000);
+  else
+    {
+      struct timespec ts;
+      clock_gettime (CLOCK_REALTIME, &ts);
+      ts.tv_nsec += 400000000;
+      if (ts.tv_nsec >= 1000000000)
+	ts.tv_sec++, ts.tv_nsec -= 1000000000;
+      pthread_mutex_lock (&hm);
+      while (!held_signalled && r == 0)
+	r = pthread_cond_timedwait (&hc, &hm, &ts);
+      pthread_mutex_unlock (&hm);
+    }
+  if (__pthread_held () != 1)	/* the depth is back (review) */
+    r = 99;
+  __pthread_enable_ints ();
+  return (void *) (size_t) r;
+}
+
+static void
+test_held (void)
+{
+  /* Only with MWC: on core 0 a condition wait with the hold taken is a
+     fatal error, as it should be.  */
+  if (sysconf (_SC_NPROCESSORS_ONLN) < 2)
+    {
+      printf ("  held: no other cores (MWC not loaded): skipped\n");
+      return;
+    }
+  for (int which = 0; which < 2; which++)
+    {
+      pthread_attr_t at;
+      pthread_attr_init (&at);
+      pthread_attr_setmwc_np (&at, 1);
+      pthread_t t;
+      held_phase = 0;
+      held_signalled = 0;
+      if (pthread_create (&t, &at, held_thread, (void *) (size_t) which))
+	{
+	  check (0, "held: thread");
+	  return;
+	}
+      pthread_attr_destroy (&at);
+      while (!held_phase)
+	usleep (1000);
+      if (held_phase == 2)
+	{
+	  pthread_join (t, NULL);
+	  printf ("  held: the thread isn't on another core: skipped\n");
+	  return;
+	}
+      usleep (20000);
+      /* Something that needs UnixLib's lock: a key set, and (for the
+	 condition) the signal itself.  */
+      double t0 = now_ms ();
+      void *p = malloc (100000);	/* takes the lock on a miss */
+      free (p);
+      if (which == 1)
+	{
+	  pthread_mutex_lock (&hm);
+	  held_signalled = 1;
+	  pthread_cond_signal (&hc);
+	  pthread_mutex_unlock (&hm);
+	}
+      double got = now_ms () - t0;
+      void *r;
+      pthread_join (t, &r);
+      char msg[120];
+      snprintf (msg, sizeof msg, "held: %s on a worker holding the lock;"
+		" core 0 waited %.1f ms%s", which ? "condition wait" : "usleep",
+		got, which ? ((int) (size_t) r == 0 ? ", signal seen" :
+			      ", wait timed out") : "");
+      check (got < 100.0 && r == NULL, msg);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -649,6 +756,8 @@ main (int argc, char **argv)
     test_numeric ();
   if (all || strcmp (what, "sem") == 0)
     test_sem ();
+  if (strcmp (what, "held") == 0)
+    test_held ();
   printf ("PerfTest: %s\n", failures ? "FAIL" : "PASS");
   return failures != 0;
 }
