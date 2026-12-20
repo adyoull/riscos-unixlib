@@ -244,14 +244,42 @@ __getenv_from_env (const char *name)
    so a value stays valid until the same thread's next call, as before for
    a single thread.  Before any thread exists, the one buffer is used as
    before.  */
-static pthread_once_t getenv_once = PTHREAD_ONCE_INIT;
+/* 2026 (P157): the key is made under UnixLib's hold, not with
+   pthread_once.  getenv is called with the hold already taken (by
+   __pwddefault, the own mmap area's set-up, mmap's logging, riscosify's
+   first call), and pthread_once may wait on a mutex or condition: on a
+   thread on another core that wait slept owning the big lock, so the
+   thread making the key, which needs the lock, never finished (review
+   of GTK's report, 20 Dec).  The hold is taken again here (it nests), so
+   two threads can't both make it.  0 not yet, 1 made, -1 failed.  */
 static pthread_key_t getenv_key;
 static int getenv_key_ok;
 
 static void
-getenv_key_init (void)
+getenv_key_make (void)
 {
-  getenv_key_ok = pthread_key_create (&getenv_key, free) == 0;
+  if (__atomic_load_n (&getenv_key_ok, __ATOMIC_ACQUIRE) != 0)
+    return;
+  __pthread_disable_ints ();
+  if (getenv_key_ok == 0)
+    {
+      pthread_key_t k;
+      int ok = pthread_key_create (&k, free) == 0;
+      /* (review) If making it called getenv again (malloc's logging),
+	 that call made one: keep it, give this one back.  */
+      if (getenv_key_ok != 0)
+	{
+	  if (ok)
+	    pthread_key_delete (k);
+	}
+      else
+	{
+	  if (ok)
+	    getenv_key = k;
+	  __atomic_store_n (&getenv_key_ok, ok ? 1 : -1, __ATOMIC_RELEASE);
+	}
+    }
+  __pthread_enable_ints ();
 }
 
 char *
@@ -268,8 +296,8 @@ getenv (const char *name)
 	  buf = val;
 	  return val;
 	}
-      (void) pthread_once (&getenv_once, getenv_key_init);
-      if (getenv_key_ok)
+      getenv_key_make ();
+      if (getenv_key_ok > 0)
 	{
 	  char *old = pthread_getspecific (getenv_key);
 	  if (pthread_setspecific (getenv_key, val) == 0)
