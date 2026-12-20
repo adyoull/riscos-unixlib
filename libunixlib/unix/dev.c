@@ -342,8 +342,10 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 
   /* Get file vital statistics.  */
 #if __UNIXLIB_SYMLINKS
-  /* (P145) The symlink check's OS_File 23 has read them already.  */
-  if (ci.valid)
+  /* (P145) The symlink check's OS_File 23 has read them already: used
+     only for a typed file, where its results have been checked against
+     OS_File 17's (review: its r2 isn't the load address).  */
+  if (ci.valid && ci.load_ok)
     {
       objtype = ci.objtype == 3
 		? (__get_feature_imagefs_is_file () ? 1 : 2) : (int) ci.objtype;

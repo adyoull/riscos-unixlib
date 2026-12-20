@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <internal/local.h>
 #include <internal/os.h>
@@ -21,9 +22,11 @@ __canonicalise_handle (int fhandle)
   if (first != NULL)
     {
       size_t more = 1;
+      /* Only with the name's terminator in the buffer (review: a filing
+	 system that left r5 as it was would otherwise be believed).  */
       if ((err = SWI_OS_Args_Canonicalise (fhandle, first, FIRST_TRY,
 					   &more)) == NULL
-	  && more == 0)
+	  && more == 0 && memchr (first, '\0', FIRST_TRY) != NULL)
 	return first;
       free (first);
       /* Too long, or an error: the old way, as before (review: a filing
