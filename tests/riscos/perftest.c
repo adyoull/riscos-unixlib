@@ -1,0 +1,413 @@
+/* PerfTest: P136-P139 (5.0.3.15): checks and timings.
+   Copyright (c) 2026 UnixLib Developers.
+
+   perftest [getenv|mutex|read|sleep|all]   (default all)
+
+   getenv  RISC OS variables of every kind and length read by getenv, on
+	   core 0 and on a thread asked for another core (P138: one
+	   OS_ReadVarVal for a short value); 2000 reads timed on each.
+   mutex   a recursive mutex 1000 deep, then four threads (two asked for
+	   another core) taking one 3 deep 20000 times each (P139).
+   read    2000 lseek + read into a buffer on the thread's own stack, on
+	   core 0 and on an MWC-asked thread (P136: no StackOp for the
+	   thread's own stack; *MWCInfo shows the SWIs).
+   sleep   usleep, nanosleep and sleep timed with a thread started (P137:
+	   a core-0 sleep is a timed wait in a Wimp task, e.g. a
+	   TaskWindow).  Each must last at least what was asked and not
+	   more than 30 ms over (60 ms for sleep (1)).
+
+   Every check prints PASS or FAIL; the last line is "PerfTest: PASS" or
+   "PerfTest: FAIL".  */
+
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <kernel.h>
+#include <swis.h>
+
+static int failures;
+
+static void
+check (int ok, const char *what)
+{
+  printf ("%s: %s\n", ok ? "PASS" : "FAIL", what);
+  if (!ok)
+    failures++;
+}
+
+static double
+now_ms (void)
+{
+  struct timespec t;
+  clock_gettime (CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+}
+
+static int
+run_on (int mwc, void *(*fn) (void *), void *arg)
+{
+  pthread_attr_t at;
+  pthread_t t;
+  void *ret = NULL;
+  pthread_attr_init (&at);
+  pthread_attr_setmwc_np (&at, mwc);
+  if (pthread_create (&t, &at, fn, arg) != 0)
+    return -1;
+  pthread_join (t, &ret);
+  return (int) (size_t) ret;
+}
+
+/* ---- getenv (P138) ---- */
+
+static char long300[301], exact254[255], exact255[256];
+
+static void
+setvar (const char *name, const char *value, int type)
+{
+  if (value == NULL)
+    _swix (OS_SetVarVal, _INR (0, 4), name, NULL, -1, 0, 0);
+  else if (type == 1)
+    {
+      int n = atoi (value);
+      _swix (OS_SetVarVal, _INR (0, 4), name, &n, 4, 0, 1);
+    }
+  else
+    _swix (OS_SetVarVal, _INR (0, 4), name, value, strlen (value), 0, type);
+}
+
+static int
+getenv_checks (const char *where)
+{
+  struct { const char *name, *want; } c[] = {
+    { "PerfT$Short", "hello" },
+    { "PerfT$Long", long300 },
+    { "PerfT$254", exact254 },
+    { "PerfT$255", exact255 },
+    { "PerfT$Num", "42" },
+    { "PerfT$Macro", "hello!" },
+    { "PerfT$Missing", NULL },
+  };
+  int bad = 0;
+  for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++)
+    {
+      errno = 0;
+      const char *v = getenv (c[i].name);
+      int ok = c[i].want ? (v && strcmp (v, c[i].want) == 0) : (v == NULL);
+      if (c[i].want == NULL && errno != 0)
+	ok = 0;
+      if (!ok)
+	{
+	  printf ("  %s: %s gave %.40s%s\n", where, c[i].name,
+		  v ? v : "(null)", v && strlen (v) > 40 ? "..." : "");
+	  bad++;
+	}
+    }
+  double t0 = now_ms ();
+  for (int i = 0; i < 2000; i++)
+    if (getenv ("PerfT$Short") == NULL)
+      bad++;
+  printf ("  %s: 2000 getenv (\"PerfT$Short\") in %.1f ms\n", where,
+	  now_ms () - t0);
+  return bad;
+}
+
+static void *
+getenv_thread (void *arg)
+{
+  (void) arg;
+  return (void *) (size_t) getenv_checks ("MWC-asked thread");
+}
+
+static void
+test_getenv (void)
+{
+  memset (long300, 'L', 300);
+  memset (exact254, 'a', 254);
+  memset (exact255, 'b', 255);
+  setvar ("PerfT$Short", "hello", 0);
+  setvar ("PerfT$Long", long300, 0);
+  setvar ("PerfT$254", exact254, 0);
+  setvar ("PerfT$255", exact255, 0);
+  setvar ("PerfT$Num", "42", 1);
+  setvar ("PerfT$Macro", "<PerfT$Short>!", 2);
+  setvar ("PerfT$Missing", NULL, 0);
+  check (getenv_checks ("core 0") == 0, "getenv: RISC OS variables on core 0");
+  check (run_on (1, getenv_thread, NULL) == 0,
+	 "getenv: RISC OS variables on an MWC-asked thread");
+  const char *names[] = { "PerfT$Short", "PerfT$Long", "PerfT$254",
+			  "PerfT$255", "PerfT$Num", "PerfT$Macro" };
+  for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++)
+    setvar (names[i], NULL, 0);
+}
+
+/* ---- recursive mutex (P139) ---- */
+
+static pthread_mutex_t rm;
+static volatile int shared_count;
+
+static void *
+mutex_thread (void *arg)
+{
+  (void) arg;
+  int bad = 0;
+  for (int i = 0; i < 20000; i++)
+    {
+      if (pthread_mutex_lock (&rm) || pthread_mutex_lock (&rm)
+	  || pthread_mutex_lock (&rm))
+	bad++;
+      shared_count++;
+      if (pthread_mutex_unlock (&rm) || pthread_mutex_unlock (&rm)
+	  || pthread_mutex_unlock (&rm))
+	bad++;
+    }
+  return (void *) (size_t) bad;
+}
+
+static void *
+trylock_thread (void *arg)
+{
+  (void) arg;
+  int r = pthread_mutex_trylock (&rm);
+  if (r == 0)
+    pthread_mutex_unlock (&rm);
+  return (void *) (size_t) r;
+}
+
+static void *
+unlock_thread (void *arg)
+{
+  (void) arg;
+  return (void *) (size_t) pthread_mutex_unlock (&rm);
+}
+
+static void
+test_mutex (void)
+{
+  pthread_mutexattr_t ma;
+  pthread_mutexattr_init (&ma);
+  pthread_mutexattr_settype (&ma, PTHREAD_MUTEX_RECURSIVE);
+  pthread_mutex_init (&rm, &ma);
+
+  int bad = 0;
+  for (int i = 0; i < 1000; i++)
+    bad += pthread_mutex_lock (&rm) != 0;
+  check (bad == 0 && run_on (0, trylock_thread, NULL) == EBUSY,
+	 "mutex: 1000 deep, another thread's trylock is EBUSY");
+  for (int i = 0; i < 999; i++)
+    bad += pthread_mutex_unlock (&rm) != 0;
+  check (bad == 0 && run_on (1, trylock_thread, NULL) == EBUSY,
+	 "mutex: still held after 999 unlocks (MWC-asked trylock)");
+  bad += pthread_mutex_unlock (&rm) != 0;
+  check (bad == 0 && run_on (1, trylock_thread, NULL) == 0,
+	 "mutex: free after the 1000th unlock");
+  check (pthread_mutex_unlock (&rm) == EPERM, "mutex: unlock when free is EPERM");
+
+  /* A non-owner's unlock while it is held twice: EPERM.  */
+  pthread_mutex_lock (&rm);
+  pthread_mutex_lock (&rm);
+  check (run_on (1, unlock_thread, NULL) == EPERM
+	 && run_on (0, unlock_thread, NULL) == EPERM,
+	 "mutex: another thread's unlock while held twice is EPERM");
+  pthread_mutex_unlock (&rm);
+  pthread_mutex_unlock (&rm);
+
+  double t0 = now_ms ();
+  pthread_mutex_lock (&rm);
+  for (int i = 0; i < 100000; i++)
+    {
+      pthread_mutex_lock (&rm);
+      pthread_mutex_unlock (&rm);
+    }
+  pthread_mutex_unlock (&rm);
+  printf ("  100000 relock + unlock pairs on core 0: %.1f ms\n",
+	  now_ms () - t0);
+
+  shared_count = 0;
+  pthread_t t[4];
+  pthread_attr_t at[4];
+  t0 = now_ms ();
+  for (int i = 0; i < 4; i++)
+    {
+      pthread_attr_init (&at[i]);
+      pthread_attr_setmwc_np (&at[i], i >= 2);
+      if (pthread_create (&t[i], &at[i], mutex_thread, NULL) != 0)
+	bad++;
+    }
+  for (int i = 0; i < 4; i++)
+    {
+      void *ret;
+      pthread_join (t[i], &ret);
+      bad += (int) (size_t) ret;
+    }
+  printf ("  4 threads x 20000 (3 deep): count %d, %.1f ms\n", shared_count,
+	  now_ms () - t0);
+  check (bad == 0 && shared_count == 80000,
+	 "mutex: four threads (two MWC-asked), 3 deep, count 80000");
+  pthread_mutex_destroy (&rm);
+}
+
+/* ---- reads into the thread's own stack (P136) ---- */
+
+static const char *read_file = "/tmp/perftest.dat";
+
+static int
+read_checks (const char *where)
+{
+  int fd = open (read_file, O_RDONLY);
+  if (fd < 0)
+    return 1;
+  char buf[4096];
+  int bad = 0;
+  double t0 = now_ms ();
+  for (int i = 0; i < 2000; i++)
+    {
+      off_t off = (off_t) ((i * 7919) % (65536 - 512));
+      if (lseek (fd, off, SEEK_SET) != off || read (fd, buf, 512) != 512)
+	{
+	  bad++;
+	  continue;
+	}
+      for (int j = 0; j < 512; j += 37)
+	if ((unsigned char) buf[j] != (unsigned char) ((off + j) * 13))
+	  {
+	    bad++;
+	    break;
+	  }
+    }
+  double t1 = now_ms ();
+  /* A big buffer low in the stack, most of it never touched before.  */
+  char big[48 * 1024];
+  lseek (fd, 0, SEEK_SET);
+  if (read (fd, big, sizeof big) != (ssize_t) sizeof big)
+    bad++;
+  else
+    for (unsigned j = 0; j < sizeof big; j += 4093)
+      if ((unsigned char) big[j] != (unsigned char) (j * 13))
+	bad++;
+  close (fd);
+  printf ("  %s: 2000 reads into a stack buffer in %.1f ms\n", where, t1 - t0);
+  return bad;
+}
+
+static void *
+read_thread (void *arg)
+{
+  (void) arg;
+  return (void *) (size_t) read_checks ("MWC-asked thread");
+}
+
+static void
+test_read (void)
+{
+  FILE *f = fopen (read_file, "wb");
+  if (f == NULL)
+    {
+      check (0, "read: make the file");
+      return;
+    }
+  for (int i = 0; i < 65536; i++)
+    fputc ((unsigned char) (i * 13), f);
+  fclose (f);
+  check (read_checks ("core 0") == 0, "read: stack buffers on core 0");
+  pthread_attr_t at;
+  pthread_attr_init (&at);
+  pthread_attr_setmwc_np (&at, 1);
+  pthread_attr_setstacksize (&at, 256 * 1024);
+  pthread_t t;
+  void *ret = (void *) 1;
+  if (pthread_create (&t, &at, read_thread, NULL) == 0)
+    pthread_join (t, &ret);
+  check (ret == NULL, "read: stack buffers on an MWC-asked thread");
+  remove (read_file);
+}
+
+/* ---- sleep (P137) ---- */
+
+static pthread_mutex_t park_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t park_c = PTHREAD_COND_INITIALIZER;
+static int park_done;
+
+static void *
+park_thread (void *arg)
+{
+  (void) arg;
+  pthread_mutex_lock (&park_m);
+  while (!park_done)
+    pthread_cond_wait (&park_c, &park_m);
+  pthread_mutex_unlock (&park_m);
+  return NULL;
+}
+
+static void
+timed (const char *what, double want, double slack, int kind, long arg)
+{
+  double t0 = now_ms ();
+  if (kind == 0)
+    usleep ((useconds_t) arg);
+  else if (kind == 1)
+    {
+      struct timespec ts = { 0, arg };
+      nanosleep (&ts, NULL);
+    }
+  else
+    sleep ((unsigned) arg);
+  double got = now_ms () - t0;
+  char msg[96];
+  snprintf (msg, sizeof msg, "sleep: %s lasted %.2f ms (asked %.1f)", what,
+	    got, want);
+  check (got >= want - 0.05 && got <= want + slack, msg);
+}
+
+static void *
+sleep_tests (void *arg)
+{
+  (void) arg;
+  timed ("usleep (1500)", 1.5, 30, 0, 1500);
+  timed ("usleep (20000)", 20, 30, 0, 20000);
+  timed ("nanosleep (15 ms)", 15, 30, 1, 15000000L);
+  timed ("nanosleep (35 ms)", 35, 30, 1, 35000000L);
+  timed ("sleep (1)", 1000, 60, 2, 1);
+  return NULL;
+}
+
+static void
+test_sleep (void)
+{
+  int wimp = 0;
+  _swix (Wimp_ReadSysInfo, _IN (0) | _OUT (0), 5, &wimp);
+  printf ("  in a Wimp task: %s\n", wimp ? "yes" : "no");
+  pthread_t p;
+  pthread_create (&p, NULL, park_thread, NULL);
+  printf ("  main thread, one thread parked:\n");
+  sleep_tests (NULL);
+  printf ("  a second core-0 thread, one parked:\n");
+  run_on (0, sleep_tests, NULL);
+  pthread_mutex_lock (&park_m);
+  park_done = 1;
+  pthread_cond_broadcast (&park_c);
+  pthread_mutex_unlock (&park_m);
+  pthread_join (p, NULL);
+}
+
+int
+main (int argc, char **argv)
+{
+  const char *what = argc > 1 ? argv[1] : "all";
+  int all = strcmp (what, "all") == 0;
+  if (all || strcmp (what, "getenv") == 0)
+    test_getenv ();
+  if (all || strcmp (what, "mutex") == 0)
+    test_mutex ();
+  if (all || strcmp (what, "read") == 0)
+    test_read ();
+  if (all || strcmp (what, "sleep") == 0)
+    test_sleep ();
+  printf ("PerfTest: %s\n", failures ? "FAIL" : "PASS");
+  return failures != 0;
+}
