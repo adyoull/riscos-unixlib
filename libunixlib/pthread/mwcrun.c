@@ -1223,6 +1223,18 @@ __ul_mwc_sleep_ns (uint64_t ns)
   return 1;
 }
 
+/* (P137) The counter NS nanoseconds from now (signal/sleep.c: a core-0
+   thread's sleep, as a timed wait to the microsecond); 0 while MWC isn't
+   in use, or the counter can't be read.  */
+uint64_t
+__ul_mwc_ticks_after_ns (uint64_t ns)
+{
+  if (!__ul_mwc_on)
+    return 0;
+  uint64_t c = now_ticks ();
+  return c == 0 ? 0 : c + ns_to_ticks (ns);
+}
+
 /* -------------------------------------------------------------------- */
 /* Waits.  */
 

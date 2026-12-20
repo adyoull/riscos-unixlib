@@ -33,6 +33,9 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <internal/mwc.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/identity.h>
+#endif
 
 /* #define DEBUG */
 #ifdef DEBUG
@@ -56,6 +59,96 @@ safe_yield (void)
 #endif
     pthread_yield ();
 }
+
+extern uint64_t __ul_monotonic_ns (void);
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P137): a core-0 thread's sleep as a timed wait, rather than a
+   loop of yields.  The thread is left out by the context switcher until
+   its time is up, so it costs no switches meanwhile, and with MWC core 0
+   can wait for an interrupt (the idle thread's MWC_Core0Wait) instead of
+   running a thread that only looks at the clock and yields: P19/P20 count
+   a thread in a timed wait as one that can't run until its deadline.
+
+   It is a condition wait on a condition nobody signals: the switcher
+   times it out (and takes it off this list) at condtimeout, or with MWC
+   at mwc_deadline, to the microsecond.  Without MWC the deadline is in
+   centiseconds, set so it never ends after TARGET; the caller waits out
+   what is left (under a centisecond) as before.  As with every other
+   wait, a signal for the thread is handled when the wait ends.
+
+   Without MWC each wait is at most SLICE_CS: if no other thread can
+   run, the switcher waits in its own loop, where an Escape or a signal
+   is held back until the wait ends (review); so the thread comes back
+   now and then, as the yield loop did, to take them.
+
+   1 if it waited (perhaps not for all of it: the caller looks at the
+   clock again), 0 if it can't: threads not started, switching held, an
+   aux thread (MWC_FutexWait there: __ul_mwc_sleep_ns), in a signal
+   handler or already waiting (a handler that sleeps, taken just as this
+   thread joined the list, must not join it twice: review), or under a
+   centisecond to go without MWC.  */
+#define SLICE_CS 2
+static pthread_cond_t sleep_queue;	/* only its 'waiting' list is used */
+
+static int
+core0_sleep_until (uint64_t target)
+{
+  if (!__ul_global.pthread_system_running || __pthread_held () != 0
+      || __ul_mwc_thread () != NULL || __ul_global.executing_signalhandler)
+    return 0;
+  pthread_t self = __pthread_running_thread;
+  if (self == NULL || self->state != STATE_RUNNING)
+    return 0;
+  uint64_t now = __ul_monotonic_ns ();
+  if (now >= target)
+    return 1;
+  uint64_t left = target - now;
+  if (left > (uint64_t) 100 * 1000000000u)	/* 100 s at a time */
+    left = (uint64_t) 100 * 1000000000u;
+  uint64_t ticks = __ul_mwc_ticks_after_ns (left);
+  clock_t cs = (clock_t) (left / NSECS_PER_CLOCK);
+  if (ticks == 0 && cs < 1)
+    return 0;
+  if (ticks == 0 && cs > SLICE_CS)
+    cs = SLICE_CS;
+
+  clock_t c0 = __ul_clock_os ();
+  __pthread_disable_ints ();
+  self->cond = &sleep_queue;
+  self->nextwait = sleep_queue.waiting;
+  sleep_queue.waiting = self;
+  /* The switcher ends the wait once clock () is past condtimeout (a
+     signed difference, context.c, so the clock may wrap): with
+     MWC that's only the backstop, after mwc_deadline; without, at the
+     latest tick at or before TARGET.  */
+  self->condtimeout = ticks ? c0 + cs + 2 : c0 + cs - 1;
+  self->mwc_deadline = ticks;
+  self->state = STATE_COND_TIMED_WAIT;
+  __pthread_enable_ints ();
+
+  __pthread_block ();
+
+  __pthread_disable_ints ();
+  if (self->cond == &sleep_queue)
+    {
+      /* (Not timed out by the switcher: nothing does this today.)  */
+      for (pthread_t *link = &sleep_queue.waiting; *link;
+	   link = &(*link)->nextwait)
+	if (*link == self)
+	  {
+	    *link = self->nextwait;
+	    break;
+	  }
+      self->cond = NULL;
+    }
+  self->state = STATE_RUNNING;
+  __pthread_enable_ints ();
+  return 1;
+}
+#else
+#  define core0_sleep_until(target) 0
+#endif
 
 /* 2026: the longest single sleep_int call.  ualarm takes a 32-bit count of
    microseconds, which overflows above 429496 centiseconds.  */
@@ -93,9 +186,12 @@ sleep_int (clock_t clockticks)
      WIMP program.  */
   if (__get_taskhandle () != 0)
     {
-      before = __ul_clock_os () + clockticks;
-      while (__ul_clock_os () < before)
-	safe_yield ();
+      /* (P137) As a timed wait where it can be.  */
+      uint64_t target = __ul_monotonic_ns ()
+			+ (uint64_t) clockticks * NSECS_PER_CLOCK;
+      while (__ul_monotonic_ns () < target)
+	if (!core0_sleep_until (target))
+	  safe_yield ();
       return 0;
     }
 
@@ -226,7 +322,6 @@ int usleep (useconds_t usec)
 }
 
 /* Sleep for time periods specified in nanoseconds.  */
-extern uint64_t __ul_monotonic_ns (void);
 
 int nanosleep (const struct timespec *req, struct timespec *rem)
 {
@@ -254,6 +349,7 @@ int nanosleep (const struct timespec *req, struct timespec *rem)
     }
 #endif
   target = __ul_monotonic_ns () + want;
+  const int in_wimp = __get_taskhandle () != 0;
   for (;;)
     {
       uint64_t now = __ul_monotonic_ns ();
@@ -262,6 +358,11 @@ int nanosleep (const struct timespec *req, struct timespec *rem)
       if (now >= target)
 	break;
       left = target - now;
+      /* (P137) The last 20 ms, or all of it in a Wimp task (where the
+	 alarm doesn't work and sleep_int yields), as a timed wait where
+	 it can be.  */
+      if ((left < 20000000u || in_wimp) && core0_sleep_until (target))
+	continue;
       if (left < 20000000u)
 	{
 	  safe_yield ();
