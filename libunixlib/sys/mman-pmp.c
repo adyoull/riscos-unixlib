@@ -533,9 +533,11 @@ pmp_back (int out, struct pmp *a, unsigned first, unsigned n)
    are zeroed and used as they are (given PROT if it isn't read/write).
    (P77) So are KEPT pages; STALE ones are mapped in and zeroed.  The
    SWIs and the zeroing are made with the lock let go of (if it may be),
-   the pages BUSY meanwhile (P78).  The range is settled.  */
+   the pages BUSY meanwhile (P78).  The range is settled.
+   (P152) Without ZERO, pages new to the range aren't zeroed: for malloc,
+   whose memory needn't be (calloc zeroes its own).  */
 static int
-pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
+pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot, int zero)
 {
   if (!pmp_grow_phys (a, first + n))
     return 0;
@@ -639,8 +641,9 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 		}
 	      else
 		{
-		  memset (a->base + (size_t) (first + i) * PAGE, 0,
-			  run * PAGE);
+		  if (zero)
+		    memset (a->base + (size_t) (first + i) * PAGE, 0,
+			    run * PAGE);
 		  if (ap != ap_fill)
 		    {
 		      for (unsigned k = 0; k < run; k++)
@@ -689,7 +692,8 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	      list[k][2] = ap;
 	    }
 	  int out = pmp_let_go ();
-	  memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
+	  if (zero)
+	    memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
 	  /* (P112, from Strada, 11 Dec: a prefetch abort in JIT code)  The
 	     test was ap == ap_fill, which holds for PROT_READ|PROT_WRITE|
 	     PROT_EXEC too: cached pages kept read/write, not executable.
@@ -726,7 +730,8 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot)
 	  int ok = in;
 	  if (in)
 	    {
-	      memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
+	      if (zero)
+		memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
 	      if (ap != ap_fill)
 		{
 		  for (unsigned k = 0; k < run; k++)
@@ -1076,8 +1081,29 @@ pmp_find (struct pmp *a, unsigned n)
 
 /* mmap for an anonymous private mapping, or (void *) -2 if it isn't
    ours to do (UnixLib then uses ARMEABISupport as before).  */
+static void *pmp_mmap_z (void *addr, size_t len, int prot, int flags,
+			 int zero);
+
 void *
 __pmp_mmap (void *addr, size_t len, int prot, int flags)
+{
+  return pmp_mmap_z (addr, len, prot, flags, 1);
+}
+
+/* 2026 (P152): for malloc (stdlib/alloc.c): anonymous read/write memory
+   whose new pages aren't zeroed.  A malloc of 64 KB or more comes from
+   here; every page was zeroed (cached ones too, from blocks this program
+   freed), under malloc's lock, and calloc then zeroed it all again:
+   about 4 ms a megabyte on the ARMX6.  Results as __pmp_mmap.  */
+void *
+__pmp_mmap_nozero (size_t len)
+{
+  return pmp_mmap_z (NULL, len, PROT_READ | PROT_WRITE,
+		     MAP_ANON | MAP_PRIVATE, 0);
+}
+
+static void *
+pmp_mmap_z (void *addr, size_t len, int prot, int flags, int zero)
 {
   /* W34: MAP_SHARED|MAP_ANON too.  Nothing else can reach an anonymous
      mapping (there is no descriptor to open it by, and RISC OS has no
@@ -1146,7 +1172,7 @@ __pmp_mmap (void *addr, size_t len, int prot, int flags)
 	 stay, mapped out).  */
       if (prot == PROT_NONE && kept)
 	pmp_release_kept (a, first, n);
-      if (prot == PROT_NONE || pmp_commit (a, first, n, prot))
+      if (prot == PROT_NONE || pmp_commit (a, first, n, prot, zero))
 	result = a->base + (size_t) first * PAGE;
       else
 	{
@@ -1230,7 +1256,7 @@ __pmp_mprotect (void *addr, size_t len, int prot, int *result)
 	}
     }
   else
-    ok = pmp_commit (a, first, n, prot);
+    ok = pmp_commit (a, first, n, prot, 1);
   __pthread_enable_ints ();
   *result = ok ? 0 : __set_errno (ENOMEM);
   return 1;
@@ -1295,7 +1321,8 @@ __pmp_mremap (void *addr, size_t old_len, size_t new_len, int may_move,
       if (pmp_claim_range (a, first + old_n, new_n - old_n)
 	  && prot == PROT_NONE)
 	pmp_release_kept (a, first + old_n, new_n - old_n);
-      if (prot == PROT_NONE || pmp_commit (a, first + old_n, new_n - old_n, prot))
+      if (prot == PROT_NONE
+	  || pmp_commit (a, first + old_n, new_n - old_n, prot, 1))
 	*result = addr;
       else
 	{
@@ -1311,14 +1338,18 @@ __pmp_mremap (void *addr, size_t old_len, size_t new_len, int may_move,
       *result = (void *) __set_errno (ENOMEM);
       return 1;
     }
-  void *moved = __pmp_mmap (NULL, new_len, prot | PROT_READ | PROT_WRITE,
-			    MAP_ANON | MAP_PRIVATE);
+  /* (P152) Not zeroed: the old pages are copied over the start, and only
+     the rest is zeroed (it was all zeroed, then mostly copied over).  */
+  void *moved = pmp_mmap_z (NULL, new_len, prot | PROT_READ | PROT_WRITE,
+			    MAP_ANON | MAP_PRIVATE, 0);
   if (moved == (void *) -1 || moved == (void *) -2)
     {
       *result = (void *) __set_errno (ENOMEM);
       return 1;
     }
   memcpy (moved, addr, old_n * PAGE);
+  memset ((char *) moved + (size_t) old_n * PAGE, 0,
+	  (size_t) (new_n - old_n) * PAGE);
   int dummy;
   if (!(prot & PROT_WRITE))
     __pmp_mprotect (moved, new_len, prot, &dummy);

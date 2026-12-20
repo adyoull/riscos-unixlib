@@ -1319,6 +1319,11 @@ ul_map_on (void)
     ul_map_state = __pmp_available () ? 1 : -1;
   return ul_map_state > 0;
 }
+/* 2026 (P152): the block's pages from the own area without zeroing them
+   (malloc's memory needn't be zero; calloc zeroes what it hands out).
+   If the area can't, mmap as before (which zeroes).  */
+extern void *__pmp_mmap_nozero (size_t len);
+static void *ul_map_nozero (size_t size);	/* below MMAP */
 #endif
 
 #ifndef DEFAULT_MMAP_MAX
@@ -1405,6 +1410,17 @@ static int dev_zero_fd = -1; /* Cached file descriptor for /dev/zero. */
 
 
 #endif /* HAVE_MMAP */
+
+#ifdef UL_BIG_AREAS
+static void *
+ul_map_nozero (size_t size)
+{
+  void *p = __pmp_mmap_nozero (size);
+  if (p != (void *) -1 && p != (void *) -2)
+    return p;
+  return MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE);
+}
+#endif
 
 
 /*
@@ -2557,7 +2573,7 @@ static void *sysmalloc(INTERNAL_SIZE_T nb, mstate av)
 #ifdef UL_BIG_AREAS
       mm = ul_big ? (char*)__heap_big_map(size) : (char*)(MORECORE_FAILURE);
       if (mm == (char*)(MORECORE_FAILURE) && ul_map_on ())
-        mm = (char*)(MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE));
+        mm = (char*)(ul_map_nozero(size));	/* (P152) */
 #else
       mm = (char*)(MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE));
 #endif
@@ -4678,6 +4694,12 @@ void *__memalign (size_t alignment, size_t bytes)
   void *ptr;
   struct ul_global *gbl = &__ul_global;
 
+  /* 2026 (P142): an alignment malloc gives anyway (memalign_unlocked would
+     call it): through __malloc, so it uses the thread's cache and, on a
+     hit, takes no lock.  C++'s aligned new and NEON code ask for 8.  */
+  if (alignment <= MALLOC_ALIGNMENT)
+    return __malloc (bytes);
+
   if (gbl->pthread_system_running)
     __pthread_disable_ints ();
   ptr = memalign_unlocked (gbl->malloc_state, alignment, bytes);
@@ -4702,6 +4724,22 @@ int __posix_memalign(void **memptr, size_t alignment, size_t size)
   return ptr ? 0 : ENOMEM;
 }
 weak_alias (__posix_memalign, posix_memalign)
+
+/* 2026 (P142): C11's aligned_alloc (it was declared for the SharedCLibrary
+   build only, and defined nowhere).  ALIGNMENT must be a power of 2;
+   C17 dropped the rule that SIZE be a multiple of it.  */
+void *__aligned_alloc (size_t alignment, size_t size)
+{
+  if (alignment == 0 || (alignment & (alignment - 1)) != 0)
+    {
+      errno = EINVAL;
+      return NULL;
+    }
+  return __memalign (alignment, size);
+}
+/* Weak, as malloc's other names: a program with its own aligned_alloc
+   (a common shim for C libraries without one) still links (review).  */
+weak_alias (__aligned_alloc, aligned_alloc)
 
 void *__valloc (size_t bytes)
 {
