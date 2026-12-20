@@ -46,6 +46,45 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
       return NULL;
     }
 
+  /* 2026 (P138): a value (not an enumeration) is read straight into a
+     buffer of FIRST_TRY bytes: one OS_ReadVarVal rather than two (one for
+     the length, then one for the value), which on another core (MWC) is
+     one round trip to core 0 rather than two.  Macros and numbers are
+     expanded as before (reason 3).  A value that doesn't fit (error
+     &1E4) takes the old way.  */
+  if (buf == NULL && call == NULL)
+    {
+      enum { FIRST_TRY = 256 };
+      char *try_buf = malloc (FIRST_TRY);
+      if (try_buf == NULL)
+	return NULL;
+      regs[0] = (int) name;
+      regs[1] = (int) try_buf;
+      /* One less than the size so it can be terminated below.  */
+      regs[2] = FIRST_TRY - 1;
+      regs[3] = 0;
+      regs[4] = 3;
+      err = __os_swi (OS_ReadVarVal, regs);
+      if (!err && regs[2] >= 0 && regs[2] < FIRST_TRY - 1)
+	{
+	  /* Not trimmed with realloc: that made a short value slower on
+	     core 0 than the two SWIs (Pi 4: 2000 reads 3.2 ms before,
+	     8.6 ms with realloc).  */
+	  try_buf[regs[2]] = '\0';
+	  return try_buf;
+	}
+      free (try_buf);
+      if (err && *(int *) err != 0x1E4)
+	{
+	  /* Not found (or another error): as below.  Do not set the
+	     errno if the variable was not found.  */
+	  if (regs[2] != 0)
+	    __ul_seterr (err, EOPSYS);
+	  return NULL;
+	}
+      /* Too long for the first try: the old way.  */
+    }
+
   if (buf == NULL)
     {
       /* Find size of buffer required.  */
