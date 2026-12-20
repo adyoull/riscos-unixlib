@@ -228,14 +228,12 @@ extern void *valloc (size_t __bytes) __THROW __attribute_malloc__ __wur;
 #endif
 
 #ifdef __USE_ISOC11
-#  ifdef __TARGET_SCL__
 __BEGIN_NAMESPACE_C11
-/* ISO C variant of aligned allocation.  */
+/* ISO C variant of aligned allocation.  (2026, P142: in UnixLib too.)  */
 extern void *aligned_alloc (size_t __alignment, size_t __size)
      __THROW __attribute_malloc__ __attribute_alloc_align__ ((1))
      __attribute_alloc_size__ ((2)) __wur;
 __END_NAMESPACE_C11
-#  endif
 #endif
 
 #ifndef __TARGET_SCL__
@@ -456,6 +454,15 @@ extern void qsort (void *__base, size_t __nmemb, size_t __size,
 		   int (*__compare)(const void *,const void *))
      __nonnull ((1, 4));
 
+#if defined (__USE_GNU) && !defined (__TARGET_SCL__)
+/* 2026 (P141): qsort with an argument for the comparison, as glibc has
+   it (it was in the library, but declared nowhere).  */
+extern void qsort_r (void *__base, size_t __nmemb, size_t __size,
+		     int (*__compare) (const void *, const void *, void *),
+		     void *__arg)
+     __nonnull ((1, 4));
+#endif
+
 /* Return the number of bytes that make up the multibyte character
    beginning at 'string', never examining more than 'size' bytes.  */
 extern int mblen (const char *__string, size_t __size) __THROW;
@@ -488,6 +495,12 @@ __END_NAMESPACE_STD
 /* Efficient (?) internal decimal to ascii function used by printf() et al */
 extern char *__dtoa(double __d, int __mode, int __ndigits,
 		    int *__decpt, int *__sign, char **__rve) __THROW;
+#ifndef __TARGET_SCL__
+/* 2026 (P140): each __dtoa result must be given back with __freedtoa (a
+   call no longer frees the previous call's result, which another thread
+   could still be reading).  */
+extern void __freedtoa (char *__s) __THROW;
+#endif
 
 #ifdef __USE_XOPEN_EXTENDED
 #  ifndef __TARGET_SCL__

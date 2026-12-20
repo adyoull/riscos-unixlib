@@ -477,10 +477,17 @@ extern double rnd_prod(double, double), rnd_quot(double, double);
 #endif
 
 #if 1 /* UnixLib change */
+/* 2026 (P140): built as for threads.  The difference is dtoa_result: without
+   MULTIPLE_THREADS each dtoa call freed the previous call's result, kept in
+   one static for the whole program, which another thread may still be
+   reading.  Every caller here frees its own result with freedtoa (printf,
+   g__fmt).  The locks aren't needed: Balloc and Bfree use malloc and free,
+   and pow5mult builds its table under UnixLib's hold (misc.c).  */
 #ifndef MULTIPLE_THREADS
+#define MULTIPLE_THREADS
+#endif
 #define ACQUIRE_DTOA_LOCK(n)	/*nothing*/
 #define FREE_DTOA_LOCK(n)	/*nothing*/
-#endif
 #else
 #define MULTIPLE_THREADS
 extern pthread_mutex_t __gdtoa_locks[2];

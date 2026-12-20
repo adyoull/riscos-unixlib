@@ -30,15 +30,16 @@ THIS SOFTWARE.
  * with " at " changed at "@" and " dot " changed to ".").	*/
 
 #include "gdtoaimp.h"
+#include <pthread.h>	/* (P140) __pthread_disable_ints */
 
- static Bigint *freelist[Kmax+1];
-#ifndef Omit_Private_Memory
-#ifndef PRIVATE_MEM
-#define PRIVATE_MEM 2304
-#endif
-#define PRIVATE_mem ((PRIVATE_MEM+sizeof(double)-1)/sizeof(double))
-static double private_mem[PRIVATE_mem], *pmem_next = private_mem;
-#endif
+ /* 2026 (P140): every Bigint comes from malloc and goes back to free.  The
+    original kept freed ones on a static free list (and handed out the first
+    2304 bytes from a static pool), shared by every thread with no lock:
+    UnixLib built without MULTIPLE_THREADS.  printf's conversions were
+    covered by UnixLib's lock, but strtod, atof and strtold take none, so
+    two threads converting at once (on core 0 under preemption, or on two
+    cores with MWC) could hand out the same Bigint.  malloc's per-thread
+    caches make this about as quick, with no shared state here.  */
 
  Bigint *
 Balloc
@@ -50,34 +51,13 @@ Balloc
 {
 	int x;
 	Bigint *rv;
-#ifndef Omit_Private_Memory
-	unsigned int len;
-#endif
 
-	ACQUIRE_DTOA_LOCK(0);
-	/* The k > Kmax case does not need ACQUIRE_DTOA_LOCK(0), */
-	/* but this case seems very unlikely. */
-	if (k <= Kmax && (rv = freelist[k]) !=0) {
-		freelist[k] = rv->next;
-		}
-	else {
-		x = 1 << k;
-#ifdef Omit_Private_Memory
-		rv = (Bigint *)MALLOC(sizeof(Bigint) + (x-1)*sizeof(ULong));
-#else
-		len = (sizeof(Bigint) + (x-1)*sizeof(ULong) + sizeof(double) - 1)
-			/sizeof(double);
-		if (k <= Kmax && pmem_next - private_mem + len <= PRIVATE_mem) {
-			rv = (Bigint*)pmem_next;
-			pmem_next += len;
-			}
-		else
-			rv = (Bigint*)MALLOC(len*sizeof(double));
-#endif
-		rv->k = k;
-		rv->maxwds = x;
-		}
-	FREE_DTOA_LOCK(0);
+	x = 1 << k;
+	rv = (Bigint *)MALLOC(sizeof(Bigint) + (x-1)*sizeof(ULong));
+	if (rv == NULL)
+		abort();	/* (P140) no memory: as the original's larger ones did, but at once */
+	rv->k = k;
+	rv->maxwds = x;
 	rv->sign = rv->wds = 0;
 	return rv;
 	}
@@ -90,16 +70,8 @@ Bfree
 	(Bigint *v)
 #endif
 {
-	if (v) {
-		if (v->k > Kmax)
-			free((void*)v);
-		else {
-			ACQUIRE_DTOA_LOCK(0);
-			v->next = freelist[v->k];
-			freelist[v->k] = v;
-			FREE_DTOA_LOCK(0);
-			}
-		}
+	if (v)
+		free((void*)v);
 	}
 
  int
@@ -386,19 +358,19 @@ pow5mult
 
 	if (!(k >>= 2))
 		return b;
-	if ((p5 = p5s) == 0) {
-		/* first time */
-#ifdef MULTIPLE_THREADS
-		ACQUIRE_DTOA_LOCK(1);
+	/* (P140) The powers of 5 are built once and kept for good, shared by
+	   every thread: built under UnixLib's hold, published with a
+	   release store and read with an acquire load, so another thread
+	   (another core, with MWC) never sees a pointer before what it points
+	   to.  */
+	if ((p5 = __atomic_load_n(&p5s, __ATOMIC_ACQUIRE)) == 0) {
+		__pthread_disable_ints();
 		if (!(p5 = p5s)) {
-			p5 = p5s = i2b(625);
+			p5 = i2b(625);
 			p5->next = 0;
+			__atomic_store_n(&p5s, p5, __ATOMIC_RELEASE);
 			}
-		FREE_DTOA_LOCK(1);
-#else
-		p5 = p5s = i2b(625);
-		p5->next = 0;
-#endif
+		__pthread_enable_ints();
 		}
 	for(;;) {
 		if (k & 1) {
@@ -408,18 +380,14 @@ pow5mult
 			}
 		if (!(k >>= 1))
 			break;
-		if ((p51 = p5->next) == 0) {
-#ifdef MULTIPLE_THREADS
-			ACQUIRE_DTOA_LOCK(1);
+		if ((p51 = __atomic_load_n(&p5->next, __ATOMIC_ACQUIRE)) == 0) {
+			__pthread_disable_ints();
 			if (!(p51 = p5->next)) {
-				p51 = p5->next = mult(p5,p5);
+				p51 = mult(p5,p5);
 				p51->next = 0;
+				__atomic_store_n(&p5->next, p51, __ATOMIC_RELEASE);
 				}
-			FREE_DTOA_LOCK(1);
-#else
-			p51 = p5->next = mult(p5,p5);
-			p51->next = 0;
-#endif
+			__pthread_enable_ints();
 			}
 		p5 = p51;
 		}

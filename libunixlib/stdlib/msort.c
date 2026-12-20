@@ -183,12 +183,68 @@ msort_with_tmp (const struct msort_param *p, void *b, size_t n)
 }
 
 
+/* 2026 (P141): sort in place, with no memory: a heap sort, for when the
+   temporary array can't be had (glibc's _quicksort, which this file
+   would use, isn't in UnixLib).  Not stable, as qsort needn't be.  */
+static void
+heap_swap (char *a, char *b, size_t s)
+{
+  while (s-- > 0)
+    {
+      char t = *a;
+      *a++ = *b;
+      *b++ = t;
+    }
+}
+
+static void
+heap_sift (char *b, size_t root, size_t n, size_t s,
+	   __compar_d_fn_t cmp, void *arg)
+{
+  for (;;)
+    {
+      size_t child = 2 * root + 1;
+      if (child >= n)
+	return;
+      if (child + 1 < n && cmp (b + child * s, b + (child + 1) * s, arg) < 0)
+	child++;
+      if (cmp (b + root * s, b + child * s, arg) >= 0)
+	return;
+      heap_swap (b + root * s, b + child * s, s);
+      root = child;
+    }
+}
+
+static void
+heap_sort (char *b, size_t n, size_t s, __compar_d_fn_t cmp, void *arg)
+{
+  if (n < 2 || s == 0)
+    return;
+  for (size_t i = n / 2; i-- > 0;)
+    heap_sift (b, i, n, s, cmp, arg);
+  for (size_t end = n - 1; end > 0; end--)
+    {
+      heap_swap (b, b + end * s, s);
+      heap_sift (b, 0, end, s, cmp, arg);
+    }
+}
+
 void
 qsort_r (void *b, size_t n, size_t s, __compar_d_fn_t cmp, void *arg)
 {
   size_t size = n * s;
   char *tmp = NULL;
   struct msort_param p;
+
+  /* (P141) A size that doesn't fit in size_t: no temporary array.  */
+  if (s != 0
+      && (s > 32
+	  ? n > ((size_t) -1 - s) / (2 * sizeof (void *))
+	  : n > (size_t) -1 / s))
+    {
+      heap_sort (b, n, s, cmp, arg);
+      return;
+    }
 
   /* For large object sizes use indirect sorting.  */
   if (s > 32)
@@ -239,20 +295,17 @@ qsort_r (void *b, size_t n, size_t s, __compar_d_fn_t cmp, void *arg)
 #endif
 
       /* It's somewhat large, so malloc it.  */
-#if 0
-      int save = errno;
-#endif
+      int save = errno;		/* (P141) qsort sets no errno */
       tmp = malloc (size);
-#if 0
       __set_errno (save);
+      /* (P141) It used to go on with p.t NULL, and write through it.  */
       if (tmp == NULL)
 	{
 	  /* Couldn't get space, so use the slower algorithm
 	     that doesn't need a temporary array.  */
-	  _quicksort (b, n, s, cmp, arg);
+	  heap_sort (b, n, s, cmp, arg);
 	  return;
 	}
-#endif
       p.t = tmp;
     }
 
