@@ -104,6 +104,7 @@ __pthread_new_node (pthread_t node)
   node->suspended = 0;
   node->own_stack = 0;		/* (P100) */
   node->own_stack_guard = 0;
+  node->stack_lo = node->stack_hi = 0;	/* (P136) */
   node->fork_gone = 0;
   node->joined = NULL;
   node->ret = NULL;

@@ -194,6 +194,13 @@ struct __pthread_thread
      its start (perhaps 0).  At the end.  */
   int own_stack;
   size_t own_stack_guard;
+
+  /* 2026 (P136): the bounds of this thread's own ARMEABISupport stack
+     ('stack'), asked for once, the first time unix/dev.c needs them
+     (touch_stack_pages), so a read into a buffer on the thread's own
+     stack makes no ARMEABISupport_StackOp call: on another core each is
+     a round trip to core 0.  0, 0 until then.  At the end.  */
+  unsigned int stack_lo, stack_hi;
 };
 
 extern pthread_t __pthread_running_thread; /* Currently running thread */

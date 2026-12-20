@@ -610,6 +610,45 @@ touch_stack_pages (const void *data, size_t nbyte)
 	    || __pmp_mmap_holds (lo, nbyte)))
       return;
   }
+  /* (P136) The calling thread's own stack, which is where most stack
+     buffers are: no StackOp either.  A stack from ARMEABISupport_MMapOp
+     (a thread for another core, P16) was mapped whole when it was made,
+     so it needs no touching at all.  An ARMEABISupport stack's bounds
+     never change while the thread lives, so they're asked for once and
+     kept in the thread's node.  A buffer in any other stack (another
+     thread's), or only partly in this one, is asked about as before.  */
+  {
+    pthread_t self = __ul_self ();
+    unsigned a = (unsigned) lo, e = a + nbyte;
+    if (self != NULL && e > a)
+      {
+	if (self->mmap_stack != NULL
+	    && a >= (unsigned) self->mmap_stack
+	    && e <= (unsigned) self->mmap_stack + self->mmap_len)
+	  return;
+	if (self->stack != NULL)
+	  {
+	    if (self->stack_hi == 0)
+	      {
+		/* 1, 1 if it can't be had: matches nothing, and isn't
+		   asked for again (review).  */
+		if (_swix (ARMEABISupport_StackOp, _INR(0,1)|_OUTR(1,2),
+			   ARMEABISUPPORT_STACKOP_GET_BOUNDS, self->stack,
+			   &base, &top) != NULL
+		    || base >= top)
+		  base = top = 1;
+		self->stack_lo = base;
+		self->stack_hi = top;
+	      }
+	    if (a >= self->stack_lo && e <= self->stack_hi)
+	      {
+		base = self->stack_lo;
+		top = self->stack_hi;
+		goto touch;
+	      }
+	  }
+      }
+  }
 #endif
   if (_swix (ARMEABISupport_StackOp, _INR(0,1)|_OUT(1),
 	     ARMEABISUPPORT_STACKOP_GET_STACK, lo, &stack) != NULL
@@ -617,6 +656,9 @@ touch_stack_pages (const void *data, size_t nbyte)
       || _swix (ARMEABISupport_StackOp, _INR(0,1)|_OUTR(1,2),
 		ARMEABISUPPORT_STACKOP_GET_BOUNDS, stack, &base, &top) != NULL)
     return;
+#if !defined(__TARGET_SCL__)
+touch:
+#endif
   if (lo < (const char *) base)
     lo = (const char *) base;
   if (hi > (const char *) top)
