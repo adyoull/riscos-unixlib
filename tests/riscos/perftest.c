@@ -683,13 +683,10 @@ held_thread (void *arg)
 static void
 test_held (void)
 {
-  /* Only with MWC: on core 0 a condition wait with the hold taken is a
-     fatal error, as it should be.  */
-  if (sysconf (_SC_NPROCESSORS_ONLN) < 2)
-    {
-      printf ("  held: no other cores (MWC not loaded): skipped\n");
-      return;
-    }
+  /* Only on another core: held_thread checks (on core 0 a condition
+     wait with the hold taken is a fatal error, as it should be).  */
+  sem_t hs;
+  sem_init (&hs, 0, 0);
   for (int which = 0; which < 2; which++)
     {
       pthread_attr_t at;
@@ -716,8 +713,8 @@ test_held (void)
       /* Something that needs UnixLib's lock: a key set, and (for the
 	 condition) the signal itself.  */
       double t0 = now_ms ();
-      void *p = malloc (100000);	/* takes the lock on a miss */
-      free (p);
+      sem_post (&hs);			/* takes UnixLib's lock */
+      sem_trywait (&hs);
       if (which == 1)
 	{
 	  pthread_mutex_lock (&hm);
