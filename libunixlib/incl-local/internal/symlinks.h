@@ -28,6 +28,7 @@ __resolve_symlinks (const char *filename_in, char *filename_out,
 struct __ul_catinfo
 {
   int valid;
+  int load_ok;			/* LOAD is known (a typed file) */
   unsigned int objtype, load, exec, length, attr;
 };
 

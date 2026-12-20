@@ -56,8 +56,9 @@ get_attrs (const char *ux_file, char *buffer, size_t buf_len,
       strcpy (buffer, target);
       free (target);
     }
-  /* (P145) The symlink check's OS_File 23 has read it already.  */
-  if (ci.valid)
+  /* (P145) The symlink check's OS_File 23 has read it already (but
+     the load address only for a typed file: symlinks.c).  */
+  if (ci.valid && ci.load_ok)
     {
       objtype_cp = ci.objtype == 3
 		   ? (__get_feature_imagefs_is_file () ? 1 : 2) : ci.objtype;

@@ -40,13 +40,22 @@ read_link_file_info (const char *filename, int *filetype, int *type,
   *type = regs.r[0];
   if (info)
     {
-      /* (P145) OS_File 23 gives what OS_File 17 would: r0 object type,
-	 r2 load, r3 exec, r4 length, r5 attributes.  */
+      /* (P145) OS_File 23 gives most of what OS_File 17 would: r0
+	 object type, r3 exec, r4 length, r5 attributes, and r6 the file
+	 type.  Not r2 as the load address: for a typed file it holds only
+	 the low byte (the date's top byte), the type being in r6 (Pi 4,
+	 20 Dec: r2 &5D where OS_File 17 gave &FFFFFB5D).  So the load
+	 address is made up for a typed file (r6 a 12-bit type) and isn't
+	 known otherwise (load_ok 0: untyped, directories, applications).  */
       info->objtype = regs.r[0];
-      info->load = regs.r[2];
       info->exec = regs.r[3];
       info->length = regs.r[4];
       info->attr = regs.r[5];
+      info->load_ok = (unsigned) regs.r[6] <= 0xFFF;
+      info->load = info->load_ok
+		   ? 0xFFF00000u | ((unsigned) regs.r[6] << 8)
+		     | ((unsigned) regs.r[2] & 0xFF)
+		   : 0;
     }
 
   return 0;
