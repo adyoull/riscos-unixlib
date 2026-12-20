@@ -62,8 +62,8 @@ __get_file_ino (const char *directory, const char *filename)
 	  *dst++ = '.';
 
 	  /* Convert Unix filename to RISC OS filename and append.  */
-	  int filetype;
-	  if (! __riscosify_std (filename, 0, dst, name_end - dst, &filetype))
+	  /* (P147) No file type wanted: none is looked up (MimeMap).  */
+	  if (! __riscosify_std (filename, 0, dst, name_end - dst, NULL))
 	    return (__ino_t) -1;
 	}
     }

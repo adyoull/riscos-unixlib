@@ -313,18 +313,26 @@ fs_past_end_settle (int handle, int reading, const _kernel_oserror **err)
 void *
 __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 {
-  int sftype, fflag = file_desc->fflag;
+  int sftype = __RISCOSIFY_FILETYPE_NOTFOUND, fflag = file_desc->fflag;
   char file[MAXPATHLEN + 2];	/* Want two chars for ".^" below.  */
+  /* (P144) The suffix directory only when creating: a write-mode open of
+     a missing "foo.c" without O_CREAT made an empty "c" directory, then
+     failed with ENOENT.  (P147) The file type (MimeMap_Translate) only
+     when creating too: it's only used for a new file.  */
   char *end_of_filename = __riscosify_std (ux_filename,
-					   fflag & (O_CREAT | O_WRONLY | O_RDWR),
-					   file, sizeof (file) - 2, &sftype);
+					   fflag & O_CREAT,
+					   file, sizeof (file) - 2,
+					   (fflag & O_CREAT) ? &sftype : NULL);
   if (end_of_filename == NULL)
     return (void *) __set_errno (ENAMETOOLONG);
 
   const char *ro_filename;
+  const _kernel_oserror *err;
+  int objtype, attr;
 #if __UNIXLIB_SYMLINKS
   char target[MAXPATHLEN + 2];
-  if (__resolve_symlinks (file, target, MAXPATHLEN, 0) != 0)
+  struct __ul_catinfo ci;
+  if (__resolve_symlinks_info (file, target, MAXPATHLEN, 0, &ci) != 0)
     return (void *) -1;
 
   ro_filename = target;
@@ -333,8 +341,16 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 #endif
 
   /* Get file vital statistics.  */
-  const _kernel_oserror *err;
-  int objtype, attr;
+#if __UNIXLIB_SYMLINKS
+  /* (P145) The symlink check's OS_File 23 has read them already.  */
+  if (ci.valid)
+    {
+      objtype = ci.objtype == 3
+		? (__get_feature_imagefs_is_file () ? 1 : 2) : (int) ci.objtype;
+      attr = ci.attr;
+    }
+  else
+#endif
   if ((err = SWI_OS_File_ReadCatInfo (ro_filename, &objtype, NULL, NULL,
 				      NULL, &attr)) != NULL)
     return (void *) __ul_seterr (err, EOPSYS);
@@ -712,6 +728,7 @@ __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
 	  /* (Opened here with OPENIN; a handle from the OS, such as a
 	     redirection's, may be open for writing whatever the fd says.)  */
 	  int rdonly = (file_desc->fflag & O_ACCMODE) == O_RDONLY
+		       && !(file_desc->fflag & O_TRUNC)	/* (P151) OPENOUT */
 		       && !(file_desc->dflag & FILE_HANDLE_FROM_OS);
 	  __off_t extent;
 	  if (!rdonly)
@@ -791,7 +808,24 @@ __fspread (struct __unixlib_fd *file_desc, void *data, size_t nbyte,
 #endif
   __pthread_disable_ints ();
   /* (P117) The position: a remembered one costs no SWI.  */
-  if ((err = fs_get_ptr (handle, &ptr)) == NULL
+  err = fs_get_ptr (handle, &ptr);
+  /* (P151) A handle opened here read-only can't be extended by reading
+     past its end, so read straight away, as read () does (P122): one SWI,
+     not two.  An error (a position past the end, say) is left to the
+     usual way below, which tells the end of the file from a real error.  */
+  if (err == NULL && nbyte > 0
+      && (file_desc->fflag & O_ACCMODE) == O_RDONLY
+      /* (review) O_RDONLY|O_TRUNC is opened with OPENOUT (__fsopen): a
+	 read past its end would extend it.  */
+      && !(file_desc->fflag & O_TRUNC)
+      && !(file_desc->dflag & FILE_HANDLE_FROM_OS)
+      && _swix (OS_GBPB, _INR (0, 4) | _OUT (3), 3, handle, data,
+		(unsigned) nbyte, (unsigned) off, &left) == NULL)
+    {
+      done = (ssize_t) (nbyte - left);
+      err = fs_keep_ptr (handle, ptr);
+    }
+  else if (err == NULL
       && (err = SWI_OS_Args_GetExtent (handle, &extent)) == NULL
       && off < (unsigned long) extent)
     {
@@ -925,6 +959,14 @@ __fslseek64 (struct __unixlib_fd *file_desc, __off64_t lpos, int whence)
 int
 __fsstat (const char *ux_filename, struct stat *buf)
 {
+  return __fsstat_ino (ux_filename, buf, 1);
+}
+
+/* (P146) WANT_INO 0: st_ino is left 0, which saves a canonicalise
+   (FSControl 37) and more; for access (), which doesn't use it.  */
+int
+__fsstat_ino (const char *ux_filename, struct stat *buf, int want_ino)
+{
   if (buf == NULL)
     return __set_errno (EINVAL);
 
@@ -956,14 +998,19 @@ __fsstat (const char *ux_filename, struct stat *buf)
 
   if (rtrn_get_attrs)
     {
+      /* (P146) Suffix swapping only changes a name whose leaf has a '.':
+	 for any other the second try would ask about the same object.  */
+      const char *leaf = strrchr (ux_filename, '/');
+      leaf = leaf ? leaf + 1 : ux_filename;
       if (dir_suffix_check == 0
+	  || strchr (leaf, '.') == NULL
 	  || __object_get_attrs (ux_filename, filename, sizeof (filename),
 				 &objtype, NULL, &load, &exec, &length,
 				 &attr))
 	return -1;
     }
 
-  buf->st_ino = __get_file_ino (NULL, filename);
+  buf->st_ino = want_ino ? __get_file_ino (NULL, filename) : 0;
 
   return __stat (objtype, load, exec, length, attr, buf);
 }

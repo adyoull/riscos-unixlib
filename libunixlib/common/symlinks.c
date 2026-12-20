@@ -21,7 +21,8 @@
 #if __UNIXLIB_SYMLINKS
 
 static int
-read_link_file_info (const char *filename, int *filetype, int *type)
+read_link_file_info (const char *filename, int *filetype, int *type,
+		     struct __ul_catinfo *info)
 {
   _kernel_swi_regs regs;
 
@@ -37,14 +38,38 @@ read_link_file_info (const char *filename, int *filetype, int *type)
 
   *filetype = regs.r[6];
   *type = regs.r[0];
+  if (info)
+    {
+      /* (P145) OS_File 23 gives what OS_File 17 would: r0 object type,
+	 r2 load, r3 exec, r4 length, r5 attributes.  */
+      info->objtype = regs.r[0];
+      info->load = regs.r[2];
+      info->exec = regs.r[3];
+      info->length = regs.r[4];
+      info->attr = regs.r[5];
+    }
 
   return 0;
 }
 
-/* Filenames passed and the symlinks itself are always RISC OS filenames.  */
 int
 __resolve_symlinks (const char *filename_in, char *filename_out,
 		    size_t fn_out_size, int one_step_only)
+{
+  return __resolve_symlinks_info (filename_in, filename_out, fn_out_size,
+				  one_step_only, NULL);
+}
+
+/* Filenames passed and the symlinks itself are always RISC OS filenames.
+   2026 (P145): with INFO, a return of 0 also gives the catalogue
+   information of FILENAME_OUT (which the last OS_File 23 read), with
+   INFO->valid set, so the caller needn't ask the filing system again
+   (OS_File 17).  INFO->valid is 0 when it doesn't (ONE_STEP_ONLY after a
+   link was followed).  */
+int
+__resolve_symlinks_info (const char *filename_in, char *filename_out,
+			 size_t fn_out_size, int one_step_only,
+			 struct __ul_catinfo *info)
 {
   static char *buffer = NULL; /* We're reusing our buffer.  */
   static size_t bufsize = 0;
@@ -54,16 +79,22 @@ __resolve_symlinks (const char *filename_in, char *filename_out,
 
   strcpy (filename_out, filename_in);
 
+  if (info)
+    info->valid = 0;
   unsigned fd = 0;
   int link_count = 0;
   while (1)
     {
       int type, filetype;
-      if (read_link_file_info (filename_out, &filetype, &type) != 0)
+      if (read_link_file_info (filename_out, &filetype, &type, info) != 0)
         break;
 
       if (!type || filetype != SYMLINK_FILETYPE)
-	return 0;
+	{
+	  if (info)
+	    info->valid = 1;
+	  return 0;
+	}
 
       if (link_count >= SYMLINK_MAX_LINKS)
 	{

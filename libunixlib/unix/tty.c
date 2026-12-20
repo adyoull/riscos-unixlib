@@ -784,8 +784,26 @@ __ttywrite (struct __unixlib_fd *file_desc, const void *buf, int nbyte)
 	__ttycr (tty, oflag);
       else
 	{
+	  /* 2026 (P150): a run of ordinary characters to the console goes
+	     out with one OS_WriteN, not an OS_WriteC each: an 80-character
+	     line was 80 SWIs (on another core under MWC, 80 round trips to
+	     core 0).  OS_WriteN goes through WrchV a character at a time
+	     just the same.  The cursor position is kept per character.  */
+	  int start = i - 1;
 	  __ttyx (tty, 1);
-	  out(c);
+	  while (i < nbyte)
+	    {
+	      int d = s[i];	/* (as c above) */
+	      if (d == cc[VERASE] || d == '\t' || d == '\n' || d == '\r')
+		break;
+	      __ttyx (tty, 1);
+	      i++;
+	    }
+	  if (out == __os_vdu && i - start > 1)
+	    (void) _swix (OS_WriteN, _INR (0, 1), s + start, i - start);
+	  else
+	    for (int k = start; k < i; k++)
+	      out (s[k]);
 	}
     }
 

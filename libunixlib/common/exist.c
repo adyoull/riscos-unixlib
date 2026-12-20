@@ -19,8 +19,8 @@ int
 __object_exists_ux (const char *ux_obj)
 {
   char obj[_POSIX_PATH_MAX];
-  int objtype;
-  if (!__riscosify_std (ux_obj, 0, obj, sizeof (obj), &objtype))
+  /* (P147) No file type wanted: none is looked up (MimeMap_Translate).  */
+  if (!__riscosify_std (ux_obj, 0, obj, sizeof (obj), NULL))
     return 0;
 
 #if __UNIXLIB_SYMLINKS

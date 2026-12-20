@@ -30,7 +30,10 @@
    performance is severly reduced. A 1K buffer is sufficient until
    long filenames. It should at least to be big enough to contain
    1 OS_GBPB 10 record otherwise we loop forever !  */
-#define CACHE_SIZE 1024
+/* 2026 (P148): 8 KB (was 1 KB): one OS_GBPB 10 per ~250 entries rather
+   than ~32.  Each call on FileCore costs more the further into a big
+   directory it starts.  Malloc'd per open DIR.  */
+#define CACHE_SIZE 8192
 
 /* It is a common mistake to assume that the offsets returned from
    OS_GBPB is monotonic increasing with unity steps from the start

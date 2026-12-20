@@ -84,6 +84,9 @@ extern __off_t __fslseek (struct __unixlib_fd *__fd, __off_t __lpos, int __whenc
 extern __off64_t __fslseek64 (struct __unixlib_fd *__fd, __off64_t __lpos,
 			      int __whence);
 extern int __fsstat (const char *__filename, struct stat *__buf);
+/* 2026 (P146): WANT_INO 0 leaves st_ino 0 (for access).  */
+extern int __fsstat_ino (const char *__filename, struct stat *__buf,
+			int __want_ino);
 extern int __fsfstat (int __fd, struct stat *__buf);
 extern int __fslstat (const char *__filename, struct stat *__buf);
 /* 2026: positions past the end of a file (unix/dev.c).  */

@@ -37,14 +37,18 @@ get_attrs (const char *ux_file, char *buffer, size_t buf_len,
 		    buffer, buf_len, &sftype))
     return __set_errno (ENAMETOOLONG);
 
+  unsigned objtype_cp, loadaddr_cp;
+  const _kernel_oserror *err;
 #if __UNIXLIB_SYMLINKS
+  struct __ul_catinfo ci;
+  ci.valid = 0;
   if (follow_symlink)
     {
       char *target;
       if ((target = malloc (buf_len)) == NULL)
 	return -1;
 
-      if (__resolve_symlinks (buffer, target, buf_len, 0) != 0)
+      if (__resolve_symlinks_info (buffer, target, buf_len, 0, &ci) != 0)
 	{
 	  free (target);
 	  return -1;
@@ -52,10 +56,22 @@ get_attrs (const char *ux_file, char *buffer, size_t buf_len,
       strcpy (buffer, target);
       free (target);
     }
+  /* (P145) The symlink check's OS_File 23 has read it already.  */
+  if (ci.valid)
+    {
+      objtype_cp = ci.objtype == 3
+		   ? (__get_feature_imagefs_is_file () ? 1 : 2) : ci.objtype;
+      loadaddr_cp = ci.load;
+      if (execaddr)
+	*execaddr = ci.exec;
+      if (length)
+	*length = ci.length;
+      if (attr)
+	*attr = ci.attr;
+    }
+  else
 #endif
   /* Get catalogue information.  */
-  unsigned objtype_cp, loadaddr_cp;
-  const _kernel_oserror *err;
   if ((err = SWI_OS_File_ReadCatInfo (buffer, &objtype_cp, &loadaddr_cp,
 				      execaddr, length, attr)) != NULL)
     return __ul_seterr (err, EIO);
@@ -116,8 +132,8 @@ __object_set_attrs (const char *ux_file, char *buffer, size_t buf_len,
   if (ux_file == NULL)
     return __set_errno (EINVAL);
 
-  int sftype;
-  if (!__riscosify_std (ux_file, 0, buffer, buf_len, &sftype))
+  /* (P147) No file type wanted: none is looked up (MimeMap_Translate).  */
+  if (!__riscosify_std (ux_file, 0, buffer, buf_len, NULL))
     return __set_errno (ENAMETOOLONG);
 
 #if __UNIXLIB_SYMLINKS
