@@ -16,6 +16,15 @@
 	   TaskWindow).  Each must last at least what was asked and not
 	   more than 30 ms over (60 ms for sleep (1)).
 
+   alloc   (5.0.3.15-rc2) 1 MB malloc + free and calloc + free, 200 each,
+	   timed; calloc's memory is checked zero (P152); aligned_alloc and
+	   posix_memalign (P142); qsort_r of 300,000 ints (P141).
+   numeric (rc2) strtod and printf ("%.17g") round trips of 20,000
+	   values on four threads at once, two asked for other cores (P140);
+	   sqrt and hypot results (P154).
+   sem     (rc2) 100,000 sem_post with nobody waiting, and sem_trywait,
+	   timed (P153); a ping-pong between two threads.
+
    Every check prints PASS or FAIL; the last line is "PerfTest: PASS" or
    "PerfTest: FAIL".  */
 
@@ -28,6 +37,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <math.h>
+#include <semaphore.h>
 #include <kernel.h>
 #include <swis.h>
 
@@ -395,6 +406,230 @@ test_sleep (void)
   pthread_join (p, NULL);
 }
 
+
+/* ---- rc2: alloc (P141, P142, P152) ---- */
+
+static int
+cmp_int (const void *a, const void *b, void *arg)
+{
+  (void) arg;
+  int x = *(const int *) a, y = *(const int *) b;
+  return (x > y) - (x < y);
+}
+
+static void
+test_alloc (void)
+{
+  double t0 = now_ms ();
+  int bad = 0;
+  for (int i = 0; i < 200; i++)
+    {
+      char *p = malloc (1024 * 1024);
+      if (!p)
+	bad++;
+      else
+	{
+	  p[0] = p[1024 * 1024 - 1] = (char) i;
+	  free (p);
+	}
+    }
+  printf ("  200 x malloc (1 MB) + free: %.1f ms\n", now_ms () - t0);
+  t0 = now_ms ();
+  for (int i = 0; i < 200; i++)
+    {
+      unsigned char *p = calloc (1024 * 1024, 1);
+      if (!p)
+	{
+	  bad++;
+	  continue;
+	}
+      for (int j = 0; j < 1024 * 1024; j += 509)
+	if (p[j])
+	  {
+	    bad++;
+	    break;
+	  }
+      memset (p, 0xA5, 1024 * 1024);	/* dirty it for the next round */
+      free (p);
+    }
+  printf ("  200 x calloc (1 MB) + check + free: %.1f ms\n", now_ms () - t0);
+  check (bad == 0, "alloc: 1 MB blocks; calloc's always zero");
+
+  /* realloc growing and moving keeps the contents */
+  bad = 0;
+  unsigned char *r = malloc (100 * 1024);
+  for (int j = 0; j < 100 * 1024; j++)
+    r[j] = (unsigned char) (j * 7);
+  void *block = malloc (64 * 1024);	/* something after it, perhaps */
+  r = realloc (r, 3 * 1024 * 1024);
+  if (!r)
+    bad++;
+  else
+    for (int j = 0; j < 100 * 1024; j++)
+      if (r[j] != (unsigned char) (j * 7))
+	{
+	  bad++;
+	  break;
+	}
+  free (block);
+  free (r);
+  check (bad == 0, "alloc: realloc 100 KB -> 3 MB keeps the contents");
+
+  void *a = aligned_alloc (64, 1000), *b = aligned_alloc (8, 24);
+  void *c = NULL;
+  int pm = posix_memalign (&c, 4096, 5000);
+  errno = 0;
+  void *d = aligned_alloc (24, 100);
+  check (a && ((unsigned) a & 63) == 0 && b && ((unsigned) b & 7) == 0
+	 && pm == 0 && c && ((unsigned) c & 4095) == 0
+	 && d == NULL && errno == EINVAL,
+	 "alloc: aligned_alloc (64, 8, bad 24), posix_memalign (4096)");
+  free (a);
+  free (b);
+  free (c);
+
+  int n = 300000;
+  int *v = malloc (n * sizeof (int));
+  unsigned seed = 1;
+  for (int i = 0; i < n; i++)
+    {
+      seed = seed * 1103515245u + 12345u;
+      v[i] = (int) (seed >> 1);
+    }
+  t0 = now_ms ();
+  errno = 0;
+  qsort_r (v, n, sizeof (int), cmp_int, NULL);
+  int sorted = errno == 0;
+  for (int i = 1; i < n; i++)
+    if (v[i - 1] > v[i])
+      sorted = 0;
+  printf ("  qsort_r of %d ints: %.1f ms\n", n, now_ms () - t0);
+  check (sorted, "alloc: qsort_r sorts, errno unchanged");
+  free (v);
+}
+
+/* ---- rc2: numeric (P140, P154) ---- */
+
+static void *
+numeric_thread (void *arg)
+{
+  unsigned seed = (unsigned) (size_t) arg;
+  int bad = 0;
+  char buf[64];
+  for (int i = 0; i < 20000; i++)
+    {
+      seed = seed * 1103515245u + 12345u;
+      unsigned seed2 = seed * 69069u + 1u;
+      union { double d; unsigned long long u; } x;
+      x.u = ((unsigned long long) seed << 32) | seed2;
+      if (isnan (x.d) || isinf (x.d))
+	continue;
+      snprintf (buf, sizeof buf, "%.17g", x.d);
+      double y = strtod (buf, NULL);
+      if (memcmp (&y, &x.d, sizeof y) != 0)
+	bad++;
+    }
+  return (void *) (size_t) bad;
+}
+
+static void
+test_numeric (void)
+{
+  pthread_t t[4];
+  pthread_attr_t at[4];
+  double t0 = now_ms ();
+  int bad = 0;
+  for (int i = 0; i < 4; i++)
+    {
+      pthread_attr_init (&at[i]);
+      pthread_attr_setmwc_np (&at[i], i >= 2);
+      if (pthread_create (&t[i], &at[i], numeric_thread,
+			  (void *) (size_t) (i * 7919 + 1)) != 0)
+	bad++;
+    }
+  for (int i = 0; i < 4; i++)
+    {
+      void *r;
+      pthread_join (t[i], &r);
+      bad += (int) (size_t) r;
+    }
+  printf ("  4 threads x 20000 printf/strtod round trips: %.1f ms\n",
+	  now_ms () - t0);
+  check (bad == 0, "numeric: %.17g and strtod round trip on 4 threads");
+
+  volatile double two = 2.0, m1 = -1.0, big = 1e300;
+  double s2 = sqrt (two);
+  union { double d; unsigned long long u; } u = { s2 };
+  check (u.u == 0x3FF6A09E667F3BCDull && hypot (3.0, 4.0) == 5.0
+	 && hypot (big, big) > 1e300 && isnan (sqrt (m1))
+	 && sqrtf (2.0f) == 1.41421354f,
+	 "numeric: sqrt, sqrtf, hypot");
+}
+
+/* ---- rc2: semaphores (P153) ---- */
+
+static sem_t ping, pong;
+
+static void *
+pong_thread (void *arg)
+{
+  (void) arg;
+  for (int i = 0; i < 2000; i++)
+    {
+      sem_wait (&ping);
+      sem_post (&pong);
+    }
+  return NULL;
+}
+
+static void
+test_sem (void)
+{
+  sem_t s;
+  sem_init (&s, 0, 0);
+  pthread_t p;
+  pthread_create (&p, NULL, park_thread, NULL);	/* threads running */
+  double t0 = now_ms ();
+  for (int i = 0; i < 100000; i++)
+    sem_post (&s);
+  double t1 = now_ms ();
+  int got = 0;
+  while (sem_trywait (&s) == 0)
+    got++;
+  double t2 = now_ms ();
+  printf ("  100000 sem_post (nobody waiting): %.1f ms; trywait x %d: %.1f ms\n",
+	  t1 - t0, got, t2 - t1);
+  check (got == 100000 && sem_trywait (&s) == -1 && errno == EAGAIN,
+	 "sem: posts and trywaits balance");
+  pthread_mutex_lock (&park_m);
+  park_done = 1;
+  pthread_cond_broadcast (&park_c);
+  pthread_mutex_unlock (&park_m);
+  pthread_join (p, NULL);
+  park_done = 0;
+
+  for (int mwc = 0; mwc < 2; mwc++)
+    {
+      sem_init (&ping, 0, 0);
+      sem_init (&pong, 0, 0);
+      pthread_attr_t at;
+      pthread_attr_init (&at);
+      pthread_attr_setmwc_np (&at, mwc);
+      t0 = now_ms ();
+      pthread_create (&p, &at, pong_thread, NULL);
+      for (int i = 0; i < 2000; i++)
+	{
+	  sem_post (&ping);
+	  sem_wait (&pong);
+	}
+      pthread_join (p, NULL);
+      printf ("  2000 ping-pongs with a %s thread: %.1f ms\n",
+	      mwc ? "MWC-asked" : "core-0", now_ms () - t0);
+    }
+  check (1, "sem: ping-pong finished");
+  sem_destroy (&s);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -408,6 +643,12 @@ main (int argc, char **argv)
     test_read ();
   if (all || strcmp (what, "sleep") == 0)
     test_sleep ();
+  if (all || strcmp (what, "alloc") == 0)
+    test_alloc ();
+  if (all || strcmp (what, "numeric") == 0)
+    test_numeric ();
+  if (all || strcmp (what, "sem") == 0)
+    test_sem ();
   printf ("PerfTest: %s\n", failures ? "FAIL" : "PASS");
   return failures != 0;
 }
