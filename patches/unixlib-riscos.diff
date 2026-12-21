@@ -6536,7 +6536,7 @@ index 9d432e6..0a3699e 100644
 +  return __set_errno (save_errno);
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s b/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
-index fada843..f07f405 100644
+index fada843..fdac95e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
 @@ -28,251 +28,57 @@
@@ -6964,7 +6964,7 @@ index fada843..f07f405 100644
  
  	@ Called because we are fast exiting from the context switcher
  	@ because some other context switching operation is already going on,
-@@ -439,12 +332,22 @@ __pthread_callback:
+@@ -439,12 +332,36 @@ __pthread_callback:
  	@ On entry, a3 = __ul_global
  	@	    ip = ptr to fast access RMA block
  skip_contextswitch:
@@ -6974,6 +6974,20 @@ index fada843..f07f405 100644
 + PICEQ "LDR	a1, [v1, a1]"
 +	MOV	a2, #0
 +	STR	a2, [a1, #4]
++#endif
++#if defined(__ARM_EABI__) && !defined(__SOFTFP__) && defined(__VFP_FP__)
++	@ 2026: count them (__ul_cb_stats[2], for tests).
++	LDR	a1, .L2+16		@ =__ul_cb_stats
++ PICEQ "LDR	a1, [v1, a1]"
++	LDR	a2, [a1, #8]
++	ADD	a2, a2, #1
++	STR	a2, [a1, #8]
++	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE]
++	STR	a2, [a1, #16]		@ [4] the semaphore then
++	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_CALLBACK_SEMAPHORE]
++	STR	a2, [a1, #20]		@ [5] the callback semaphore then
++	LDR	a2, [ip, #15*4]
++	STR	a2, [a1, #24]		@ [6] the pc it would have switched at
 +#endif
  	@ Indicate that this context switch did not occur
  	MOV	a1, #1
@@ -6987,16 +7001,19 @@ index fada843..f07f405 100644
  	LDR	a1, [r14, #16*4]	@ Get user PSR
  	MSR	SPSR_cxsf, a1		@ Put it into SPSR_SVC/IRQ (NOP on ARM2/3, shouldn't have any effect in 26bit mode)
  	LDMIA	r14, {r0-r14}^		@ Load USR mode regs
-@@ -455,6 +358,8 @@ skip_contextswitch:
+@@ -455,6 +372,11 @@ skip_contextswitch:
  .L2:
  	WORD	__ul_global
  	WORD	__pthread_running_thread
 +	WORD	__ul_ctx_dbg		@ 2026 (P128)
 +	WORD	__ul_ctx_check_stop
++#if defined(__ARM_EABI__) && !defined(__SOFTFP__) && defined(__VFP_FP__)
++	WORD	__ul_cb_stats		@ 2026 (.L2+16)
++#endif
  	DECLARE_FUNCTION __pthread_callback
  
  @ entry:
-@@ -506,11 +411,4 @@ __pthread_init_save_area:
+@@ -506,11 +428,4 @@ __pthread_init_save_area:
  	DECLARE_FUNCTION __pthread_init_save_area
  
  
@@ -7009,7 +7026,7 @@ index fada843..f07f405 100644
 -
  	.end
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/_ints.s b/gcc4/recipe/files/gcc/libunixlib/pthread/_ints.s
-index 5fabf36..8bf05f4 100644
+index 5fabf36..673ed88 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/_ints.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/_ints.s
 @@ -20,6 +20,16 @@
@@ -7054,17 +7071,37 @@ index 5fabf36..8bf05f4 100644
  	LDR	a2, .L1			@=__ul_global
   PICEQ "LDR	a2, [a1, a2]"
  	LDR	a2, [a2, #GBL_PTH_CALLEVERY_RMA]
-@@ -69,6 +90,9 @@ __pthread_enable_ints:
+@@ -66,9 +87,29 @@ __pthread_enable_ints:
+ #endif
+ 	SUB	a1, a1, #1
+ 	STR	a1, [a2, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE]
++#ifdef __ARM_EABI__
++	@ 2026 (P161): the outermost hold let go of.  If the ticker ticked
++	@ since the last switch, the tick's switch was skipped (the ticker
++	@ doesn't ask for a callback while held): ticker.c asks for it now.
++	TEQ	a1, #0
++	MOVNE	pc, lr
++	PIC_LOAD a3
++	LDR	a4, .L1 + 8		@ =__ul_hold_ticks
++ PICEQ "LDR	a4, [a3, a4]"
++	LDR	a4, [a4]
++	LDR	a3, [a2, #PTHREAD_CALLEVERY_RMA_TICKS]
++	TEQ	a3, a4
++	MOVEQ	pc, lr
++	B	__ul_hold_released
++#else
  	MOV	pc, lr
++#endif
  .L1:
  	WORD	__ul_global
 +#ifdef __ARM_EABI__
 +	WORD	__ul_mwc_on
++	WORD	__ul_hold_ticks		@ (P161)
 +#endif
  #if __UNIXLIB_PARANOID
  semazero:
  	.asciz	"__pthread_enable_ints called with semaphore already 0 or lower"
-@@ -92,6 +116,25 @@ __pthread_protect_unsafe:
+@@ -92,6 +133,25 @@ __pthread_protect_unsafe:
  
  	LDR	a4, .L2				@ =__ul_global
   PICEQ "LDR	a4, [a1, a4]"
@@ -7090,7 +7127,7 @@ index 5fabf36..8bf05f4 100644
  	LDR	ip, [a4, #GBL_PTH_CALLEVERY_RMA]
  #ifdef __ARM_EABI__
  	ADD	a1, ip, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE
-@@ -154,6 +197,9 @@ __pthread_protect_unsafe:
+@@ -154,6 +214,9 @@ __pthread_protect_unsafe:
  	MOV	pc, lr
  .L2:
  	WORD	__ul_global
@@ -7100,7 +7137,7 @@ index 5fabf36..8bf05f4 100644
  
  #if __UNIXLIB_PARANOID
  noframe:
-@@ -181,6 +227,30 @@ __pthread_unprotect_unsafe:
+@@ -181,6 +244,30 @@ __pthread_unprotect_unsafe:
  	BEQ	__pthread_fatal_error
  	MOV	a3, #0
  	STR	a3, [ip, #GBL_PTH_RETURN_ADDRESS]
@@ -7131,7 +7168,19 @@ index 5fabf36..8bf05f4 100644
  #endif
  
  	@ Last use of ip as __ul_global before loading it as pthread_callevery_rma pointer
-@@ -208,11 +278,15 @@ __pthread_unprotect_unsafe:
+@@ -199,7 +286,11 @@ __pthread_unprotect_unsafe:
+ 
+ 	@ Check if callback missed
+ 	CMP	a4, #0
++#ifdef __ARM_EABI__
++	BEQ	4f
++#else
+ 	MOVEQ	pc, lr	@ No callback occured while ints were disabled
++#endif
+ 
+ 	LDR	a4, [ip, #PTHREAD_CALLEVERY_RMA_CALLBACK_SEMAPHORE]
+ 	CMP	a4, #0
+@@ -208,11 +299,31 @@ __pthread_unprotect_unsafe:
  	@ A callback occured whilst ints were disabled, so yield to
  	@ avoid hogging the processor.  We need to protect a1 and a2 here
  	@ as these can contain the return data from a function.
@@ -7139,10 +7188,26 @@ index 5fabf36..8bf05f4 100644
  	STMFD	sp!, {a1, a2, lr}
  	BL	pthread_yield
  	LDMFD	sp!, {a1, a2, pc}
++#ifdef __ARM_EABI__
++	@ 2026 (P161): no callback was missed, but a tick may have been (its
++	@ switch skipped while held): as __pthread_enable_ints.  ip = block.
++4:
++	PIC_LOAD a3
++	LDR	a4, .L3 + 8		@ =__ul_hold_ticks
++ PICEQ "LDR	a4, [a3, a4]"
++	LDR	a4, [a4]
++	LDR	a3, [ip, #PTHREAD_CALLEVERY_RMA_TICKS]
++	TEQ	a3, a4
++	MOVEQ	pc, lr
++	STMFD	sp!, {a1, a2, lr}
++	BL	__ul_hold_released
++	LDMFD	sp!, {a1, a2, pc}
++#endif
  .L3:
  	WORD	__ul_global
 +#ifdef __ARM_EABI__
 +	WORD	__ul_mwc_on
++	WORD	__ul_hold_ticks		@ (P161)
 +#endif
  
  #if __UNIXLIB_PARANOID
@@ -7678,7 +7743,7 @@ index dc80526..c19fecb 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..cda58b3 100644
+index 4343190..1856ede 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -2,7 +2,13 @@
@@ -7703,7 +7768,17 @@ index 4343190..cda58b3 100644
  
  /* #define PTHREAD_DEBUG
  #define PTHREAD_DEBUG_CONTEXT
-@@ -38,12 +45,25 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -20,6 +27,9 @@
+ #include <sys/debug.h> */
+ 
+ pthread_t __pthread_thread_list = NULL; /* Linked list of all threads */
++/* 2026: context switches made (the ticker's recheck is every 64th; read
++   by __pthread_ticker_debug for tests).  */
++unsigned int __pthread_switches;
+ pthread_t __pthread_running_thread = NULL; /* Currently running thread */
+ 
+ /* De-allocates an idle node from the list.  */
+@@ -38,12 +48,25 @@ __pthread_cleanup_idle (pthread_t node)
  #endif
    node->state = STATE_UNALLOCED;
  
@@ -7729,7 +7804,7 @@ index 4343190..cda58b3 100644
        /* Free the memory if it wasn't stack allocated */
        if (!(context & 1))
          free_unlocked (gbl->malloc_state, (void *)context);
-@@ -57,10 +77,24 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -57,10 +80,24 @@ __pthread_cleanup_idle (pthread_t node)
  #if __UNIXLIB_CHUNKED_STACK
        __free_stack_chain (node->stack);
  #else
@@ -7755,7 +7830,7 @@ index 4343190..cda58b3 100644
  
    /* Free the node if it is detached.  If it is not detached, then we
       cannot do anything until another thread joins with it.  */
-@@ -74,8 +108,381 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -74,8 +111,381 @@ __pthread_cleanup_idle (pthread_t node)
  #endif
  }
  
@@ -8137,7 +8212,7 @@ index 4343190..cda58b3 100644
  void
  __pthread_context_switch (void)
  {
-@@ -89,8 +496,72 @@ __pthread_context_switch (void)
+@@ -89,8 +499,77 @@ __pthread_context_switch (void)
    __pthread_running_thread->thread_errno = errno;
  #endif
  
@@ -8178,9 +8253,14 @@ index 4343190..cda58b3 100644
 +  /* 2026: every 64 switches (about 1.3 s), check that the Wimp filters
 +     are registered for the task we are now (pthread/ticker.c).  */
 +  {
-+    static unsigned int switches;
++    extern unsigned int __pthread_switches;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++    extern unsigned int __ul_hold_ticks;
 +
-+    if ((++switches & 63) == 0)
++    /* (P161) The ticks this switch answers.  */
++    __ul_hold_ticks = __ul_global.pthread_callevery_rma->ticks;
++#endif
++    if ((++__pthread_switches & 63) == 0)
 +      __pthread_ticker_recheck ();
 +  }
 +
@@ -8210,7 +8290,7 @@ index 4343190..cda58b3 100644
    /* Loop around the list looking for a thread that is running.  */
    int iter = 0;
    do
-@@ -113,7 +584,9 @@ __pthread_context_switch (void)
+@@ -113,7 +592,9 @@ __pthread_context_switch (void)
        next = __pthread_running_thread->next;
  
        /* Free up any idle threads that are found */
@@ -8221,7 +8301,7 @@ index 4343190..cda58b3 100644
          {
            if (__pthread_thread_list->state == STATE_IDLE)
              {
-@@ -130,16 +603,34 @@ __pthread_context_switch (void)
+@@ -130,16 +611,34 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -8258,7 +8338,7 @@ index 4343190..cda58b3 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +648,9 @@ __pthread_context_switch (void)
+@@ -157,6 +656,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -8268,7 +8348,7 @@ index 4343190..cda58b3 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,13 +659,30 @@ __pthread_context_switch (void)
+@@ -165,13 +667,30 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -8300,7 +8380,7 @@ index 4343190..cda58b3 100644
    if (__pthread_running_thread->cancelpending
        && __pthread_running_thread->cancelstate == PTHREAD_CANCEL_ENABLE
        && __pthread_running_thread->canceltype == PTHREAD_CANCEL_ASYNCHRONOUS)
-@@ -180,6 +691,13 @@ __pthread_context_switch (void)
+@@ -180,6 +699,13 @@ __pthread_context_switch (void)
        __pthread_running_thread->saved_context->r[15] = (int)pthread_testcancel;
      }
  
@@ -9498,10 +9578,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..6ff3c8f
+index 0000000..a1f946c
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2646 @@
+@@ -0,0 +1,2654 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -10489,6 +10569,8 @@ index 0000000..6ff3c8f
 +   lock is taken only in user mode (in SVC mode, as in a signal's set-up,
 +   spinning would stop MWC's callbacks, so there only the semaphore is
 +   kept, as for the signal code that changes it directly).  */
++extern void __ul_hold_released_check (void);	/* (P161) ticker.c */
++
 +void
 +__ul_bkl_disable_slow (void)
 +{
@@ -10523,6 +10605,8 @@ index 0000000..6ff3c8f
 +  bkl_core0_sem_falls (sem - 1);
 +  __asm__ volatile ("" ::: "memory");
 +  *work_semaphore () = sem - 1;
++  if (sem == 1)
++    __ul_hold_released_check ();	/* (P161) */
 +}
 +
 +/* 1 if this is the outermost hold: _ints.s then diverts the caller's
@@ -10580,7 +10664,11 @@ index 0000000..6ff3c8f
 +  bkl_core0_sem_falls (sem - 1);
 +  __asm__ volatile ("" ::: "memory");
 +  *work_semaphore () = sem > 0 ? sem - 1 : 0;	/* (0 before: one level) */
-+  return sem <= 1 && __ul_global.pthread_callback_missed != 0;
++  if (sem <= 1 && __ul_global.pthread_callback_missed != 0)
++    return 1;
++  if (sem <= 1)
++    __ul_hold_released_check ();	/* (P161) */
++  return 0;
 +}
 +
 +/* Whether the calling thread is in a signal handler: never on another
@@ -13326,10 +13414,10 @@ index fba1983..daa8ab7 100644
            && __pthread_running_thread->state == STATE_RUNNING)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c b/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c
 new file mode 100644
-index 0000000..704bf07
+index 0000000..7bea04f
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c
-@@ -0,0 +1,459 @@
+@@ -0,0 +1,564 @@
 +/* Thread ticker: starting and stopping it, the Wimp filters, statistics.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -13647,14 +13735,20 @@ index 0000000..704bf07
 +   has changed, since the filters were registered, move them.  Threads
 +   started before Wimp_Initialise (an SDL timer or audio thread, say) used
 +   to leave the ticker running with no filters at all.  */
++static unsigned int rc_calls, rc_early;	/* for __pthread_ticker_debug */
++
 +void
 +__pthread_ticker_recheck (void)
 +{
 +  struct ul_global *gbl = &__ul_global;
 +
++  rc_calls++;
 +  if (busy || !gbl->pthread_system_running
 +      || gbl->pthread_num_running_threads <= 1)
-+    return;
++    {
++      rc_early++;
++      return;
++    }
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  /* (P132) The idle thread is made before MWC is on: the first switches
 +     after that find the ticker running for one core-0 thread.  The
@@ -13699,6 +13793,105 @@ index 0000000..704bf07
 +  *running = b != NULL && b->ticker_started;
 +  *held = solo_held;
 +  return b != NULL ? b->ticks : 0;
++}
++#endif
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* (P161, for tests) Callbacks the handler was entered for, those it
++   returned from at once (the pc wasn't the program's), those the
++   switcher skipped (a critical region), the last pc of the second kind,
++   and for the last skipped one the semaphore, the callback semaphore and
++   the pc (signal/_signal.s, pthread/_context.s).  */
++unsigned int __ul_cb_stats[8];
++static unsigned int hold_callbacks;	/* (P161) switches made at a release */
++
++/* (P161) For tests (mwcruntest tickersolo, cbgap): the ticker's counters
++   and state, 22 words: ticks, foreign ticks, pre-filter calls,
++   post-filter calls, post-filter switches, polling, pending, the work
++   semaphore, the callback semaphore, ticker started, context switches,
++   rechecks, rechecks that returned early, (bit 0) solo held and (bits
++   8-31) the task the filters are for, __ul_cb_stats[0-6], and the
++   switches made at a release of the hold.  */
++void
++__pthread_ticker_debug (unsigned int *v)
++{
++  extern unsigned int __pthread_switches;
++  const struct __pthread_callevery_block *b = block ();
++  for (int i = 0; i < 22; i++)
++    v[i] = 0;
++  if (b != NULL)
++    {
++      v[0] = b->ticks;
++      v[1] = b->foreign_ticks;
++      v[2] = b->pre_calls;
++      v[3] = b->post_calls;
++      v[4] = b->post_switches;
++      v[5] = b->polling;
++      v[6] = b->pending;
++      v[7] = (unsigned int) b->pthread_worksemaphore;
++      v[8] = (unsigned int) b->pthread_callback_semaphore;
++      v[9] = b->ticker_started;
++    }
++  v[10] = __pthread_switches;
++  v[11] = rc_calls;
++  v[12] = rc_early;
++  v[13] = (unsigned int) solo_held | ((unsigned int) filters_for << 8);
++  for (int i = 0; i < 7; i++)
++    v[14 + i] = __ul_cb_stats[i];
++  v[21] = hold_callbacks;
++}
++#endif
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* 2026 (P161): the ticker skips a tick's callback while the hold is taken
++   (the switcher's semaphore, which most of UnixLib takes briefly), and
++   nothing asked for it again: a core-0 thread that spends most of its
++   time in held code (clock_gettime's HAL path, malloc, stdio) was
++   switched out only by the ticks that happened to land outside, so the
++   other core-0 threads could wait a second for a turn (found from
++   TickerSolo's test on the Pi, 21 Dec: 20-40 callbacks for 200 ticks).
++
++   The ticks counter as the last switch, or release, saw it.  When the
++   outermost hold is let go of (_ints.s, mwcrun.c) in user mode on core
++   0 and the counter has moved, a tick came meanwhile (or one whose
++   callback was otherwise not taken): switch now, as the tick would have
++   (pthread_yield, as __pthread_unprotect_unsafe does for a callback
++   missed while held).  At worst that is one early switch a tick.  Not
++   OS_SetCallBack: on the ARMX6 the callback it asks for came at a later
++   SWI's return, often inside the next hold, and was skipped again.  */
++unsigned int __ul_hold_ticks;
++
++void
++__ul_hold_released (void)
++{
++  struct __pthread_callevery_block *b = block ();
++  if (b == NULL)
++    return;
++  unsigned int t = b->ticks;
++  if (t == __ul_hold_ticks)
++    return;
++  __ul_hold_ticks = t;
++  if (!__ul_global.pthread_system_running || !b->ticker_started
++      || b->polling || b->pthread_callback_semaphore
++      || b->pthread_worksemaphore || busy)
++    return;
++  /* User mode with IRQs on: not from a SWI handler, a callback or the
++     signal set-up, which take the hold in SVC mode.  */
++  unsigned int cpsr;
++  __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
++  if ((cpsr & 0x9F) != 0x10)
++    return;
++  hold_callbacks++;
++  pthread_yield ();
++}
++
++/* The same, from the C slow paths (mwcrun.c), on core 0.  */
++void
++__ul_hold_released_check (void)
++{
++  const struct __pthread_callevery_block *b = block ();
++  if (b != NULL && b->ticks != __ul_hold_ticks)
++    __ul_hold_released ();
 +}
 +#endif
 +
@@ -14350,7 +14543,7 @@ index 0000000..09a1e5a
 +  return 0;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
-index 2109ed1..97ea19f 100644
+index 2109ed1..e14b51a 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 @@ -13,6 +13,78 @@
@@ -14604,11 +14797,17 @@ index 2109ed1..97ea19f 100644
  	DECLARE_FUNCTION __h_sigsys
  
  @-----------------------------------------------------------------------
-@@ -684,6 +796,26 @@ __h_cback:
+@@ -684,6 +796,32 @@ __h_cback:
  
  	MOV	lr, ip
   PICEQ "LDR	r11, [ip, #PTHREAD_CALLEVERY_RMA_GOT_PTR]"
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	@ 2026: count the callbacks (__ul_cb_stats[0], for tests).
++	LDR	a3, .L9e		@ =__ul_cb_stats
++ PICEQ "LDR	a3, [r11, a3]"
++	LDR	a4, [a3]
++	ADD	a4, a4, #1
++	STR	a4, [a3]
 +	@ 2026 (P128): with UnixLib$CtxCheck, copy the callback register
 +	@ block as the kernel wrote it (__ul_ctx_dbg[7..23]); the paths
 +	@ that use it compare it first (a1 = the pc, kept).
@@ -14631,7 +14830,7 @@ index 2109ed1..97ea19f 100644
  	LDR	a3, .L9			@=__ul_memory
   PICEQ "LDR	a3, [r11, a3]"
  	LDR	a2, [a3, #MEM_ROBASE]
-@@ -692,9 +824,18 @@ __h_cback:
+@@ -692,9 +830,18 @@ __h_cback:
  
  	@ When using shared libraries, the PC can be higher than the
  	@ application limit.
@@ -14653,10 +14852,19 @@ index 2109ed1..97ea19f 100644
  
  	LDR	a1, [ip, #PTHREAD_CALLEVERY_CALLBACK_FLAG]
  	TST	a1, #3			@ Check escape and internet flags
-@@ -708,6 +849,59 @@ __h_cback:
+@@ -708,6 +855,68 @@ __h_cback:
  	B	__h_cback_common
  
  return_quickly:
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	@ 2026: count them, and note the pc (__ul_cb_stats[1], [3]).
++	LDR	a2, .L9e		@ =__ul_cb_stats
++ PICEQ "LDR	a2, [r11, a2]"
++	LDR	a4, [a2, #4]
++	ADD	a4, a4, #1
++	STR	a4, [a2, #4]
++	STR	a1, [a2, #12]
++#endif
 +	@ 2026 (P58, from riscos-unixlib-web W40): a profile is being made
 +	@ (pthread/context.c): note the pc (a1 here on both ways in), which
 +	@ no switch will sample.  a2-a4 are reloaded from the block below.
@@ -14713,7 +14921,7 @@ index 2109ed1..97ea19f 100644
  	MOV	lr, ip
  	LDR	a1, [lr, #16*4]
  	MSR	SPSR_cxsf, a1
-@@ -715,15 +909,41 @@ return_quickly:
+@@ -715,15 +924,43 @@ return_quickly:
  	MOV	a1, a1
  	LDR	lr, [lr, #15*4]
  	MOVS	pc, lr
@@ -14739,6 +14947,8 @@ index 2109ed1..97ea19f 100644
 +	WORD	__ul_ctx_dbg		@ 2026 (P128)
 +.L9d:
 +	WORD	__ul_ctx_check_stop
++.L9e:
++	WORD	__ul_cb_stats		@ 2026
 +#endif
  
  	@ This is the common entry point for many of the RISC OS exception
@@ -14755,7 +14965,7 @@ index 2109ed1..97ea19f 100644
  
  	LDR	a3, .L9+4		@=__ul_global
   PICEQ "LDR	a3, [v6, a3]"
-@@ -735,7 +955,8 @@ __h_cback_common:
+@@ -735,7 +972,8 @@ __h_cback_common:
  	BL	__setup_signalhandler_stack
  
  	@ Back to USR mode now we have a stack, but with IRQs disabled.
@@ -14765,7 +14975,7 @@ index 2109ed1..97ea19f 100644
  
  	@ The USR mode registers r0-r15 and CPSR are extracted from the
  	@ callback register block while IRQs are disabled. The registers
-@@ -778,6 +999,7 @@ __h_cback_common:
+@@ -778,6 +1016,7 @@ __h_cback_common:
  
  	MOV	a1, #0
  	LDR	a2, [ip, #PTHREAD_CALLEVERY_CALLBACK_A1]
@@ -14773,7 +14983,7 @@ index 2109ed1..97ea19f 100644
  	@ Raise the signal in USR mode with IRQs enabled
  	SWI	XOS_IntOn
  	BL	__unixlib_raise_signal
-@@ -807,11 +1029,22 @@ __h_cback_common:
+@@ -807,11 +1046,22 @@ __h_cback_common:
  				@ another callback
  	MOV	lr, a1
  	LDR	a1, [lr], #4	@ Get user PSR
@@ -14796,7 +15006,7 @@ index 2109ed1..97ea19f 100644
  	DECLARE_FUNCTION __h_cback
  
  
-@@ -840,6 +1073,9 @@ __setup_signalhandler_stack:
+@@ -840,6 +1090,9 @@ __setup_signalhandler_stack:
  	MOVNE	pc, lr
  
  	ADD	a1, a3, #GBL_SIGNALHANDLER_SP
@@ -14806,7 +15016,7 @@ index 2109ed1..97ea19f 100644
  	TEQ	pc, pc
  	MOVNE	a2, pc
  	MRSEQ	a2, CPSR
-@@ -848,6 +1084,34 @@ __setup_signalhandler_stack:
+@@ -848,6 +1101,34 @@ __setup_signalhandler_stack:
  	LDMIANE	a1, {sp}^	@ Not USR mode, set USR sp
  	LDREQ	sp, [a1, #0]	@ USR mode
  	MOV	pc, lr
@@ -14841,7 +15051,7 @@ index 2109ed1..97ea19f 100644
  .L11:
  	WORD	__ul_global
  	DECLARE_FUNCTION __setup_signalhandler_stack
-@@ -863,10 +1127,25 @@ __h_exit:
+@@ -863,10 +1144,25 @@ __h_exit:
  	@ can not be trusted as we come here when OS_Exit is called
  	@ and this can be from anywhere (including the <Alt><Break>
  	@ TaskManager implementation).
@@ -14871,7 +15081,7 @@ index 2109ed1..97ea19f 100644
  	DECLARE_FUNCTION __h_exit
  
  @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-@@ -908,8 +1187,7 @@ __h_sigalrm:
+@@ -908,8 +1204,7 @@ __h_sigalrm:
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
  	@ Calculate delay in csecs between successive calls
@@ -14881,7 +15091,7 @@ index 2109ed1..97ea19f 100644
  	ADD	a1, a1, #1
  	@ Function to call
  	ADR	a2, __h_sigalrm_init
-@@ -939,6 +1217,7 @@ __h_sigalrm_init:
+@@ -939,6 +1234,7 @@ __h_sigalrm_init:
  
  #if PIC
  	.data
@@ -14889,7 +15099,7 @@ index 2109ed1..97ea19f 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -977,8 +1256,7 @@ __h_sigvtalrm:
+@@ -977,8 +1273,7 @@ __h_sigvtalrm:
  	TEQEQ	a2, #0
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
@@ -14899,7 +15109,7 @@ index 2109ed1..97ea19f 100644
  	ADD	a1, a1, #1
  	ADR	a2, __h_sigvtalrm_init
  	MOV	a3, ip
-@@ -1006,6 +1284,7 @@ __h_sigvtalrm_init:
+@@ -1006,6 +1301,7 @@ __h_sigvtalrm_init:
  
  #if PIC
  	.data
@@ -14907,7 +15117,7 @@ index 2109ed1..97ea19f 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -1045,8 +1324,7 @@ __h_sigprof:
+@@ -1045,8 +1341,7 @@ __h_sigprof:
  	TEQEQ	a2, #0
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
@@ -14917,7 +15127,7 @@ index 2109ed1..97ea19f 100644
  	ADD	a1, a1, #1
  	ADR	a2, __h_sigprof_init
  	MOV	a3, ip
-@@ -1074,6 +1352,7 @@ __h_sigprof_init:
+@@ -1074,6 +1369,7 @@ __h_sigprof_init:
  
  #if PIC
  	.data
@@ -14925,7 +15135,7 @@ index 2109ed1..97ea19f 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -1083,6 +1362,7 @@ __h_sigprof_sema:
+@@ -1083,6 +1379,7 @@ __h_sigprof_sema:
  	DECLARE_OBJECT __h_sigprof_sema
  
  	.data
