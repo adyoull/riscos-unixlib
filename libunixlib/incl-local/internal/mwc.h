@@ -171,6 +171,8 @@ extern int __ul_mwc_aux_self (void);
 extern int __ul_mwc_prio_known (void);
 extern int __ul_mwc_priority (pthread_t thread, int set, int *prio);
 extern int __ul_sched_initial_priority (const pthread_attr_t *attr);
+extern int __ul_sched_band (int rt);	/* (P163) */
+extern int __ul_sched_nice_band (int n);
 /* 2026 (P91): signal/post.c; raise SIGNO for an aux thread's fault.  */
 extern void __ul_exception_from_worker (int signo, unsigned int pc,
 					unsigned int far, int kind);

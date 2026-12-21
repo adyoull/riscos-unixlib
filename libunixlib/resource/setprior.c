@@ -8,6 +8,9 @@
 
 #include <pthread.h>
 #include <internal/unix.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#include <internal/mwc.h>
+#endif
 
 /* A return value of zero indicates success.  */
 
@@ -78,5 +81,16 @@ setpriority (__priority_which_t which, id_t who, int prio)
       return __set_errno (EINVAL);
     }
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P163, from Multicore): on a thread on a worker core, its own
+     nice value (as Linux treats setpriority (PRIO_PROCESS, 0) and nice
+     from a thread) also goes to MWC, folded into its bands.  Elsewhere,
+     or without MWC priorities, nothing more (no SWI).  */
+  if (which == PRIO_PROCESS && who == 0 && __ul_mwc_prio_known ())
+    {
+      int lvl = __ul_sched_nice_band (sulproc->ppri);
+      (void) __ul_mwc_priority (pthread_self (), 1, &lvl);
+    }
+#endif
   return 0;
 }
