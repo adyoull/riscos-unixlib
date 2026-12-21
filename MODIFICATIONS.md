@@ -3946,6 +3946,47 @@ An audit of every hold found no leak in the source. On core 0 the same wait with
   - TickerSolo failed once in RB, and in 2 or 3 runs out of 10 when repeated, both with P160 and with `UnixLib$MallocZero 0` (rc5's behaviour).
   - It is a timing flake in the P132 test, not caused by this change.
 
+### P161. A tick skipped while the hold is taken switches threads when it's let go of (`pthread/ticker.c`, `pthread/_ints.s`, `pthread/mwcrun.c`, `pthread/context.c`) - commit `35160b6`
+
+**Seen.** `mwcruntest tickersolo` (P132) failed in 2 or 3 runs out of 10 on the Pi 4, with and without `UnixLib$TickerSolo`. A second core-0 thread got no turn for most of a second, or main got none back.
+
+**Cause.**
+- The ticker handler doesn't ask for a callback while the work semaphore is set (the hold). Nothing asked for one again when the hold was let go of.
+- So a core-0 thread that spends most of its time in held code was switched out only by the ticks that happened to land outside the hold.
+  - Core 0's `clock_gettime` (CLOCK_MONOTONIC) is one: its HAL path takes the hold around two SWIs. The same goes for heavy malloc or stdio users.
+- New `mwcruntest cbgap` measured it: a thread reading CLOCK_MONOTONIC in a loop got 20 to 50 callbacks for 200 ticks, with stretches of up to 1.4 s with none.
+  - With no clock call in the loop, it got 200 for 200.
+  - The counter read alone, or OS_ReadMonotonicTime alone, also got 200.
+- This is old behaviour (GCCSDK's switcher did the same), not something MWC brought.
+
+**Change.**
+- The context switcher notes the ticker's `ticks` count as it switches (`__ul_hold_ticks`).
+- When the outermost hold is let go of on core 0, the release compares `ticks` with that note:
+  - in `__pthread_enable_ints`'s fast path (a few instructions) and in `__pthread_unprotect_unsafe`, when no callback was missed;
+  - and in the MWC slow paths (`__ul_bkl_enable_slow`, `__ul_bkl_unprotect_slow`).
+- If it has moved, `__ul_hold_released` calls `pthread_yield`, as the tick would have switched. It only switches when all of these hold:
+  - in user mode with IRQs on;
+  - the ticker is running;
+  - the program isn't in `Wimp_Poll`;
+  - not inside a switch.
+- The cost is at most one early switch for each tick.
+- The ticker routines, and so the PThreadTicker module, are unchanged.
+- **First tried and dropped:** `OS_SetCallBack` from the release. On the ARMX6 that callback came at a later SWI's return, often inside the next hold, and was skipped again: TickerSolo then failed 5 times in 12 there.
+- **For tests:** `__pthread_ticker_debug` gives the ticker's counters: switches, callbacks entered, returned from at once and skipped, and the release switches. `__h_cback` and the switcher's skip count into it.
+
+**Verification.**
+- **`cbgap`, Pi 4 and ARMX6** (MWC 1.16 and 1.17), with 0 or 2 aux threads: 200 ticks with a CLOCK_MONOTONIC loop now give a switch at every one, never 2 or more ticks without one. Before, stretches of up to 1.4 s had none.
+- **`tickersolo`:** before, 2–3 failures in 10 on the Pi. Now 33 of 33 on the Pi (32 on their own and one in RB) and 12 of 12 on the ARMX6.
+- **TickerTest on its own, 10 s, against rc6, two pairs:**
+
+  | | Polls | Threads counted |
+  |---|---|---|
+  | rc6 | 546k, 539k | ~0.75 G each |
+  | P161 | 534k, 548k | ~0.77 G each |
+
+  So there's no throughput cost.
+- **RA and RB:** the same as before.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

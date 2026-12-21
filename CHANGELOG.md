@@ -5,6 +5,16 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.15-rc7 (2026-12-21, pre-release, tag v5.0.3.15-rc7)
+
+- **P161:** core-0 threads take turns properly again when one of them spends most of its time inside UnixLib.
+  - Before, a tick that came while UnixLib held thread switching off was dropped. A thread calling `clock_gettime`, malloc or stdio in a loop could keep core 0 for up to a second.
+  - Now the switch happens as soon as switching is allowed again.
+  - This was the cause of TickerSolo's occasional failure.
+- **New tests:** `mwcruntest cbgap` and `perftest zfill` (zero-fill bandwidth).
+
+**Tested:** Pi 4 and ARMX6. TickerSolo passes every run on both, and RA and RB are the same as before.
+
 ## 5.0.3.15-rc6 (2026-12-21, pre-release, tag v5.0.3.15-rc6)
 
 - **P160:** malloc's blocks of 64 KB and over are zeroed again by default, as before P152. Ported code that wrongly relies on zeroed memory is common, so this is the safer default.
