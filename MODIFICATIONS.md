@@ -4025,6 +4025,42 @@ Multicore asked UnixLib to map POSIX's calls onto it. The owner's condition: it 
 
 **Regression:** RA and RB on the Pi are the same as before.
 
+### P163. SCHED_FIFO/SCHED_RR and nice fold into MWC's priority bands (`pthread/schedparam.c`, `sched/sched_prio.c`, `resource/setprior.c`) - commit `7ca6ad8`
+
+**Why.** Multicore's 21 Dec handoff to Strada (copied to UnixLib) maps WebKit's thread priorities onto MWC 1.17's levels in wide bands, because MWC's priority is strict. It asked UnixLib for the generic part, so that every Linux port gets it.
+
+**Change.** Only with MWC priorities in use (P162's conditions: the program has a worker-core thread and MWC is level 16):
+- **`SCHED_FIFO` / `SCHED_RR`:**
+  - `sched_get_priority_min/max` give 1..99.
+  - `pthread_setschedparam` accepts 1..99 instead of ENOTSUP: 1..49 becomes MWC +4, 50..99 becomes +8. The thread stays an ordinary MWC thread.
+  - `pthread_getschedparam` gives back the policy and value asked for.
+  - On core 0 the request is recorded, with no effect. 0 or 100 gives EINVAL.
+- **An attribute priority above 15** (it can only be a real-time value, since the attribute has no room for the policy) folds the same way. So does a thread inheriting from a real-time creator.
+- **`setpriority (PRIO_PROCESS, 0, n)` and `nice` on a worker-core thread** also set that thread's MWC level from the nice value, as Linux applies them per thread:
+
+  | Nice value | MWC level |
+  |---|---|
+  | -20 | +8 |
+  | -19..-10 | +4 |
+  | -9..-1 | +2 |
+  | 0 | 0 |
+  | 1..10 | -4 |
+  | 11..19 | -8 |
+
+  The process value is kept as before. A negative value is still refused (EACCES) as before, so in practice only the lower bands are reachable.
+- **Otherwise nothing changes:** SCHED_FIFO/RR give ENOTSUP with the range 0..0, and nice makes no SWI.
+
+**Verification.** `mwcruntest prio`, twice on the Pi 4 and twice on the ARMX6 (MWC 1.17):
+- before a worker thread: SCHED_FIFO gives ENOTSUP and the range is 0..0;
+- after: the range is 1..99;
+- a worker thread at FIFO 60 reads back FIFO 60 with MWC level 8; at RR 20 it's level 4; 0 and 100 are refused;
+- core 0 at FIFO 10 is recorded;
+- an attribute of 60 gives level 8;
+- nice on a worker: 5 gives -4, 15 gives -8, -10 is refused, 0 gives 0;
+- the split test: Pi 80/20, ARMX6 86/14.
+
+**Regression:** RA and RB on the Pi are the same as before. Schedtest (one core) still sees ENOTSUP for SCHED_RR.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

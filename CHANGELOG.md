@@ -5,6 +5,15 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.15-rc9 (2026-12-21, pre-release, tag v5.0.3.15-rc9)
+
+- **P163:** with MWC 1.17 and worker-core threads, Linux-style real-time and nice requests are mapped onto MWC's priorities instead of being refused or ignored.
+  - **SCHED_FIFO/SCHED_RR 1–99** (used by audio and media threads) give +4 or +8.
+  - **`nice`/`setpriority`** on a worker-core thread give -4 or -8 (or more for negative nice, if allowed).
+  - **Single-core safe:** nothing changes without MWC priorities.
+
+**Tested:** Pi 4 and ARMX6. `mwcruntest prio` passes on both, and RA and RB are the same as before.
+
 ## 5.0.3.15-rc8 (2026-12-21, pre-release, tag v5.0.3.15-rc8)
 
 - **P162:** with MWC 1.17, `pthread_setschedparam`, `pthread_getschedparam` and `pthread_create`'s attribute give threads on the worker cores a priority from -16 to 15. Higher-priority threads get most of the time, and lower ones still run.
