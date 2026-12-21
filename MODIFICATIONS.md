@@ -3891,6 +3891,19 @@ An audit of every hold found no leak in the source. On core 0 the same wait with
 
 **Change.** The key is made under the hold (which nests), checked twice with acquire and release, and never waits. If making it called `getenv` again (malloc's logging), the inner call's key is kept and the outer one's is deleted.
 
+### P158. `UnixLib$MallocZero 1` zeroes malloc's large blocks again (`stdlib/alloc.c`) - commit see CHANGELOG
+
+**Why.** Strada, 21 Dec: its network task crashed once, at start-up on the ARMX6, in fontconfig's `FcStrSetMember`, reading a pointer that held leftover data. Strada asked for a way to tell whether code that wrongly relied on P152's large blocks being zeroed was to blame.
+
+**Change.** With `UnixLib$MallocZero` set to 1 when the program starts, blocks from the own mmap area are zeroed again, as before P152. The variable is read once, at the first such block. Without it nothing changes.
+
+**Pi 4 (`perftest mzero`, `perftest alloc`):**
+
+| | A reused 1 MB block | 200 × malloc(1 MB) + free | 200 × calloc(1 MB) + free |
+|---|---|---|---|
+| Variable unset | not zeroed | 2.4 ms | 55 ms |
+| Variable set to 1 | zeroed | 67 ms | 92 ms (as rc1) |
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

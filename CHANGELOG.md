@@ -5,6 +5,13 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.15-rc4 (2026-12-21, pre-release, tag v5.0.3.15-rc4)
+
+- **P158:** `*Set UnixLib$MallocZero 1` before starting a program makes malloc's large blocks (64 KB and over) zeroed again, as before P152. It's a test switch, for crashes that might come from code wrongly relying on that (Strada asked for it).
+- **New test:** `perftest mzero`.
+
+**Tested:** Pi 4, with and without the variable. Nothing else changed since rc3.
+
 ## 5.0.3.15-rc3 (2026-12-21, pre-release, tag v5.0.3.15-rc3)
 
 From GTK's report (20 Dec): with `UnixLib$MWC 1`, a GLib thread on a worker slept owning UnixLib's big lock, and the desktop stopped.
