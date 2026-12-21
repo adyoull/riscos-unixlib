@@ -9498,10 +9498,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..d63c763
+index 0000000..6ff3c8f
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2573 @@
+@@ -0,0 +1,2646 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -9940,6 +9940,9 @@ index 0000000..d63c763
 +  __os_print (hex);
 +}
 +
++static unsigned int bkl_slept_held, bkl_slept_held_pc;	/* (P156) */
++static inline volatile int *work_semaphore (void);
++
 +/* After a report of a wait for the big lock: what its owner (an aux
 +   thread) is doing, without taking any lock (P22, test builds).  */
 +static void
@@ -9948,13 +9951,16 @@ index 0000000..d63c763
 +  for (pthread_t t = aux_list; t; t = t->mwc_next)
 +    if ((unsigned int) t == owner)
 +      {
-+	__os_print ("UnixLib: the owner: MWC state, suspended, count, pc, lr:");
++	__os_print ("UnixLib: the owner: MWC state, suspended, count, pc, lr,"
++		    " core 0's semaphore, slept holding:");
 +	print_hex (t->mwc_state ? (unsigned int) *t->mwc_state : 99);
 +	print_hex (t->suspended);
 +	print_hex (bkl.count);
 +	const unsigned int *ctx = t->mwc_ctx;
 +	print_hex (ctx ? ctx[15] : 0);
 +	print_hex (ctx ? ctx[14] : 0);
++	print_hex ((unsigned int) *work_semaphore ());	/* (P156) */
++	print_hex (bkl_slept_held);
 +	__os_print ("\r\n");
 +	return;
 +      }
@@ -10165,6 +10171,50 @@ index 0000000..d63c763
 +    }
 +}
 +
++/* 2026 (P156): an aux thread about to sleep (a futex wait) while it still
++   owns the big lock.  Nothing that waits for another thread should hold
++   it (on core 0 the same would be the fatal "pthread_yield called with
++   context switching disabled"), but if a caller does, every other
++   thread, core 0's included, then waits for it for good: GTK, 20 Dec, a
++   GLib thread on a worker found in MWC's state 2 (futex wait) owning the
++   lock, core 0 spinning for it, the desktop stopped.  So the lock is let
++   go of, whole, for the sleep, and taken back at the same depth after
++   it; and it's counted, with the caller, for UnixLib$LockStats (and
++   report_owner).  MAX_DEPTH: deeper holds are only counted, not let go
++   of (review: a plain sleep with a nested hold ends by itself, and
++   another thread could otherwise run into a half-changed section).
++   The PTHREAD_UNSAFE return address (one global, used only by the
++   lock's owner) is kept as __pthread_held_wait keeps it (review).
++   0 if it wasn't let go of.  */
++struct bkl_sleep { unsigned int depth; void *ret; };
++
++static void
++bkl_drop_for_sleep (pthread_t self, unsigned int caller,
++		    unsigned int max_depth, struct bkl_sleep *bs)
++{
++  bs->depth = 0;
++  if (bkl.owner != (unsigned int) self || bkl.count == 0)
++    return;
++  bkl_slept_held++;
++  bkl_slept_held_pc = caller;
++  if (bkl.count > max_depth)
++    return;
++  bs->depth = bkl.count;
++  bs->ret = __ul_global.pthread_return_address;
++  __ul_global.pthread_return_address = NULL;
++  bkl_release ();
++}
++
++static void
++bkl_take_after_sleep (pthread_t self, const struct bkl_sleep *bs)
++{
++  if (bs->depth == 0)
++    return;
++  (void) bkl_lock_aux (self);
++  bkl.count = bs->depth;
++  __ul_global.pthread_return_address = bs->ret;
++}
++
 +static void
 +bkl_unlock_aux (pthread_t self)
 +{
@@ -10353,7 +10403,12 @@ index 0000000..d63c763
 +  p = ls_dec (p, LS_CLAMP (ls_spins));
 +  for (const char *t = ", held "; *t; t++) *p++ = *t;
 +  p = ls_dec (p, ls_us (ls_hold));
-+  for (const char *t = " us; core 0 takings that waited "; *t; t++)
++  for (const char *t = " us; slept holding it "; *t; t++)	/* (P156) */
++    *p++ = *t;
++  p = ls_dec (p, bkl_slept_held);
++  for (const char *t = " (last from "; *t; t++) *p++ = *t;
++  p = ls_hex (p, bkl_slept_held_pc);
++  for (const char *t = "); core 0 takings that waited "; *t; t++)
 +    *p++ = *t;
 +  p = ls_dec (p, ls_c0_contended);
 +  for (const char *t = ", spins "; *t; t++) *p++ = *t;
@@ -10797,10 +10852,17 @@ index 0000000..d63c763
 +    return 0;
 +  uint64_t deadline = read_counter () + ns_to_ticks (ns);
 +  volatile int word = 0;
++  /* (P156) Not owning the big lock while asleep: let go of only at a
++     depth of 1 (the sleep ends by itself anyway).  */
++  pthread_t self = aux_self ();
++  struct bkl_sleep held;
++  bkl_drop_for_sleep (self, (unsigned int) __builtin_return_address (0),
++		      1, &held);
 +  while (read_counter () < deadline)
 +    if (futex_wait (&word, 0, (uint32_t) deadline,
 +		    (uint32_t) (deadline >> 32)) == FUTEX_TIMEDOUT)
 +      break;
++  bkl_take_after_sleep (self, &held);
 +  return 1;
 +}
 +
@@ -10913,6 +10975,11 @@ index 0000000..d63c763
 +  if (st == STATE_COND_TIMED_WAIT)
 +    deadline = self->mwc_deadline ? self->mwc_deadline	/* (P20) */
 +	       : clock_to_ticks (self->condtimeout);
++  /* (P156) Not owning the big lock while asleep: this wait is for
++     another thread, which may need it.  */
++  struct bkl_sleep held;
++  bkl_drop_for_sleep (self, (unsigned int) __builtin_return_address (0),
++		      ~0u, &held);
 +  unsigned int runs = 0;
 +  while (self->state == st && st != STATE_RUNNING)
 +    {
@@ -10923,6 +10990,7 @@ index 0000000..d63c763
 +      blk_note (r, err);
 +      if (r == FUTEX_TIMEDOUT)
 +	{
++	  bkl_take_after_sleep (self, &held);
 +	  __pthread_disable_ints ();
 +	  if (self->state == st)
 +	    __pthread_cond_timeout (self);
@@ -10947,6 +11015,7 @@ index 0000000..d63c763
 +	    (void) __ul_mwc_sleep_ns (1000000);
 +	}
 +    }
++  bkl_take_after_sleep (self, &held);
 +  __atomic_thread_fence (__ATOMIC_ACQUIRE);
 +}
 +
@@ -11209,7 +11278,11 @@ index 0000000..d63c763
 +	  /* MWC wakes waiters on the state word when the thread ends; a
 +	     deadline as well, in case (review).  */
 +	  uint64_t d = read_counter () + __ul_mwc.freq / 100;
++	  struct bkl_sleep held;	/* (P156) */
++	  bkl_drop_for_sleep (self, (unsigned int)
++			      __builtin_return_address (0), ~0u, &held);
 +	  (void) futex_wait (st, v, (uint32_t) d, (uint32_t) (d >> 32));
++	  bkl_take_after_sleep (self, &held);
 +	}
 +      else
 +	{
@@ -30579,7 +30652,7 @@ index 950254e..f708375 100644
  
    struct __unixlib_fd *file_desc = getfd (fd);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c b/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c
-index 3da22d3..a9f912a 100644
+index 3da22d3..fe6c7ea 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c
 @@ -46,6 +46,45 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
@@ -30628,7 +30701,7 @@ index 3da22d3..a9f912a 100644
    if (buf == NULL)
      {
        /* Find size of buffer required.  */
-@@ -193,17 +232,52 @@ __getenv_from_env (const char *name)
+@@ -193,17 +232,80 @@ __getenv_from_env (const char *name)
     name doesn't contain a $ then we look the value up in the program's
     private environment.
     Return found value or NULL.  */
@@ -30644,14 +30717,42 @@ index 3da22d3..a9f912a 100644
 +   so a value stays valid until the same thread's next call, as before for
 +   a single thread.  Before any thread exists, the one buffer is used as
 +   before.  */
-+static pthread_once_t getenv_once = PTHREAD_ONCE_INIT;
++/* 2026 (P157): the key is made under UnixLib's hold, not with
++   pthread_once.  getenv is called with the hold already taken (by
++   __pwddefault, the own mmap area's set-up, mmap's logging, riscosify's
++   first call), and pthread_once may wait on a mutex or condition: on a
++   thread on another core that wait slept owning the big lock, so the
++   thread making the key, which needs the lock, never finished (review
++   of GTK's report, 20 Dec).  The hold is taken again here (it nests), so
++   two threads can't both make it.  0 not yet, 1 made, -1 failed.  */
 +static pthread_key_t getenv_key;
 +static int getenv_key_ok;
 +
 +static void
-+getenv_key_init (void)
++getenv_key_make (void)
 +{
-+  getenv_key_ok = pthread_key_create (&getenv_key, free) == 0;
++  if (__atomic_load_n (&getenv_key_ok, __ATOMIC_ACQUIRE) != 0)
++    return;
++  __pthread_disable_ints ();
++  if (getenv_key_ok == 0)
++    {
++      pthread_key_t k;
++      int ok = pthread_key_create (&k, free) == 0;
++      /* (review) If making it called getenv again (malloc's logging),
++	 that call made one: keep it, give this one back.  */
++      if (getenv_key_ok != 0)
++	{
++	  if (ok)
++	    pthread_key_delete (k);
++	}
++      else
++	{
++	  if (ok)
++	    getenv_key = k;
++	  __atomic_store_n (&getenv_key_ok, ok ? 1 : -1, __ATOMIC_RELEASE);
++	}
++    }
++  __pthread_enable_ints ();
 +}
 +
  char *
@@ -30672,8 +30773,8 @@ index 3da22d3..a9f912a 100644
 +	  buf = val;
 +	  return val;
 +	}
-+      (void) pthread_once (&getenv_once, getenv_key_init);
-+      if (getenv_key_ok)
++      getenv_key_make ();
++      if (getenv_key_ok > 0)
 +	{
 +	  char *old = pthread_getspecific (getenv_key);
 +	  if (pthread_setspecific (getenv_key, val) == 0)
