@@ -161,7 +161,9 @@
                before the program's first worker thread; the range, set/get on core 0 (recorded, no effect) and on a
                worker (through MWC), explicit and inherited priorities,
                core 0 still round robin (15 against -16), and the split
-               between busy worker threads at 0 and -1.  Without level 16:
+               between busy worker threads at 0 and -1.  (P163)
+               SCHED_FIFO/RR 1..99 folded into bands (+4, +8), an
+               attribute's 60, and nice on a worker thread.  Without level 16:
                that nothing changes (range 0..0, only 0 accepted).
      cbgap [aux [plain|counter|swi|clock]] (P161) main and a second
                core-0 thread spin (AUX threads on other cores): the
@@ -3929,6 +3931,32 @@ pr_stopper (void *arg)
   return NULL;
 }
 
+extern int __ul_mwc_priority (pthread_t thread, int set, int *prio);
+
+/* MWC's level for T, or 999.  */
+static int
+pr_level (pthread_t t)
+{
+  int p = 999;
+  return __ul_mwc_priority (t, 0, &p) == 0 ? p : 999;
+}
+
+/* (P163) On a worker: nice values fold into MWC's bands.  */
+static volatile int pr_nice_res[4];
+
+static void *
+pr_nicer (void *arg)
+{
+  (void) arg;
+  pthread_t me = pthread_self ();
+  pr_nice_res[0] = setpriority (PRIO_PROCESS, 0, 5) == 0 ? pr_level (me) : 998;
+  pr_nice_res[1] = setpriority (PRIO_PROCESS, 0, 15) == 0 ? pr_level (me) : 998;
+  /* Negative nice may be refused (EACCES), as before.  */
+  pr_nice_res[2] = setpriority (PRIO_PROCESS, 0, -10) == 0 ? pr_level (me) : 997;
+  pr_nice_res[3] = setpriority (PRIO_PROCESS, 0, 0) == 0 ? pr_level (me) : 998;
+  return NULL;
+}
+
 static int
 pr_get (pthread_t t)
 {
@@ -3957,6 +3985,12 @@ prio_mode (void)
       || sched_get_priority_max (SCHED_OTHER) != 0
       || pr_set (me, 1) != EINVAL)
     printf ("WRONG: priorities before any worker thread\n"), bad++;
+  {
+    struct sched_param f = { 10 };
+    if (pthread_setschedparam (me, SCHED_FIFO, &f) != ENOTSUP
+	|| sched_get_priority_max (SCHED_FIFO) != 0)
+      printf ("WRONG: SCHED_FIFO before any worker thread\n"), bad++;
+  }
   /* A worker thread, made now (it waits for pr_stop).  */
   pr_stop = 0;
   pthread_t w;
@@ -3976,6 +4010,9 @@ prio_mode (void)
 	printf ("WRONG: range should be 0..0\n"), bad++;
       if (pr_set (me, 0) != 0 || pr_set (me, 1) != EINVAL || pr_get (me) != 0)
 	printf ("WRONG: only 0 should be accepted\n"), bad++;
+      struct sched_param f = { 10 };
+      if (pthread_setschedparam (me, SCHED_FIFO, &f) != ENOTSUP)
+	printf ("WRONG: SCHED_FIFO should be ENOTSUP\n"), bad++;
       pthread_attr_t a = aux_attr;
       struct sched_param sp = { 5 };
       pthread_attr_setschedparam (&a, &sp);
@@ -4022,6 +4059,61 @@ prio_mode (void)
   if (make (&h, pr_wait, NULL) != 0 || pr_get (h) != 2)
     printf ("WRONG: inherited 2, got %d\n", pr_get (h)), bad++;
   pr_set (me, 0);
+
+  /* (P163) SCHED_FIFO/SCHED_RR folded into bands; nice too.  */
+  if (sched_get_priority_min (SCHED_FIFO) != 1
+      || sched_get_priority_max (SCHED_RR) != 99)
+    printf ("WRONG: SCHED_FIFO/RR range should be 1..99\n"), bad++;
+  {
+    struct sched_param f = { 60 };
+    int pol = -1;
+    struct sched_param g = { 0 };
+    if (pthread_setschedparam (w, SCHED_FIFO, &f) != 0
+	|| pthread_getschedparam (w, &pol, &g) != 0 || pol != SCHED_FIFO
+	|| g.sched_priority != 60 || pr_level (w) != 8)
+      printf ("WRONG: worker SCHED_FIFO 60: policy %d, %d, level %d\n", pol,
+	      g.sched_priority, pr_level (w)), bad++;
+    f.sched_priority = 20;
+    if (pthread_setschedparam (w, SCHED_RR, &f) != 0 || pr_level (w) != 4)
+      printf ("WRONG: worker SCHED_RR 20: level %d\n", pr_level (w)), bad++;
+    f.sched_priority = 0;
+    if (pthread_setschedparam (w, SCHED_FIFO, &f) != EINVAL)
+      printf ("WRONG: SCHED_FIFO 0 accepted\n"), bad++;
+    f.sched_priority = 100;
+    if (pthread_setschedparam (w, SCHED_FIFO, &f) != EINVAL)
+      printf ("WRONG: SCHED_FIFO 100 accepted\n"), bad++;
+    f.sched_priority = 10;
+    if (pthread_setschedparam (me, SCHED_FIFO, &f) != 0
+	|| pthread_getschedparam (me, &pol, &g) != 0 || pol != SCHED_FIFO
+	|| g.sched_priority != 10)
+      printf ("WRONG: core 0 SCHED_FIFO 10 not recorded\n"), bad++;
+    pr_set (me, 0);
+    pr_set (w, 0);
+    /* An attribute's 60 (a real-time value) gives +8.  */
+    pthread_attr_t r = aux_attr;
+    struct sched_param q = { 60 };
+    pthread_attr_setschedparam (&r, &q);
+    pthread_t rt;
+    if (pthread_create (&rt, &r, pr_wait, NULL) != 0 || pr_level (rt) != 8)
+      printf ("WRONG: attribute 60: level %d\n", pr_level (rt)), bad++;
+    else
+      pthread_join ((pr_stop = 1, rt), NULL), pr_stop = 0;
+    /* nice on a worker thread.  */
+    pthread_t nt;
+    if (make (&nt, pr_nicer, NULL) == 0)
+      {
+	pthread_join (nt, NULL);
+	printf ("prio: nice 5 -> %d, 15 -> %d, -10 -> %d (997: refused),"
+		" 0 -> %d\n", pr_nice_res[0], pr_nice_res[1], pr_nice_res[2],
+		pr_nice_res[3]);
+	if (pr_nice_res[0] != -4 || pr_nice_res[1] != -8
+	    || (pr_nice_res[2] != 4 && pr_nice_res[2] != 997)
+	    || pr_nice_res[3] != 0)
+	  printf ("WRONG: nice bands\n"), bad++;
+      }
+    setpriority (PRIO_PROCESS, 0, 0);
+  }
+
   pr_stop = 1;
   pthread_join (w, NULL);
   pthread_join (e, NULL);
