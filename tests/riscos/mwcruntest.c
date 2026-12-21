@@ -154,7 +154,16 @@
                while the main thread is the only core-0 thread the ticker
                is off; a second core-0 thread starts it (both progress);
                it stops again when that thread ends; a condition wait on
-               core 0 woken by an aux thread still works.
+               core 0 woken by an aux thread still works.  (P161) Prints
+               the longest stretch of ticks with no switch, and the
+               ticker's counters for a phase that fails.
+     cbgap [aux [plain|counter|swi|clock]] (P161) main and a second
+               core-0 thread spin (AUX threads on other cores): the
+               ticks, callbacks and switches, and the longest run of
+               ticks with no switch.  With no last word, main reads
+               CLOCK_MONOTONIC for 4 s; with one, it spins for 200 ticks
+               doing nothing, reading the counter, OS_ReadMonotonicTime
+               or CLOCK_MONOTONIC.  A diagnosis aid.
      pmprace   (P78) 2 aux threads mprotect, and MAP_FIXED, the same
                pages at the same moment: every call succeeds, zeros after.
      eprintf   (P76) fprintf to an unbuffered file: return values, %n,
@@ -3549,16 +3558,58 @@ ts_core0 (void *arg)
   return NULL;
 }
 
+/* The ticker's counters (pthread/ticker.c), sampled every 20 ms while
+   ts_spin spins, printed for a phase that fails.  */
+extern void __pthread_ticker_debug (unsigned int *v);
+#define TS_SAMPLES 160
+static unsigned int ts_trace[TS_SAMPLES][23];
+static int ts_ntrace;
+
+static void
+ts_print_trace (const char *what)
+{
+  static const char *names[23] = { "ms", "tick", "frgn", "pre", "post",
+    "psw", "poll", "pend", "work", "cbsem", "on", "sw", "rc", "rce",
+    "held/flt", "cb", "cbquick", "cbskip", "quickpc", "skipwork",
+    "skipcbsem", "skippc", "holdcb" };
+  printf ("tickersolo: trace of '%s' (%d samples):\n ", what, ts_ntrace);
+  for (int j = 0; j < 23; j++)
+    printf (" %s", names[j]);
+  printf ("\n");
+  for (int i = 0; i < ts_ntrace; i++)
+    {
+      printf (" ");
+      for (int j = 0; j < 23; j++)
+	printf (j == 14 || j == 18 || j == 21 ? " %x" : " %u", ts_trace[i][j]);
+      printf ("\n");
+    }
+}
+
 /* Spin for MS milliseconds; returns the ticker calls meanwhile.  */
 static unsigned int
 ts_spin (int ms, int *running, int *held, unsigned long *loops)
 {
   int r, h;
   unsigned int t0 = __pthread_ticker_state (&r, &h);
-  long long end = now_ns () + (long long) ms * 1000000;
+  long long start = now_ns ();
+  long long end = start + (long long) ms * 1000000;
+  long long next = start;
   unsigned long n = 0;
-  while (now_ns () < end)
-    n++;
+  ts_ntrace = 0;
+  for (;;)
+    {
+      long long now = now_ns ();
+      if (now >= next && ts_ntrace < TS_SAMPLES)
+	{
+	  ts_trace[ts_ntrace][0] = (unsigned int) ((now - start) / 1000000);
+	  __pthread_ticker_debug (&ts_trace[ts_ntrace][1]);
+	  ts_ntrace++;
+	  next = now + 20000000;
+	}
+      if (now >= end)
+	break;
+      n++;
+    }
   unsigned int t1 = __pthread_ticker_state (running, held);
   *loops = n;
   return t1 - t0;
@@ -3584,6 +3635,7 @@ tickersolo_mode (void)
   if (k > 2 || r || !h)
     {
       printf ("WRONG: the ticker should be off\n");
+      ts_print_trace ("main alone, next 1 s");
       bad++;
     }
   pthread_attr_t c0;
@@ -3598,9 +3650,28 @@ tickersolo_mode (void)
   printf ("tickersolo: with a second core-0 thread, 0.5 s: %u ticks,"
 	  " running %d, held %d; main %lu loops, the other %lu\n", k, r, h, n,
 	  ts_c0_work);
+  {
+    /* The longest stretch of samples with ticks but no switch (P161:
+       a switch can come from a release of the hold, not a callback).  */
+    unsigned int worst = 0;
+    int from = 0;
+    for (int i = 1; i < ts_ntrace; i++)
+      {
+	if (ts_trace[i][11] != ts_trace[from][11])
+	  from = i;
+	else if (ts_trace[i][1] - ts_trace[from][1] >= 3
+		 && ts_trace[i][0] - ts_trace[from][0] > worst)
+	  worst = ts_trace[i][0] - ts_trace[from][0];
+      }
+    printf ("tickersolo: second core-0 thread: longest stretch of ticks with"
+	    " no switch %u ms\n", worst);
+    if (worst >= 100 && !(k < 5 || !r || h || n == 0 || ts_c0_work == 0))
+      ts_print_trace ("with a second core-0 thread (passed)");
+  }
   if (k < 5 || !r || h || n == 0 || ts_c0_work == 0)
     {
       printf ("WRONG: the ticker should run, and both threads progress\n");
+      ts_print_trace ("with a second core-0 thread");
       bad++;
     }
   pthread_join (c, NULL);
@@ -3610,6 +3681,7 @@ tickersolo_mode (void)
   if (k > 2 || r || !h)
     {
       printf ("WRONG: the ticker should be off again\n");
+      ts_print_trace ("that thread ended");
       bad++;
     }
   long long t0 = now_ns ();
@@ -3628,6 +3700,188 @@ tickersolo_mode (void)
     bad++;
   printf ("%s\n", bad ? "FAIL" : "PASS");
   return bad != 0;
+}
+
+
+/* cbgap [aux]: two core-0 threads (main and one more) spin for 4 s with
+   the ticker running; AUX (0-3) threads spin on other cores meanwhile.
+   Main samples the callback count every 10 ms: the longest stretch with
+   3 or more ticks and no callback, and how many stretches of 100 ms or
+   more.  A diagnosis aid (no PASS/FAIL beyond the threads progressing).  */
+static volatile int cg_stop;
+static volatile unsigned long cg_aux_work[3], cg_c0_work;
+
+static void *
+cg_aux (void *arg)
+{
+  int id = (int) (long) arg;
+  while (!cg_stop)
+    cg_aux_work[id]++;
+  return NULL;
+}
+
+static void *
+cg_core0 (void *arg)
+{
+  (void) arg;
+  while (!cg_stop)
+    cg_c0_work++;
+  return NULL;
+}
+
+/* cbgap N plain: main reads no clock and makes no SWI: it spins until
+   200 ticks have passed, reading the counters every 4096 loops.  */
+extern int __ul_mwc_core0_counter (uint64_t *ticks);
+static int cg_how;	/* 0 nothing, 1 the counter, 2 OS_ReadMonotonicTime,
+			   3 clock_gettime (CLOCK_MONOTONIC) */
+static volatile unsigned int cg_sink;
+
+static int
+cbgap_plain (int naux)
+{
+  pthread_t a[3], c;
+  if (naux < 0 || naux > 3)
+    naux = 0;
+  for (int i = 0; i < naux; i++)
+    make (&a[i], cg_aux, (void *) (long) i);
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  if (pthread_create (&c, &c0, cg_core0, NULL) != 0)
+    {
+      printf ("WRONG: no core-0 thread\nFAIL\n");
+      return 1;
+    }
+  unsigned int v[22];
+  __pthread_ticker_debug (v);
+  unsigned int t0 = v[0], cb0 = v[14], from_cb = v[10], from_tick = v[0];
+  unsigned int sw0 = v[10];
+  unsigned int worst = 0, gaps = 0;
+  int in_gap = 0;
+  unsigned long loops = 0;
+  for (;;)
+    {
+      if (cg_how == 1)
+	{
+	  uint64_t cc;
+	  __ul_mwc_core0_counter (&cc);
+	  cg_sink += (unsigned int) cc;
+	}
+      else if (cg_how == 2)
+	{
+	  unsigned int cs;
+	  _swix (OS_ReadMonotonicTime, _OUT(0), &cs);
+	  cg_sink += cs;
+	}
+      else if (cg_how == 3)
+	cg_sink += (unsigned int) now_ns ();
+      if ((++loops & (cg_how ? 63 : 4095)) == 0)
+	{
+	  __pthread_ticker_debug (v);
+	  if (v[10] != from_cb)
+	    {
+	      from_cb = v[10];
+	      from_tick = v[0];
+	      in_gap = 0;
+	    }
+	  else
+	    {
+	      if (v[0] - from_tick > worst)
+		worst = v[0] - from_tick;
+	      if (!in_gap && v[0] - from_tick >= 5)
+		{
+		  gaps++;
+		  in_gap = 1;
+		}
+	    }
+	  if (v[0] - t0 >= 200)
+	    break;
+	}
+    }
+  cg_stop = 1;
+  pthread_join (c, NULL);
+  for (int i = 0; i < naux; i++)
+    pthread_join (a[i], NULL);
+  printf ("cbgap %s: %d aux: ticks %u, callbacks %u, switches %u; longest"
+	  " run of ticks with no switch %u, %u runs of 5 or more; main %lu loops, the"
+	  " other %lu\n", cg_how == 0 ? "plain" : cg_how == 1 ? "counter"
+	  : cg_how == 2 ? "swi" : "clock", naux, v[0] - t0, v[14] - cb0,
+	  v[10] - sw0, worst, gaps, loops,
+	  cg_c0_work);
+  printf ("%s\n", loops && cg_c0_work ? "PASS" : "FAIL");
+  return !(loops && cg_c0_work);
+}
+
+static int
+cbgap_mode (int naux)
+{
+  pthread_t a[3], c;
+  if (naux < 0 || naux > 3)
+    naux = 0;
+  for (int i = 0; i < naux; i++)
+    make (&a[i], cg_aux, (void *) (long) i);
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  if (pthread_create (&c, &c0, cg_core0, NULL) != 0)
+    {
+      printf ("WRONG: no core-0 thread\nFAIL\n");
+      return 1;
+    }
+  unsigned int v[22], from_cb = 0, from_tick = 0, gaps = 0;
+  long long start = now_ns (), end = start + 4000000000LL, next = start;
+  long long from_t = start, worst = 0, last = start, maxslice = 0;
+  unsigned long loops = 0;
+  __pthread_ticker_debug (v);
+  from_cb = v[10];
+  from_tick = v[0];
+  unsigned int cb0 = v[14], t0 = v[0], q0 = v[15], s0 = v[16];
+  int in_gap = 0;
+  for (;;)
+    {
+      long long now = now_ns ();
+      if (now - last > maxslice)
+	maxslice = now - last;	/* main was away this long */
+      last = now;
+      if (now >= next)
+	{
+	  __pthread_ticker_debug (v);
+	  if (v[14] != from_cb)
+	    {
+	      from_cb = v[10];
+	      from_tick = v[0];
+	      from_t = now;
+	      in_gap = 0;
+	    }
+	  else if (v[0] - from_tick >= 3)
+	    {
+	      if (now - from_t > worst)
+		worst = now - from_t;
+	      if (!in_gap && now - from_t >= 100000000)
+		{
+		  gaps++;
+		  in_gap = 1;
+		}
+	    }
+	  next = now + 10000000;
+	}
+      if (now >= end)
+	break;
+      loops++;
+    }
+  __pthread_ticker_debug (v);
+  cg_stop = 1;
+  pthread_join (c, NULL);
+  for (int i = 0; i < naux; i++)
+    pthread_join (a[i], NULL);
+  printf ("cbgap: %d aux: 4 s, ticks %u, callbacks %u (returned at once %u,"
+	  " skipped %u); longest stretch of ticks with no switch %lld ms,"
+	  " %u of 100 ms or more; main away at most %lld ms; main %lu loops,"
+	  " the other %lu\n", naux, v[0] - t0, v[14] - cb0, v[15] - q0,
+	  v[16] - s0, worst / 1000000, gaps, maxslice / 1000000, loops,
+	  cg_c0_work);
+  printf ("%s\n", loops && cg_c0_work ? "PASS" : "FAIL");
+  return !(loops && cg_c0_work);
 }
 
 /* (P79) Octave's gap 23: a pthread_atfork prepare handler that joins a
@@ -5684,6 +5938,17 @@ main (int argc, char **argv)
     return trimrace_mode (argc, argv);
   if (strcmp (mode, "fatalmap") == 0)
     return fatalmap_mode ();
+  if (strcmp (mode, "cbgap") == 0)
+    {
+      if (argc > 3)
+	{
+	  cg_how = strcmp (argv[3], "counter") == 0 ? 1
+		   : strcmp (argv[3], "swi") == 0 ? 2
+		   : strcmp (argv[3], "clock") == 0 ? 3 : 0;
+	  return cbgap_plain (atoi (argv[2]));
+	}
+      return cbgap_mode (argc > 2 ? atoi (argv[2]) : 0);
+    }
   if (strcmp (mode, "tickersolo") == 0)
     return tickersolo_mode ();
   if (strcmp (mode, "pmprace") == 0)
