@@ -1412,9 +1412,15 @@ static int dev_zero_fd = -1; /* Cached file descriptor for /dev/zero. */
 #endif /* HAVE_MMAP */
 
 #ifdef UL_BIG_AREAS
+static int ul_malloc_zero_wanted (void);	/* (P158) below */
+
 static void *
 ul_map_nozero (size_t size)
 {
+  /* (P158) *Set UnixLib$MallocZero 1: zeroed, as before P152 (a test
+     for code that relied on it).  */
+  if (ul_malloc_zero_wanted ())
+    return MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE);
   void *p = __pmp_mmap_nozero (size);
   if (p != (void *) -1 && p != (void *) -2)
     return p;
@@ -4389,6 +4395,29 @@ tc_room (const struct __ul_tcache *tc, int idx, CHUNK_SIZE_T size)
   return tc->count[idx] < tc_limit (idx)
 	 && tc->bytes + size <= TC_BYTES_CAP * tc_depth;
 }
+
+#ifdef UL_BIG_AREAS
+/* 2026 (P158, from Strada, 21 Dec): with UnixLib$MallocZero set to 1
+   when the program starts, malloc's blocks from the own mmap area are
+   zeroed again, as before P152, to test whether a crash comes from code
+   that wrongly relied on that.  Read once (with malloc's lock held).  */
+static int ul_malloc_zero = -1;
+
+static int
+ul_malloc_zero_wanted (void)
+{
+  if (ul_malloc_zero < 0)
+    {
+      char v[4];
+      int len = 0;
+      ul_malloc_zero = _swix (OS_ReadVarVal, _INR(0,4) | _OUT(2),
+			      "UnixLib$MallocZero", v, sizeof (v) - 1, 0, 3,
+			      &len) == NULL
+		       && len == 1 && v[0] == '1';
+    }
+  return ul_malloc_zero;
+}
+#endif
 
 /* With the lock held: make the thread's cache if it has none yet.  */
 static struct __ul_tcache *
