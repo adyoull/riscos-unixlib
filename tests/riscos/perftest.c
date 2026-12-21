@@ -25,6 +25,9 @@
    sem     (rc2) 100,000 sem_post with nobody waiting, and sem_trywait,
 	   timed (P153); a ping-pong between two threads.
 
+   mzero   (rc4, P158) whether a 1 MB malloc reusing freed memory comes
+	   back zeroed: "not zeroed" normally (P152), "zeroed" with
+	   UnixLib$MallocZero 1.  Prints which; PASS either way.
    held    (rc3, P156) a thread on another core that sleeps (usleep, a
 	   timed condition wait) while it holds UnixLib's lock must not
 	   stop the other threads: they get the lock while it sleeps.
@@ -734,6 +737,31 @@ test_held (void)
     }
 }
 
+/* ---- rc4: UnixLib$MallocZero (P158) ---- */
+
+static void
+test_mzero (void)
+{
+  unsigned char *p = malloc (1024 * 1024);
+  if (!p)
+    {
+      check (0, "mzero: malloc");
+      return;
+    }
+  memset (p, 0xA5, 1024 * 1024);
+  free (p);
+  unsigned char *q = malloc (1024 * 1024);
+  int zero = 1;
+  for (int j = 0; q && j < 1024 * 1024; j += 4096)
+    if (q[j + 100])
+      zero = 0;
+  printf ("  mzero: a reused 1 MB block came back %s (UnixLib$MallocZero %s)\n",
+	  zero ? "zeroed" : "not zeroed", getenv ("UnixLib$MallocZero")
+	  ? getenv ("UnixLib$MallocZero") : "unset");
+  free (q);
+  check (q != NULL, "mzero: done");
+}
+
 int
 main (int argc, char **argv)
 {
@@ -755,6 +783,8 @@ main (int argc, char **argv)
     test_sem ();
   if (strcmp (what, "held") == 0)
     test_held ();
+  if (strcmp (what, "mzero") == 0)
+    test_mzero ();
   printf ("PerfTest: %s\n", failures ? "FAIL" : "PASS");
   return failures != 0;
 }
