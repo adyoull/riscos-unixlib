@@ -5,6 +5,17 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.15-rc3 (2026-12-21, pre-release, tag v5.0.3.15-rc3)
+
+From GTK's report (20 Dec): with `UnixLib$MWC 1`, a GLib thread on a worker slept owning UnixLib's big lock, and the desktop stopped.
+- **P156:** a thread on another core no longer sleeps owning the big lock. Waits for another thread let go of it whole and take it back at the same depth; a plain sleep does so only at depth 1. Each such sleep is counted in `UnixLib$LockStats`.
+- **P157:** `getenv`'s thread key is made under the hold, not with `pthread_once`. `getenv` is called with the hold taken (from `getpwuid` and others), and `pthread_once` could wait.
+- **New test:** `perftest held`.
+
+**Tested:** Pi 4 (MWC 1.16).
+- RA and RB are the same as 5.0.3.14.
+- `perftest held` passes. With rc2, core 0 spun 64.5 million times and the condition wait timed out.
+
 ## 5.0.3.15-rc2 (2026-12-20, pre-release, tag v5.0.3.15-rc2)
 
 From the 20 Dec performance audit (three audits, each reviewed by another agent; the fixes reviewed twice). libtool `-version-info` still 22:0:17 (`aligned_alloc` is new; the version moves at the release).

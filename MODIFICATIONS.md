@@ -3858,6 +3858,39 @@ POSIX: before each destructor call only *that* key's value is set to NULL; other
 - **Cost.** It reads the counter twice for each outermost taking on a worker. On the ARMX6 those reads are emulated, so hold times there are mostly measurement.
 - **First use, Pi 4, `perftest numeric`:** one caller (printf's `PTHREAD_UNSAFE`) took the lock 39,985 times. It slept 29,974 times, spun 59 million yields and held it 172 ms in all. That is the next item: string printf without the lock (the audit's A4).
 
+### P156. A thread on another core doesn't sleep owning the big lock (`pthread/mwcrun.c`) - commit `c3ba4c2`
+
+**Problem.** GTK, 20 Dec, Pi 4, 5.0.3.14:
+- L3afpad was started with `UnixLib$MWC 1`. A GLib thread on a worker sat in MWC's state 2 (futex wait) while owning UnixLib's big lock.
+- Core 0's main thread spun for the lock in `bkl_lock_core0` for good, and the desktop stopped.
+
+An audit of every hold found no leak in the source. On core 0 the same wait with the hold taken is the fatal "pthread_yield called with context switching disabled", but on a worker nothing checked. It found one real way in (P157), and an inner leak that core 0 would hide can't be ruled out.
+
+**Change.**
+- `__pthread_block` (condition, mutex, semaphore and join waits) and an aux thread's join of an aux thread let go of the lock whole while the thread sleeps. They take it back at the same depth afterwards.
+  - The PTHREAD_UNSAFE return address, one global used only by the lock's owner, is kept as `__pthread_held_wait` keeps it (review).
+- `__ul_mwc_sleep_ns` (usleep, nanosleep, select's sleep) lets go only at a depth of 1. A plain sleep ends by itself, and with a deeper hold another thread could run into a half-changed section (review).
+- Each such sleep is counted, with its caller:
+  - `UnixLib$LockStats` adds "slept holding it N (last from &pc)";
+  - core 0's report of a long wait for the lock (`report_owner`) now also prints core 0's semaphore and that count.
+
+**Verification.** New `perftest held` (Pi 4, MWC 1.16): a thread on a worker takes the hold, then usleeps or waits on a condition, while core 0 needs the lock.
+- **5.0.3.15-rc2:** core 0 spun 64.5 million times waiting, and the condition wait timed out (core 0's signal couldn't get in).
+- **rc3:** 65 spins, the signal arrives, and the depth is back to 1 afterwards. LockStats shows "slept holding it 2".
+- **Regression:** RB (the MWC set) and RA give the same results as 5.0.3.14.
+
+### P157. getenv's thread key made under the hold, not with `pthread_once` (`unix/ul_getenv.c`) - commit `daf932e`
+
+**Problem.** Some callers run `getenv` with the hold already taken:
+- `__pwddefault`, which `getpwuid` and `getpwnam` reach (GLib's user lookups);
+- the own mmap area's set-up;
+- mmap's logging;
+- `riscosify`'s first call.
+
+`getenv` of a `$` variable then made its thread-specific key with `pthread_once`, which can wait on a mutex or a condition. On a worker, that wait slept owning the big lock, so the thread making the key never finished. That is one way into GTK's hang (found by the review of every hold).
+
+**Change.** The key is made under the hold (which nests), checked twice with acquire and release, and never waits. If making it called `getenv` again (malloc's logging), the inner call's key is kept and the outer one's is deleted.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
