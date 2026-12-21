@@ -1612,10 +1612,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..f2315b4
+index 0000000..cb36ec0
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,224 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -1789,6 +1789,8 @@ index 0000000..f2315b4
 +extern int __ul_mwc_prio_known (void);
 +extern int __ul_mwc_priority (pthread_t thread, int set, int *prio);
 +extern int __ul_sched_initial_priority (const pthread_attr_t *attr);
++extern int __ul_sched_band (int rt);	/* (P163) */
++extern int __ul_sched_nice_band (int n);
 +/* 2026 (P91): signal/post.c; raise SIGNO for an aux thread's fault.  */
 +extern void __ul_exception_from_worker (int signo, unsigned int pc,
 +					unsigned int far, int kind);
@@ -12817,10 +12819,10 @@ index ab003c6..cd5c68e 100644
    rwlock->count = 0;
    rwlock->owner = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/schedparam.c b/gcc4/recipe/files/gcc/libunixlib/pthread/schedparam.c
-index f6fa1f3..385165c 100644
+index f6fa1f3..7495d1d 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/schedparam.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/schedparam.c
-@@ -4,20 +4,38 @@
+@@ -4,20 +4,60 @@
  #include <errno.h>
  #include <pthread.h>
  #include <sched.h>
@@ -12844,6 +12846,28 @@ index f6fa1f3..385165c 100644
 -      || policy != SCHED_RR
 -      || policy != SCHED_SPORADIC
 -      || policy != SCHED_OTHER)
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P163, from Multicore, 21 Dec): with MWC priorities, Linux
++     ports' real-time requests (audio, media clocks) are accepted rather
++     than refused: SCHED_FIFO/SCHED_RR 1..99 is folded into MWC's bands,
++     1..49 to +4 and 50..99 to +8, and the thread stays an ordinary MWC
++     thread.  pthread_getschedparam gives back what was asked.  On core 0
++     it's recorded, with no effect.  Without MWC priorities, ENOTSUP as
++     before.  */
++  if ((policy == SCHED_FIFO || policy == SCHED_RR)
++      && __ul_mwc_prio_known ())
++    {
++      if (param->sched_priority < 1 || param->sched_priority > 99)
++	return EINVAL;
++      int lvl = __ul_sched_band (param->sched_priority);
++      int r = __ul_mwc_priority (thread, 1, &lvl);
++      if (r > 0)
++	return r;
++      thread->__policy = policy;
++      thread->__param = *param;
++      return 0;
++    }
++#endif
 +  if (policy == SCHED_FIFO || policy == SCHED_RR || policy == SCHED_SPORADIC)
 +    return ENOTSUP;
 +  if (policy != SCHED_OTHER
@@ -12864,15 +12888,17 @@ index f6fa1f3..385165c 100644
    thread->__policy = policy;
    thread->__param = *param;
    return 0;
-@@ -33,5 +51,36 @@ int pthread_getschedparam (pthread_t thread,
+@@ -33,5 +73,65 @@ int pthread_getschedparam (pthread_t thread,
  
    *policy = thread->__policy;
    *param = thread->__param;
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  /* 2026 (P162): a worker thread's priority as MWC has it now (!Cores can
 +     change it).  */
++  /* (P163) A real-time request gives back what was asked.  */
 +  int prio;
-+  if (__ul_mwc_priority (thread, 0, &prio) == 0)
++  if (thread->__policy == SCHED_OTHER
++      && __ul_mwc_priority (thread, 0, &prio) == 0)
 +    param->sched_priority = prio;
 +#endif
    return 0;
@@ -12896,9 +12922,36 @@ index f6fa1f3..385165c 100644
 +    {
 +      pthread_t self = pthread_self ();
 +      if (self != NULL)
-+	p = self->__param.sched_priority;
++	{
++	  p = self->__param.sched_priority;
++	  /* (P163) A real-time creator's band, not its 1..99.  */
++	  if (p != 0 && (self->__policy == SCHED_FIFO
++			 || self->__policy == SCHED_RR))
++	    return __ul_sched_band (p);
++	}
 +    }
-+  return p < -16 ? -16 : p > 15 ? 15 : p;
++  /* (P163) Above 15 can only be a real-time value (an attribute has no
++     room for the policy): folded as SCHED_FIFO/SCHED_RR are.  */
++  return p < -16 ? -16 : p > 15 ? __ul_sched_band (p) : p;
++}
++
++/* (P163) MWC's level for a SCHED_FIFO/SCHED_RR priority (1..99): 1..49
++   interactive, +4; 50..99 real time, +8 (Multicore's bands, as !Cores
++   0.6's menu).  Wide bands, because MWC's priority is strict.  */
++int
++__ul_sched_band (int rt)
++{
++  return rt >= 50 ? 8 : 4;
++}
++
++/* (P163) MWC's level for a nice value (-20..19), for setpriority and
++   nice on a thread on a worker core: -20 +8; -19..-10 +4; -9..-1 +2; 0
++   0; 1..10 -4; 11..19 -8.  */
++int
++__ul_sched_nice_band (int n)
++{
++  return n <= -20 ? 8 : n <= -10 ? 4 : n < 0 ? 2 : n == 0 ? 0
++	 : n <= 10 ? -4 : -8;
 +}
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/self.c b/gcc4/recipe/files/gcc/libunixlib/pthread/self.c
@@ -14626,12 +14679,43 @@ index 7dbcfa3..2f5f379 100644
    /* Time spend in operating system code on behalf of 'who'.  */
    usage->ru_stime.tv_sec = 0;
    usage->ru_stime.tv_usec = 0;
+diff --git a/gcc4/recipe/files/gcc/libunixlib/resource/setprior.c b/gcc4/recipe/files/gcc/libunixlib/resource/setprior.c
+index 72e0396..1a60b25 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/resource/setprior.c
++++ b/gcc4/recipe/files/gcc/libunixlib/resource/setprior.c
+@@ -8,6 +8,9 @@
+ 
+ #include <pthread.h>
+ #include <internal/unix.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#include <internal/mwc.h>
++#endif
+ 
+ /* A return value of zero indicates success.  */
+ 
+@@ -78,5 +81,16 @@ setpriority (__priority_which_t which, id_t who, int prio)
+       return __set_errno (EINVAL);
+     }
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P163, from Multicore): on a thread on a worker core, its own
++     nice value (as Linux treats setpriority (PRIO_PROCESS, 0) and nice
++     from a thread) also goes to MWC, folded into its bands.  Elsewhere,
++     or without MWC priorities, nothing more (no SWI).  */
++  if (which == PRIO_PROCESS && who == 0 && __ul_mwc_prio_known ())
++    {
++      int lvl = __ul_sched_nice_band (sulproc->ppri);
++      (void) __ul_mwc_priority (pthread_self (), 1, &lvl);
++    }
++#endif
+   return 0;
+ }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sched/sched_prio.c b/gcc4/recipe/files/gcc/libunixlib/sched/sched_prio.c
 new file mode 100644
-index 0000000..afbcdb9
+index 0000000..cf00168
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/sched/sched_prio.c
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,55 @@
 +/* sched_get_priority_min (), sched_get_priority_max ()
 +   Copyright (c) 2026 UnixLib Developers.  */
 +
@@ -14663,12 +14747,21 @@ index 0000000..afbcdb9
 +#define PRIO_ON(policy) 0
 +#endif
 +
++/* (P163) SCHED_FIFO and SCHED_RR give Linux's 1..99 then, folded into
++   MWC's bands by pthread_setschedparam.  */
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#define RT_ON(policy) (((policy) == SCHED_FIFO || (policy) == SCHED_RR) \
++		       && __ul_mwc_prio_known ())
++#else
++#define RT_ON(policy) 0
++#endif
++
 +int
 +sched_get_priority_min (int policy)
 +{
 +  if (!known_policy (policy))
 +    return __set_errno (EINVAL);
-+  return PRIO_ON (policy) ? -16 : 0;
++  return PRIO_ON (policy) ? -16 : RT_ON (policy) ? 1 : 0;
 +}
 +
 +int
@@ -14676,7 +14769,7 @@ index 0000000..afbcdb9
 +{
 +  if (!known_policy (policy))
 +    return __set_errno (EINVAL);
-+  return PRIO_ON (policy) ? 15 : 0;
++  return PRIO_ON (policy) ? 15 : RT_ON (policy) ? 99 : 0;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 index 2109ed1..e14b51a 100644
