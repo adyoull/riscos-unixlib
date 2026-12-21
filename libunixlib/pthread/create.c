@@ -79,6 +79,8 @@ create_aux (pthread_t *threadin, const pthread_attr_t *attr,
   thread->start_routine = start_routine;
   thread->arg = arg;
   thread->magic = PTHREAD_MAGIC;
+  /* (P162) Set in MWC as it starts.  */
+  thread->__param.sched_priority = __ul_sched_initial_priority (attr);
 
   int r = __ul_mwc_start_thread (thread);
   if (r != 0)
@@ -179,6 +181,10 @@ create_core0 (pthread_t *threadin, const pthread_attr_t *attr,
       __pthread_enable_ints ();
       return EAGAIN;
     }
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* (P162) Recorded only: core 0 keeps the round robin.  */
+  thread->__param.sched_priority = __ul_sched_initial_priority (attr);
+#endif
 
 #if __UNIXLIB_CHUNKED_STACK
   thread->stack_size = PTHREAD_STACK_MIN;

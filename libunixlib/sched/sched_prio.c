@@ -16,12 +16,25 @@ known_policy (int policy)
 	 || policy == SCHED_RR || policy == SCHED_SPORADIC;
 }
 
+/* 2026 (P162): with MWC 1.17 (level 16), once the program has made a
+   thread on a worker core, SCHED_OTHER has priorities -16 to 15 (0
+   normal); threads on core 0 accept one but keep the round robin
+   (pthread/schedparam.c).  Otherwise (no MWC, no worker cores, an older
+   MWC, or a program that uses one core) the range is still 0 to 0.  */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#include <pthread.h>
+#include <internal/mwc.h>
+#define PRIO_ON(policy) ((policy) == SCHED_OTHER && __ul_mwc_prio_known ())
+#else
+#define PRIO_ON(policy) 0
+#endif
+
 int
 sched_get_priority_min (int policy)
 {
   if (!known_policy (policy))
     return __set_errno (EINVAL);
-  return 0;
+  return PRIO_ON (policy) ? -16 : 0;
 }
 
 int
@@ -29,5 +42,5 @@ sched_get_priority_max (int policy)
 {
   if (!known_policy (policy))
     return __set_errno (EINVAL);
-  return 0;
+  return PRIO_ON (policy) ? 15 : 0;
 }

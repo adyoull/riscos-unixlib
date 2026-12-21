@@ -167,6 +167,10 @@ extern int __ul_mwc_resume_thread (pthread_t thread);
 extern int __ul_mwc_thread_registers (pthread_t thread, int *regs);
 extern void __ul_mwc_suspend_core0 (pthread_t thread);
 extern int __ul_mwc_aux_self (void);
+/* (P162) Thread priorities on the worker cores (MWC level 16).  */
+extern int __ul_mwc_prio_known (void);
+extern int __ul_mwc_priority (pthread_t thread, int set, int *prio);
+extern int __ul_sched_initial_priority (const pthread_attr_t *attr);
 /* 2026 (P91): signal/post.c; raise SIGNO for an aux thread's fault.  */
 extern void __ul_exception_from_worker (int signo, unsigned int pc,
 					unsigned int far, int kind);

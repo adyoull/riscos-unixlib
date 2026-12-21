@@ -77,6 +77,7 @@
 #define MWC_ThreadResume 23	/* level 6 */
 #define MWC_SetFaultEntry 26	/* level 14 */
 #define MWC_ResumeContext 27	/* level 14, on the worker */
+#define MWC_SetPriority  28	/* level 16 (P162) */
 
 #define FUTEX_WOKEN    0
 #define FUTEX_DIFFERED 1
@@ -1661,6 +1662,9 @@ __ul_mwc_start_thread (pthread_t thread)
 	  parent = (int) __pthread_running_thread;
 	}
     }
+  /* (P162) Read before it starts: a detached thread could end and be
+     freed before ThreadCreate returns.  */
+  int prio = thread->__param.sched_priority;
   trace ("ThreadCreate", (unsigned) thread, sp);
   if (_swix (MWC_SWI (MWC_ThreadCreate), _INR(0,6) | _OUT(0),
 	     (int) aux_entry, (int) thread, sp, flags, (int) thread,
@@ -1675,6 +1679,12 @@ __ul_mwc_start_thread (pthread_t thread)
       return from_aux ? EAGAIN : -1;
     }
 
+  /* (P162) Its priority, straight away (MWC doesn't inherit one).  With
+     the handle, never 0, which from core 0 is an error; if the thread
+     has already ended, MWC says so and that's no matter.  */
+  if (prio != 0 && __ul_mwc.level >= 16)
+    (void) _swix (MWC_SWI (MWC_SetPriority), _INR(0,1), handle, prio);
+
   volatile int *state = NULL;
   trace ("ThreadCreate done", (unsigned) thread, handle);
   (void) _swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(8), handle, &state);
@@ -1683,6 +1693,49 @@ __ul_mwc_start_thread (pthread_t thread)
   thread->mwc_handle = handle;
   thread->mwc_state = state;
   __pthread_enable_ints ();
+  return 0;
+}
+
+/* 2026 (P162, from Multicore, 21 Dec): thread priorities, MWC 1.17
+   (interface level 16).  Only threads on the worker cores have one: MWC
+   runs the highest ready one there, and one passed over 16 times runs
+   once, so none starves.  Threads on core 0 keep UnixLib's round robin,
+   whatever their recorded priority (a busy high one could otherwise stop
+   the Wimp_Poll loop on a single core).  Whether priorities exist: MWC
+   level 16 with at least one worker core, and only once the program
+   uses MWC (its first thread on a worker core has been made: MWC is
+   looked for at the first clock read too, so "asked" isn't enough).  So
+   a program that runs on one core sees no priorities at all (range 0..0,
+   only 0 accepted), and nothing here looks for MWC (mwctest's "looked
+   for only when asked").  */
+int
+__ul_mwc_prio_known (void)
+{
+  return __ul_mwc_on && __ul_mwc.present && __ul_mwc.level >= 16;
+}
+
+/* Set (SET 1, *PRIO given) or read (SET 0, *PRIO given back) THREAD's
+   priority in MWC.  0 done; ESRCH MWC no longer has the thread; EINVAL
+   another error; -1 THREAD isn't on a worker core, or there are no
+   priorities (nothing done).  */
+int
+__ul_mwc_priority (pthread_t thread, int set, int *prio)
+{
+  if (!__ul_mwc_on || !thread->mwc_aux || !__ul_mwc_prio_known ())
+    return -1;
+  /* r0 = 0 only for an aux thread itself (from core 0 it's an error).  */
+  pthread_t self = aux_self ();
+  int handle = thread == self ? 0 : thread->mwc_handle;
+  if (thread != self && handle == 0)
+    return -1;
+  int old = 0;
+  const _kernel_oserror *e
+    = _swix (MWC_SWI (MWC_SetPriority), _INR(0,1) | _OUT(0), handle,
+	     set ? *prio : (int) 0x80000000, &old);
+  if (e != NULL)
+    return (e->errnum & 0xFFFFFF) == 0x824408 ? ESRCH : EINVAL;
+  if (!set)
+    *prio = old;
   return 0;
 }
 
