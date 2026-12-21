@@ -28,6 +28,13 @@
    mzero   (rc4, P158) whether a 1 MB malloc reusing freed memory comes
 	   back zeroed: "not zeroed" normally (P152), "zeroed" with
 	   UnixLib$MallocZero 1.  Prints which; PASS either way.
+   zfill   (rc6, for the A9 "write full line of zeros" mode) write
+	   bandwidth of an 8 MB buffer, best of 5, in MB/s: memset with
+	   0 and with &5A, an STM loop (8 registers, 32 bytes, one cache
+	   line on the A9) of zeros and of &5A, and the time of 100 x
+	   calloc (1 MB) and 100 x malloc (1 MB) (zeroed by default, P160).
+	   Every zero fill is read back: all of it must be 0.  The mode
+	   only speeds up zeros, so the &5A figures are the control.
    held    (rc3, P156) a thread on another core that sleeps (usleep, a
 	   timed condition wait) while it holds UnixLib's lock must not
 	   stop the other threads: they get the lock while it sleeps.
@@ -762,6 +769,116 @@ test_mzero (void)
   check (q != NULL, "mzero: done");
 }
 
+/* ---- rc6: zero fill bandwidth (the A9's full line of zeros) ---- */
+
+#define ZF_SIZE (8 * 1024 * 1024)
+
+static void
+zf_stm (void *buf, size_t len, unsigned int v)
+{
+  /* 32 bytes a store: a whole A9 cache line when BUF is 32-aligned.  */
+  register unsigned int r2 __asm__ ("r2") = v;
+  register unsigned int r3 __asm__ ("r3") = v;
+  register unsigned int r4 __asm__ ("r4") = v;
+  register unsigned int r5 __asm__ ("r5") = v;
+  register unsigned int r6 __asm__ ("r6") = v;
+  register unsigned int r7 __asm__ ("r7") = v;
+  register unsigned int r8 __asm__ ("r8") = v;
+  register unsigned int r9 __asm__ ("r9") = v;
+  char *p = buf, *end = p + len;
+  while (p < end)
+    __asm__ volatile ("stmia %0!, {r2-r9}"
+		      : "+r" (p)
+		      : "r" (r2), "r" (r3), "r" (r4), "r" (r5), "r" (r6),
+			"r" (r7), "r" (r8), "r" (r9)
+		      : "memory");
+}
+
+static int
+zf_all (const unsigned char *b, size_t len, unsigned char v)
+{
+  const unsigned int *w = (const unsigned int *) b;
+  unsigned int vv = v * 0x01010101u;
+  for (size_t i = 0; i < len / 4; i++)
+    if (w[i] != vv)
+      return 0;
+  return 1;
+}
+
+static double
+zf_best (unsigned char *b, int how, unsigned int v, int *ok)
+{
+  double best = 1e9;
+  for (int r = 0; r < 5; r++)
+    {
+      memset (b, (int) (v ? 0 : 0x77), ZF_SIZE);	/* not already v */
+      double t0 = now_ms ();
+      if (how == 0)
+	memset (b, (int) (v & 0xFF), ZF_SIZE);
+      else
+	zf_stm (b, ZF_SIZE, v);
+      double t = now_ms () - t0;
+      if (t < best)
+	best = t;
+      if (!zf_all (b, ZF_SIZE, (unsigned char) v))
+	*ok = 0;
+    }
+  return best > 0 ? ZF_SIZE / (1024.0 * 1024.0) / (best / 1000.0) : 0;
+}
+
+static void
+test_zfill (void)
+{
+  unsigned char *raw = malloc (ZF_SIZE + 64);
+  if (!raw)
+    {
+      check (0, "zfill: malloc 8 MB");
+      return;
+    }
+  unsigned char *b = (unsigned char *) (((unsigned long) raw + 31) & ~31ul);
+  int ok = 1;
+  double m0 = zf_best (b, 0, 0, &ok);
+  double m5 = zf_best (b, 0, 0x5A5A5A5A, &ok);
+  double s0 = zf_best (b, 1, 0, &ok);
+  double s5 = zf_best (b, 1, 0x5A5A5A5A, &ok);
+  printf ("  zfill: 8 MB, best of 5, MB/s: memset 0 %.0f, memset &5A %.0f;"
+	  " STM 0 %.0f, STM &5A %.0f\n", m0, m5, s0, s5);
+  check (ok, "zfill: every fill reads back as written");
+  free (raw);
+
+  int cz = 1;
+  double t0 = now_ms ();
+  for (int i = 0; i < 100; i++)
+    {
+      unsigned char *c = calloc (1, 1024 * 1024);
+      if (!c)
+	{
+	  cz = 0;
+	  break;
+	}
+      if (!zf_all (c, 1024 * 1024, 0))
+	cz = 0;
+      memset (c, 0x5A, 1024 * 1024);	/* dirty it for the next one */
+      free (c);
+    }
+  double tc = now_ms () - t0;
+  t0 = now_ms ();
+  for (int i = 0; i < 100; i++)
+    {
+      unsigned char *c = malloc (1024 * 1024);
+      if (!c)
+	break;
+      c[0] = 1;
+      free (c);
+    }
+  double tm = now_ms () - t0;
+  printf ("  zfill: 100 x calloc (1 MB) + check + dirty + free %.1f ms;"
+	  " 100 x malloc (1 MB) + free %.1f ms (UnixLib$MallocZero %s)\n",
+	  tc, tm, getenv ("UnixLib$MallocZero")
+	  ? getenv ("UnixLib$MallocZero") : "unset");
+  check (cz, "zfill: calloc's memory is all zero");
+}
+
 int
 main (int argc, char **argv)
 {
@@ -785,6 +902,8 @@ main (int argc, char **argv)
     test_held ();
   if (strcmp (what, "mzero") == 0)
     test_mzero ();
+  if (strcmp (what, "zfill") == 0)
+    test_zfill ();
   printf ("PerfTest: %s\n", failures ? "FAIL" : "PASS");
   return failures != 0;
 }
