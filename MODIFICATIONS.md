@@ -3987,6 +3987,44 @@ An audit of every hold found no leak in the source. On core 0 the same wait with
   So there's no throughput cost.
 - **RA and RB:** the same as before.
 
+### P162. Thread priorities on the worker cores, single-core safe (`pthread/schedparam.c`, `sched/sched_prio.c`, `pthread/mwcrun.c`, `pthread/create.c`) - commit `6f6934f`
+
+**Why.** MWC 1.17 (interface level 16, 21 Dec) adds `MWC_SetPriority`:
+- priorities run -16..15, with 0 normal;
+- a worker core runs the highest-priority ready thread, and one passed over 16 times runs once, so none starves;
+- there's no inheritance.
+
+Multicore asked UnixLib to map POSIX's calls onto it. The owner's condition: it must be single-core safe.
+
+**Change.** Only when the program uses MWC (its first thread on a worker core has been made), MWC is level 16 or later and it has a worker core:
+- `sched_get_priority_min/max (SCHED_OTHER)` give -16 and 15.
+- **`pthread_setschedparam`:**
+  - **A thread on a worker core:** set in MWC (`MWC_SetPriority` with its handle; r0 = 0 only for a thread setting itself). The value is also recorded. ESRCH if MWC no longer has the thread.
+  - **A thread on core 0:** recorded, with **no effect**. UnixLib's switcher stays round robin, so a busy high-priority thread can't stop the Wimp_Poll loop on a single core.
+- **`pthread_getschedparam`:** a worker thread's priority is read from MWC (r1 = &80000000), so a change made in !Cores shows.
+- **`pthread_create`:**
+  - A non-zero priority in the attribute is used, and set in MWC straight after `MWC_ThreadCreate`, with the handle (the thread may already have ended).
+  - Otherwise the creator's recorded priority is inherited.
+  - `pthread_attr_t` has no room for the inherit-scheduling choice (its layout is public), so a non-zero priority counts as `PTHREAD_EXPLICIT_SCHED`.
+- **Otherwise everything is as before:** no MWC, no worker core, an older MWC, or a program that runs on one core. The range is 0..0, only 0 is accepted, and nothing here makes an MWC call or looks for MWC (mwctest's "looked for only when asked").
+- **No priority inheritance in MWC:** a high worker thread waiting on a mutex that a low one holds waits for the low one's turns, at worst about one in 17 while higher ones are busy. It's a slowdown, not a hang, because mutexes sleep.
+- `nice` and `setpriority` are unchanged.
+
+**Verification.** New `mwcruntest prio`, run twice on each machine, with MWC 1.17 (level 16):
+- before the first worker thread: range 0..0, and 1 refused;
+- after it: range -16..15;
+- core 0 accepts 5 and reads it back; 16 and -17 refused;
+- a worker thread set to -3 reads back -3 through MWC; an attribute of 4 gives 4; an inherited 2 gives 2;
+- **core 0 stays round robin:** main at 15 against a core-0 thread at -16 got 95M/133M and 141M/89M loops in 1 s (Pi), and 110M/75M and 72M/113M (ARMX6). Roughly equal, as before.
+- **4 busy worker threads at 0 and 4 at -1 on 3 workers:** 83–85% / 15–17% on the Pi and 83% / 17% on the ARMX6 (Multicore's own figure is 86/14).
+
+**First version (not released):**
+- It looked for MWC when asked for the range, and at every `pthread_create`.
+- mwctest ("MWC looked for only when asked") and `schedtest` (range 0..0 for a program on one core) failed in RB and RA.
+- It now only counts once the program uses MWC, which is also the single-core-safe answer.
+
+**Regression:** RA and RB on the Pi are the same as before.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
