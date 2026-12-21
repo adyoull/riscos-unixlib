@@ -157,6 +157,12 @@
                core 0 woken by an aux thread still works.  (P161) Prints
                the longest stretch of ticks with no switch, and the
                ticker's counters for a phase that fails.
+     prio      (P162) thread priorities with MWC 1.17 (level 16): none
+               before the program's first worker thread; the range, set/get on core 0 (recorded, no effect) and on a
+               worker (through MWC), explicit and inherited priorities,
+               core 0 still round robin (15 against -16), and the split
+               between busy worker threads at 0 and -1.  Without level 16:
+               that nothing changes (range 0..0, only 0 accepted).
      cbgap [aux [plain|counter|swi|clock]] (P161) main and a second
                core-0 thread spin (AUX threads on other cores): the
                ticks, callbacks and switches, and the longest run of
@@ -3884,6 +3890,216 @@ cbgap_mode (int naux)
   return !(loops && cg_c0_work);
 }
 
+
+/* (P162) prio: thread priorities (MWC 1.17, interface level 16).  */
+static volatile int pr_stop;
+static volatile unsigned long pr_work[16];
+
+static void *
+pr_spin (void *arg)
+{
+  int i = (int) (long) arg;
+  while (!pr_stop)
+    pr_work[i]++;
+  return NULL;
+}
+
+static void *
+pr_wait (void *arg)
+{
+  (void) arg;
+  while (!pr_stop)
+    usleep (1000);
+  return NULL;
+}
+
+static volatile long long pr_slept;
+static volatile int pr_sleep_r, pr_sleep_errno;
+
+static void *
+pr_stopper (void *arg)
+{
+  (void) arg;
+  long long t0 = now_ns ();
+  struct timespec d = { 1, 0 };
+  pr_sleep_r = nanosleep (&d, NULL);	/* (usleep takes under 1 s) */
+  pr_sleep_errno = errno;
+  pr_slept = now_ns () - t0;
+  pr_stop = 1;
+  return NULL;
+}
+
+static int
+pr_get (pthread_t t)
+{
+  int pol = -1;
+  struct sched_param sp = { 99 };
+  if (pthread_getschedparam (t, &pol, &sp) != 0 || pol != SCHED_OTHER)
+    return 999;
+  return sp.sched_priority;
+}
+
+static int
+pr_set (pthread_t t, int p)
+{
+  struct sched_param sp = { p };
+  return pthread_setschedparam (t, SCHED_OTHER, &sp);
+}
+
+static int
+prio_mode (void)
+{
+  int bad = 0;
+  pthread_t me = pthread_self ();
+  /* Single-core safe: before the program has a thread on a worker core,
+     no priorities, whatever MWC is loaded.  */
+  if (sched_get_priority_min (SCHED_OTHER) != 0
+      || sched_get_priority_max (SCHED_OTHER) != 0
+      || pr_set (me, 1) != EINVAL)
+    printf ("WRONG: priorities before any worker thread\n"), bad++;
+  /* A worker thread, made now (it waits for pr_stop).  */
+  pr_stop = 0;
+  pthread_t w;
+  if (make (&w, pr_wait, NULL) != 0)
+    {
+      printf ("WRONG: no worker thread\nFAIL\n");
+      return 1;
+    }
+  int lo = sched_get_priority_min (SCHED_OTHER);
+  int hi = sched_get_priority_max (SCHED_OTHER);
+  printf ("prio: MWC level %d, %d workers; SCHED_OTHER range %d..%d\n",
+	  __ul_mwc.level, __ul_mwc.workers, lo, hi);
+  if (__ul_mwc.level < 16 || __ul_mwc.workers < 1)
+    {
+      /* Single-core safe: nothing changes.  */
+      if (lo != 0 || hi != 0)
+	printf ("WRONG: range should be 0..0\n"), bad++;
+      if (pr_set (me, 0) != 0 || pr_set (me, 1) != EINVAL || pr_get (me) != 0)
+	printf ("WRONG: only 0 should be accepted\n"), bad++;
+      pthread_attr_t a = aux_attr;
+      struct sched_param sp = { 5 };
+      pthread_attr_setschedparam (&a, &sp);
+      pthread_t t;
+      if (pthread_create (&t, &a, pr_wait, NULL) == 0)
+	{
+	  if (pr_get (t) != 0)
+	    printf ("WRONG: a new thread's priority %d, not 0\n", pr_get (t)),
+	    bad++;
+	  pr_stop = 1;
+	  pthread_join (t, NULL);
+	}
+      pr_stop = 1;
+      pthread_join (w, NULL);
+      printf ("%s\n", bad ? "FAIL" : "PASS");
+      return bad != 0;
+    }
+  if (lo != -16 || hi != 15)
+    printf ("WRONG: range should be -16..15\n"), bad++;
+
+  /* Core 0: accepted and recorded, no effect.  */
+  if (pr_set (me, 5) != 0 || pr_get (me) != 5)
+    printf ("WRONG: core 0: set 5, got %d\n", pr_get (me)), bad++;
+  if (pr_set (me, 16) != EINVAL || pr_set (me, -17) != EINVAL)
+    printf ("WRONG: out of range accepted\n"), bad++;
+  pr_set (me, 0);
+
+  /* The worker thread: set, read back through MWC.  */
+  if (pr_get (w) != 0)
+    printf ("WRONG: worker starts at %d\n", pr_get (w)), bad++;
+  if (pr_set (w, -3) != 0 || pr_get (w) != -3)
+    printf ("WRONG: worker: set -3, got %d\n", pr_get (w)), bad++;
+  /* Explicit, through the attribute.  */
+  pthread_attr_t a = aux_attr;
+  struct sched_param sp = { 4 };
+  pthread_attr_setinheritsched (&a, PTHREAD_EXPLICIT_SCHED);
+  pthread_attr_setschedparam (&a, &sp);
+  pthread_t e;
+  if (pthread_create (&e, &a, pr_wait, NULL) != 0 || pr_get (e) != 4)
+    printf ("WRONG: explicit 4, got %d\n", pr_get (e)), bad++;
+  /* Inherited from the creator (main's recorded 2).  */
+  pr_set (me, 2);
+  pthread_t h;
+  if (make (&h, pr_wait, NULL) != 0 || pr_get (h) != 2)
+    printf ("WRONG: inherited 2, got %d\n", pr_get (h)), bad++;
+  pr_set (me, 0);
+  pr_stop = 1;
+  pthread_join (w, NULL);
+  pthread_join (e, NULL);
+  pthread_join (h, NULL);
+
+  /* Core 0 keeps the round robin: main at 15, another core-0 thread at
+     -16, both spinning: neither gets more than three times the other.  */
+  pr_set (me, 15);
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  sp.sched_priority = -16;
+  pthread_attr_setschedparam (&c0, &sp);
+  pr_stop = 0;
+  pr_work[0] = pr_work[1] = 0;
+  pthread_t c, stopper;
+  pthread_create (&c, &c0, pr_spin, (void *) 1);
+  /* A worker stops them after 1 s (main only spins).  */
+  make (&stopper, pr_stopper, NULL);
+  while (!pr_stop)
+    pr_work[0]++;
+  pthread_join (c, NULL);
+  pthread_join (stopper, NULL);
+  pr_set (me, 0);
+  printf ("prio: core 0, main at 15 %lu loops, a thread at -16 %lu"
+	  " (the stopper slept %lld ms, nanosleep %d, errno %d)\n",
+	  pr_work[0], pr_work[1], pr_slept / 1000000, pr_sleep_r,
+	  pr_sleep_errno);
+  if (pr_work[0] == 0 || pr_work[1] == 0 || pr_work[0] > 3 * pr_work[1]
+      || pr_work[1] > 3 * pr_work[0])
+    printf ("WRONG: core 0's turns should stay about equal\n"), bad++;
+
+  /* On the workers: more busy threads than workers, half at 0, half at
+     -1: those at 0 should get most of the time (MWC: about 86/14).  */
+  int n = __ul_mwc.workers + 1;
+  if (n > 8)
+    n = 8;
+  pthread_t s[16];
+  pr_stop = 0;
+  for (int i = 0; i < 2 * n; i++)
+    {
+      pr_work[i] = 0;
+      pthread_attr_t b = aux_attr;
+      struct sched_param q = { i < n ? 0 : -1 };
+      pthread_attr_setschedparam (&b, &q);
+      if (pthread_create (&s[i], &b, pr_spin, (void *) (long) i) != 0)
+	{
+	  printf ("WRONG: thread %d not made\n", i);
+	  bad++;
+	}
+      if (i >= n)
+	pr_set (s[i], -1);	/* (as the attribute: set again while it runs) */
+    }
+  long long t0 = now_ns ();
+  struct timespec d2 = { 2, 0 };
+  int ur = nanosleep (&d2, NULL);
+  long long t1 = now_ns ();
+  pr_stop = 1;
+  printf ("prio: main slept %lld ms (nanosleep %d)\n", (t1 - t0) / 1000000, ur);
+  unsigned long long high = 0, low = 0;
+  for (int i = 0; i < 2 * n; i++)
+    {
+      pthread_join (s[i], NULL);
+      if (i < n)
+	high += pr_work[i];
+      else
+	low += pr_work[i];
+    }
+  unsigned int share = high + low ? (unsigned int) (high * 100 / (high + low))
+		       : 0;
+  printf ("prio: workers, %d threads at 0 and %d at -1: %u%% / %u%%\n", n, n,
+	  share, 100 - share);
+  if (share < 70)
+    printf ("WRONG: the threads at 0 should get most of the time\n"), bad++;
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
 /* (P79) Octave's gap 23: a pthread_atfork prepare handler that joins a
    thread on another core (as OpenBLAS's does), run by popen's vfork.
    popen held thread switching off across the call, so the join's wait
@@ -5938,6 +6154,8 @@ main (int argc, char **argv)
     return trimrace_mode (argc, argv);
   if (strcmp (mode, "fatalmap") == 0)
     return fatalmap_mode ();
+  if (strcmp (mode, "prio") == 0)
+    return prio_mode ();
   if (strcmp (mode, "cbgap") == 0)
     {
       if (argc > 3)
