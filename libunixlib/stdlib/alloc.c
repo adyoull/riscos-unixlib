@@ -1417,8 +1417,8 @@ static int ul_malloc_zero_wanted (void);	/* (P158) below */
 static void *
 ul_map_nozero (size_t size)
 {
-  /* (P158) *Set UnixLib$MallocZero 1: zeroed, as before P152 (a test
-     for code that relied on it).  */
+  /* (P160) Zeroed, as before P152, unless *Set UnixLib$MallocZero 0
+     (P158 made it a switch; P160 makes zeroed the default again).  */
   if (ul_malloc_zero_wanted ())
     return MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE);
   void *p = __pmp_mmap_nozero (size);
@@ -4397,10 +4397,12 @@ tc_room (const struct __ul_tcache *tc, int idx, CHUNK_SIZE_T size)
 }
 
 #ifdef UL_BIG_AREAS
-/* 2026 (P158, from Strada, 21 Dec): with UnixLib$MallocZero set to 1
-   when the program starts, malloc's blocks from the own mmap area are
-   zeroed again, as before P152, to test whether a crash comes from code
-   that wrongly relied on that.  Read once (with malloc's lock held).  */
+/* 2026 (P158, from Strada, 21 Dec): UnixLib$MallocZero chooses whether
+   malloc's blocks from the own mmap area are zeroed, as before P152.
+   (P160, 21 Dec) Zeroed is the default again, because code that wrongly
+   relies on it is common in ported software; *Set UnixLib$MallocZero 0
+   when the program starts gives P152's faster unzeroed blocks.  Read once
+   (with malloc's lock held).  */
 static int ul_malloc_zero = -1;
 
 static int
@@ -4413,7 +4415,7 @@ ul_malloc_zero_wanted (void)
       ul_malloc_zero = _swix (OS_ReadVarVal, _INR(0,4) | _OUT(2),
 			      "UnixLib$MallocZero", v, sizeof (v) - 1, 0, 3,
 			      &len) == NULL
-		       && len == 1 && v[0] == '1';
+		       && len == 1 && v[0] == '0' ? 0 : 1;
     }
   return ul_malloc_zero;
 }
