@@ -18473,7 +18473,7 @@ index 169ee9e..0ffdbe0 100644
  	ret = __vfprintf(fp, fmt0, ap);
  	/* FUNLOCKFILE(fp); */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
-index 46a40ba..9a9cf52 100644
+index 46a40ba..d38bfb7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/stdlib/alloc.c
 @@ -741,20 +741,7 @@ extern "C" {
@@ -18554,8 +18554,8 @@ index 46a40ba..9a9cf52 100644
 +static void *
 +ul_map_nozero (size_t size)
 +{
-+  /* (P158) *Set UnixLib$MallocZero 1: zeroed, as before P152 (a test
-+     for code that relied on it).  */
++  /* (P160) Zeroed, as before P152, unless *Set UnixLib$MallocZero 0
++     (P158 made it a switch; P160 makes zeroed the default again).  */
 +  if (ul_malloc_zero_wanted ())
 +    return MMAP(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE);
 +  void *p = __pmp_mmap_nozero (size);
@@ -19034,7 +19034,7 @@ index 46a40ba..9a9cf52 100644
  
      if (cp != (char*)MORECORE_FAILURE) {
  
-@@ -3905,6 +4131,542 @@ void *malloc_trim_unlocked (void *state, size_t pad)
+@@ -3905,6 +4131,544 @@ void *malloc_trim_unlocked (void *state, size_t pad)
  #endif
  }
  
@@ -19304,10 +19304,12 @@ index 46a40ba..9a9cf52 100644
 +}
 +
 +#ifdef UL_BIG_AREAS
-+/* 2026 (P158, from Strada, 21 Dec): with UnixLib$MallocZero set to 1
-+   when the program starts, malloc's blocks from the own mmap area are
-+   zeroed again, as before P152, to test whether a crash comes from code
-+   that wrongly relied on that.  Read once (with malloc's lock held).  */
++/* 2026 (P158, from Strada, 21 Dec): UnixLib$MallocZero chooses whether
++   malloc's blocks from the own mmap area are zeroed, as before P152.
++   (P160, 21 Dec) Zeroed is the default again, because code that wrongly
++   relies on it is common in ported software; *Set UnixLib$MallocZero 0
++   when the program starts gives P152's faster unzeroed blocks.  Read once
++   (with malloc's lock held).  */
 +static int ul_malloc_zero = -1;
 +
 +static int
@@ -19320,7 +19322,7 @@ index 46a40ba..9a9cf52 100644
 +      ul_malloc_zero = _swix (OS_ReadVarVal, _INR(0,4) | _OUT(2),
 +			      "UnixLib$MallocZero", v, sizeof (v) - 1, 0, 3,
 +			      &len) == NULL
-+		       && len == 1 && v[0] == '1';
++		       && len == 1 && v[0] == '0' ? 0 : 1;
 +    }
 +  return ul_malloc_zero;
 +}
@@ -19577,7 +19579,7 @@ index 46a40ba..9a9cf52 100644
  
  /* Standard C malloc interface functions.  Note that we explicitly
     disable contexting switching rather than use a mutex here, because
-@@ -3916,7 +4678,54 @@ void *__malloc (size_t bytes)
+@@ -3916,7 +4680,54 @@ void *__malloc (size_t bytes)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -19632,7 +19634,7 @@ index 46a40ba..9a9cf52 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = malloc_unlocked (gbl->malloc_state, bytes);
-@@ -3930,6 +4739,88 @@ void __free (void *ptr)
+@@ -3930,6 +4741,88 @@ void __free (void *ptr)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -19721,7 +19723,7 @@ index 46a40ba..9a9cf52 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    free_unlocked (gbl->malloc_state, ptr);
-@@ -3942,6 +4833,37 @@ void *__realloc (void *ptr, size_t bytes)
+@@ -3942,6 +4835,37 @@ void *__realloc (void *ptr, size_t bytes)
  {
    struct ul_global *gbl = &__ul_global;
  
@@ -19759,7 +19761,7 @@ index 46a40ba..9a9cf52 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = realloc_unlocked (gbl->malloc_state, ptr, bytes);
-@@ -3957,6 +4879,12 @@ void *__memalign (size_t alignment, size_t bytes)
+@@ -3957,6 +4881,12 @@ void *__memalign (size_t alignment, size_t bytes)
    void *ptr;
    struct ul_global *gbl = &__ul_global;
  
@@ -19772,7 +19774,7 @@ index 46a40ba..9a9cf52 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = memalign_unlocked (gbl->malloc_state, alignment, bytes);
-@@ -3982,6 +4910,22 @@ int __posix_memalign(void **memptr, size_t alignment, size_t size)
+@@ -3982,6 +4912,22 @@ int __posix_memalign(void **memptr, size_t alignment, size_t size)
  }
  weak_alias (__posix_memalign, posix_memalign)
  
@@ -19795,7 +19797,7 @@ index 46a40ba..9a9cf52 100644
  void *__valloc (size_t bytes)
  {
    void *ptr;
-@@ -4015,6 +4959,26 @@ void *__calloc (size_t n, size_t elem_size)
+@@ -4015,6 +4961,26 @@ void *__calloc (size_t n, size_t elem_size)
    void *ptr;
    struct ul_global *gbl = &__ul_global;
  
@@ -19822,7 +19824,7 @@ index 46a40ba..9a9cf52 100644
    if (gbl->pthread_system_running)
      __pthread_disable_ints ();
    ptr = int_calloc (gbl->malloc_state, n, elem_size);
-@@ -4050,6 +5014,448 @@ int __malloc_trim (size_t bytes)
+@@ -4050,6 +5016,448 @@ int __malloc_trim (size_t bytes)
  }
  weak_alias (__malloc_trim, malloc_trim)
  
@@ -20271,7 +20273,7 @@ index 46a40ba..9a9cf52 100644
  
  /*
     There is exactly one instance of this struct in this malloc.
-@@ -4066,4 +5472,5 @@ void __ul_malloc_init (void)
+@@ -4066,4 +5474,5 @@ void __ul_malloc_init (void)
  {
    __ul_global.malloc_state = (void *) &gbl_state;
    malloc_init_state (__ul_global.malloc_state);
