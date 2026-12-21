@@ -3891,7 +3891,7 @@ An audit of every hold found no leak in the source. On core 0 the same wait with
 
 **Change.** The key is made under the hold (which nests), checked twice with acquire and release, and never waits. If making it called `getenv` again (malloc's logging), the inner call's key is kept and the outer one's is deleted.
 
-### P158. `UnixLib$MallocZero 1` zeroes malloc's large blocks again (`stdlib/alloc.c`) - commit see CHANGELOG
+### P158. `UnixLib$MallocZero 1` zeroes malloc's large blocks again (`stdlib/alloc.c`) - commit `3c551fd`
 
 **Why.** Strada, 21 Dec: its network task crashed once, at start-up on the ARMX6, in fontconfig's `FcStrSetMember`, reading a pointer that held leftover data. Strada asked for a way to tell whether code that wrongly relied on P152's large blocks being zeroed was to blame.
 
