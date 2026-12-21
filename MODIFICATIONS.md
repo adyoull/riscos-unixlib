@@ -3924,6 +3924,28 @@ An audit of every hold found no leak in the source. On core 0 the same wait with
 - `perftest alloc` and `numeric` with the check on: PASS.
 - RA and RB: the same as 5.0.3.14.
 
+### P160. Malloc's large blocks are zeroed again by default (`stdlib/alloc.c`) - commit `e5e857d`
+
+**Why.** P152 stopped zeroing malloc's blocks of 64 KB and over. That's allowed by C, but ported software often relies on new memory being zero without asking for it, and Strada's crashes this week made that a live question. The owner decided zeroed is the safer default.
+
+**Change.**
+- Blocks from the own mmap area are zeroed again, as before P152.
+- `*Set UnixLib$MallocZero 0` before the program starts gives P152's unzeroed blocks. P158's `UnixLib$MallocZero 1` now just says the default.
+- The rest of P152 stays:
+  - mmap's pages are zeroed in one place;
+  - mremap's move path zeroes only the tail it doesn't copy over;
+  - calloc zeroes what it returns.
+
+**Cost.** Large mallocs are as fast as before P152, not as fast as with it. On the Pi 4, 200 × malloc(1 MB)+free takes 65.3 ms (rc5: 2.4 ms). calloc zeroes twice again: 200 × calloc(1 MB) takes 93.8 ms (rc5: 61.8 ms).
+
+**Verification.** Pi 4, MWC 1.16:
+- `perftest mzero` with the variable unset: a reused 1 MB block came back zeroed. With `UnixLib$MallocZero 0`: not zeroed.
+- `perftest alloc` and `mchktest ok`: PASS.
+- RA: the same as before.
+- RB: the same as before apart from TickerSolo.
+  - TickerSolo failed once in RB, and in 2 or 3 runs out of 10 when repeated, both with P160 and with `UnixLib$MallocZero 0` (rc5's behaviour).
+  - It is a timing flake in the P132 test, not caused by this change.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.15-rc6 (2026-12-21, pre-release, tag v5.0.3.15-rc6)
+
+- **P160:** malloc's blocks of 64 KB and over are zeroed again by default, as before P152. Ported code that wrongly relies on zeroed memory is common, so this is the safer default.
+  - `*Set UnixLib$MallocZero 0` before starting a program gives rc2's faster unzeroed blocks.
+  - Large mallocs cost what they did before rc2.
+
+**Tested:** Pi 4. RA and RB are the same as before, apart from TickerSolo, a timing flake in that test that rc5's behaviour shows too.
+
 ## 5.0.3.15-rc5 (2026-12-21, pre-release, tag v5.0.3.15-rc5)
 
 - **P159:** `*Set UnixLib$MallocCheck 1` before starting a program to check its heap use.
