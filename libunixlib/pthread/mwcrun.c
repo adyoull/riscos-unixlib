@@ -985,6 +985,8 @@ __ul_lock_stats_write (void)
    lock is taken only in user mode (in SVC mode, as in a signal's set-up,
    spinning would stop MWC's callbacks, so there only the semaphore is
    kept, as for the signal code that changes it directly).  */
+extern void __ul_hold_released_check (void);	/* (P161) ticker.c */
+
 void
 __ul_bkl_disable_slow (void)
 {
@@ -1019,6 +1021,8 @@ __ul_bkl_enable_slow (void)
   bkl_core0_sem_falls (sem - 1);
   __asm__ volatile ("" ::: "memory");
   *work_semaphore () = sem - 1;
+  if (sem == 1)
+    __ul_hold_released_check ();	/* (P161) */
 }
 
 /* 1 if this is the outermost hold: _ints.s then diverts the caller's
@@ -1076,7 +1080,11 @@ __ul_bkl_unprotect_slow (void)
   bkl_core0_sem_falls (sem - 1);
   __asm__ volatile ("" ::: "memory");
   *work_semaphore () = sem > 0 ? sem - 1 : 0;	/* (0 before: one level) */
-  return sem <= 1 && __ul_global.pthread_callback_missed != 0;
+  if (sem <= 1 && __ul_global.pthread_callback_missed != 0)
+    return 1;
+  if (sem <= 1)
+    __ul_hold_released_check ();	/* (P161) */
+  return 0;
 }
 
 /* Whether the calling thread is in a signal handler: never on another

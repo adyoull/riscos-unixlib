@@ -158,6 +158,34 @@ version **2**. UnixLib 5.0.3.1 uses the module only if it is version 2,
 else its own copy; earlier UnixLib uses only version 1, so it ignores
 0.03 and uses its copy (with the old behaviour).
 
+## Ticks lost while held (fixed in 5.0.3.15-rc7, P161)
+
+**Seen:** `mwcruntest tickersolo` failed in 2 or 3 runs out of 10 on the Pi 4 (21 Dec 2026). A second core-0 thread sometimes got no turn for most of a second, and the main thread none back. The failures happened with and without `UnixLib$TickerSolo`.
+
+**Cause:**
+- The handler doesn't ask for a callback while the work semaphore is set (the hold, `__pthread_disable_ints`). Nothing asked for one again when the hold was let go of.
+- A thread that spends most of its time in held code was switched out only by the ticks that happened to land outside the hold. `clock_gettime` on core 0 is an example: its HAL path takes the hold around two SWIs.
+- In `mwcruntest cbgap`, a thread calling `clock_gettime` in a loop got 20 to 50 callbacks for 200 ticks, with stretches of up to 1.4 s with none.
+- With no clock call in the loop, it got 200 for 200.
+
+**Change:**
+- The context switcher notes the `ticks` count it answers, in `__ul_hold_ticks`.
+- When the outermost hold is let go of on core 0, `__pthread_enable_ints`, `__pthread_unprotect_unsafe` and their MWC slow paths compare `ticks` with that note. If it has moved, `__ul_hold_released` (`pthread/ticker.c`) calls `pthread_yield`, as the tick would have switched.
+- It only switches when all of these hold:
+  - in user mode with IRQs on;
+  - the ticker is running;
+  - the program isn't in `Wimp_Poll`;
+  - not inside a switch.
+- The cost is at most one early switch for each tick.
+- The ticker routines (and so the PThreadTicker module) are unchanged.
+- **First tried and dropped:** `OS_SetCallBack` from the release. On the ARMX6 that callback came at a later SWI's return, often inside the next hold, and was skipped again.
+
+**Afterwards:**
+- `cbgap`: 200 ticks give a switch at every one (no run of 2 or more ticks without one) on the Pi 4 and the ARMX6.
+- `tickersolo`: 33 of 33 runs passed on the Pi 4 (32 on their own and one in RB), and 12 of 12 on the ARMX6.
+
+**For tests:** `__pthread_ticker_debug` returns the ticker's counters (switches, callbacks entered, skipped, and returned from at once).
+
 ## `UnixLib$TickerStats`
 
 Set the variable to a file name and every UnixLib program that exits

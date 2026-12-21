@@ -339,6 +339,20 @@ skip_contextswitch:
 	MOV	a2, #0
 	STR	a2, [a1, #4]
 #endif
+#if defined(__ARM_EABI__) && !defined(__SOFTFP__) && defined(__VFP_FP__)
+	@ 2026: count them (__ul_cb_stats[2], for tests).
+	LDR	a1, .L2+16		@ =__ul_cb_stats
+ PICEQ "LDR	a1, [v1, a1]"
+	LDR	a2, [a1, #8]
+	ADD	a2, a2, #1
+	STR	a2, [a1, #8]
+	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE]
+	STR	a2, [a1, #16]		@ [4] the semaphore then
+	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_CALLBACK_SEMAPHORE]
+	STR	a2, [a1, #20]		@ [5] the callback semaphore then
+	LDR	a2, [ip, #15*4]
+	STR	a2, [a1, #24]		@ [6] the pc it would have switched at
+#endif
 	@ Indicate that this context switch did not occur
 	MOV	a1, #1
 	STR	a1, [a3, #GBL_PTH_CALLBACK_MISSED]
@@ -360,6 +374,9 @@ skip_contextswitch:
 	WORD	__pthread_running_thread
 	WORD	__ul_ctx_dbg		@ 2026 (P128)
 	WORD	__ul_ctx_check_stop
+#if defined(__ARM_EABI__) && !defined(__SOFTFP__) && defined(__VFP_FP__)
+	WORD	__ul_cb_stats		@ 2026 (.L2+16)
+#endif
 	DECLARE_FUNCTION __pthread_callback
 
 @ entry:

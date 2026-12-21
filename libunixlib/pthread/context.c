@@ -27,6 +27,9 @@
 #include <sys/debug.h> */
 
 pthread_t __pthread_thread_list = NULL; /* Linked list of all threads */
+/* 2026: context switches made (the ticker's recheck is every 64th; read
+   by __pthread_ticker_debug for tests).  */
+unsigned int __pthread_switches;
 pthread_t __pthread_running_thread = NULL; /* Currently running thread */
 
 /* De-allocates an idle node from the list.  */
@@ -533,9 +536,14 @@ __pthread_context_switch (void)
   /* 2026: every 64 switches (about 1.3 s), check that the Wimp filters
      are registered for the task we are now (pthread/ticker.c).  */
   {
-    static unsigned int switches;
+    extern unsigned int __pthread_switches;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+    extern unsigned int __ul_hold_ticks;
 
-    if ((++switches & 63) == 0)
+    /* (P161) The ticks this switch answers.  */
+    __ul_hold_ticks = __ul_global.pthread_callevery_rma->ticks;
+#endif
+    if ((++__pthread_switches & 63) == 0)
       __pthread_ticker_recheck ();
   }
 

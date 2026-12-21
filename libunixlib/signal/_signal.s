@@ -797,6 +797,12 @@ __h_cback:
 	MOV	lr, ip
  PICEQ "LDR	r11, [ip, #PTHREAD_CALLEVERY_RMA_GOT_PTR]"
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ 2026: count the callbacks (__ul_cb_stats[0], for tests).
+	LDR	a3, .L9e		@ =__ul_cb_stats
+ PICEQ "LDR	a3, [r11, a3]"
+	LDR	a4, [a3]
+	ADD	a4, a4, #1
+	STR	a4, [a3]
 	@ 2026 (P128): with UnixLib$CtxCheck, copy the callback register
 	@ block as the kernel wrote it (__ul_ctx_dbg[7..23]); the paths
 	@ that use it compare it first (a1 = the pc, kept).
@@ -849,6 +855,15 @@ __h_cback:
 	B	__h_cback_common
 
 return_quickly:
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ 2026: count them, and note the pc (__ul_cb_stats[1], [3]).
+	LDR	a2, .L9e		@ =__ul_cb_stats
+ PICEQ "LDR	a2, [r11, a2]"
+	LDR	a4, [a2, #4]
+	ADD	a4, a4, #1
+	STR	a4, [a2, #4]
+	STR	a1, [a2, #12]
+#endif
 	@ 2026 (P58, from riscos-unixlib-web W40): a profile is being made
 	@ (pthread/context.c): note the pc (a1 here on both ways in), which
 	@ no switch will sample.  a2-a4 are reloaded from the block below.
@@ -931,6 +946,8 @@ pv_return_quickly:
 	WORD	__ul_ctx_dbg		@ 2026 (P128)
 .L9d:
 	WORD	__ul_ctx_check_stop
+.L9e:
+	WORD	__ul_cb_stats		@ 2026
 #endif
 
 	@ This is the common entry point for many of the RISC OS exception

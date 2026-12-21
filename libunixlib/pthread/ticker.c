@@ -315,14 +315,20 @@ __pthread_stop_ticker (void)
    has changed, since the filters were registered, move them.  Threads
    started before Wimp_Initialise (an SDL timer or audio thread, say) used
    to leave the ticker running with no filters at all.  */
+static unsigned int rc_calls, rc_early;	/* for __pthread_ticker_debug */
+
 void
 __pthread_ticker_recheck (void)
 {
   struct ul_global *gbl = &__ul_global;
 
+  rc_calls++;
   if (busy || !gbl->pthread_system_running
       || gbl->pthread_num_running_threads <= 1)
-    return;
+    {
+      rc_early++;
+      return;
+    }
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   /* (P132) The idle thread is made before MWC is on: the first switches
      after that find the ticker running for one core-0 thread.  The
@@ -367,6 +373,105 @@ __pthread_ticker_state (int *running, int *held)
   *running = b != NULL && b->ticker_started;
   *held = solo_held;
   return b != NULL ? b->ticks : 0;
+}
+#endif
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* (P161, for tests) Callbacks the handler was entered for, those it
+   returned from at once (the pc wasn't the program's), those the
+   switcher skipped (a critical region), the last pc of the second kind,
+   and for the last skipped one the semaphore, the callback semaphore and
+   the pc (signal/_signal.s, pthread/_context.s).  */
+unsigned int __ul_cb_stats[8];
+static unsigned int hold_callbacks;	/* (P161) switches made at a release */
+
+/* (P161) For tests (mwcruntest tickersolo, cbgap): the ticker's counters
+   and state, 22 words: ticks, foreign ticks, pre-filter calls,
+   post-filter calls, post-filter switches, polling, pending, the work
+   semaphore, the callback semaphore, ticker started, context switches,
+   rechecks, rechecks that returned early, (bit 0) solo held and (bits
+   8-31) the task the filters are for, __ul_cb_stats[0-6], and the
+   switches made at a release of the hold.  */
+void
+__pthread_ticker_debug (unsigned int *v)
+{
+  extern unsigned int __pthread_switches;
+  const struct __pthread_callevery_block *b = block ();
+  for (int i = 0; i < 22; i++)
+    v[i] = 0;
+  if (b != NULL)
+    {
+      v[0] = b->ticks;
+      v[1] = b->foreign_ticks;
+      v[2] = b->pre_calls;
+      v[3] = b->post_calls;
+      v[4] = b->post_switches;
+      v[5] = b->polling;
+      v[6] = b->pending;
+      v[7] = (unsigned int) b->pthread_worksemaphore;
+      v[8] = (unsigned int) b->pthread_callback_semaphore;
+      v[9] = b->ticker_started;
+    }
+  v[10] = __pthread_switches;
+  v[11] = rc_calls;
+  v[12] = rc_early;
+  v[13] = (unsigned int) solo_held | ((unsigned int) filters_for << 8);
+  for (int i = 0; i < 7; i++)
+    v[14 + i] = __ul_cb_stats[i];
+  v[21] = hold_callbacks;
+}
+#endif
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P161): the ticker skips a tick's callback while the hold is taken
+   (the switcher's semaphore, which most of UnixLib takes briefly), and
+   nothing asked for it again: a core-0 thread that spends most of its
+   time in held code (clock_gettime's HAL path, malloc, stdio) was
+   switched out only by the ticks that happened to land outside, so the
+   other core-0 threads could wait a second for a turn (found from
+   TickerSolo's test on the Pi, 21 Dec: 20-40 callbacks for 200 ticks).
+
+   The ticks counter as the last switch, or release, saw it.  When the
+   outermost hold is let go of (_ints.s, mwcrun.c) in user mode on core
+   0 and the counter has moved, a tick came meanwhile (or one whose
+   callback was otherwise not taken): switch now, as the tick would have
+   (pthread_yield, as __pthread_unprotect_unsafe does for a callback
+   missed while held).  At worst that is one early switch a tick.  Not
+   OS_SetCallBack: on the ARMX6 the callback it asks for came at a later
+   SWI's return, often inside the next hold, and was skipped again.  */
+unsigned int __ul_hold_ticks;
+
+void
+__ul_hold_released (void)
+{
+  struct __pthread_callevery_block *b = block ();
+  if (b == NULL)
+    return;
+  unsigned int t = b->ticks;
+  if (t == __ul_hold_ticks)
+    return;
+  __ul_hold_ticks = t;
+  if (!__ul_global.pthread_system_running || !b->ticker_started
+      || b->polling || b->pthread_callback_semaphore
+      || b->pthread_worksemaphore || busy)
+    return;
+  /* User mode with IRQs on: not from a SWI handler, a callback or the
+     signal set-up, which take the hold in SVC mode.  */
+  unsigned int cpsr;
+  __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
+  if ((cpsr & 0x9F) != 0x10)
+    return;
+  hold_callbacks++;
+  pthread_yield ();
+}
+
+/* The same, from the C slow paths (mwcrun.c), on core 0.  */
+void
+__ul_hold_released_check (void)
+{
+  const struct __pthread_callevery_block *b = block ();
+  if (b != NULL && b->ticks != __ul_hold_ticks)
+    __ul_hold_released ();
 }
 #endif
 

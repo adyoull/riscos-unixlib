@@ -87,11 +87,28 @@ __pthread_enable_ints:
 #endif
 	SUB	a1, a1, #1
 	STR	a1, [a2, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE]
+#ifdef __ARM_EABI__
+	@ 2026 (P161): the outermost hold let go of.  If the ticker ticked
+	@ since the last switch, the tick's switch was skipped (the ticker
+	@ doesn't ask for a callback while held): ticker.c asks for it now.
+	TEQ	a1, #0
+	MOVNE	pc, lr
+	PIC_LOAD a3
+	LDR	a4, .L1 + 8		@ =__ul_hold_ticks
+ PICEQ "LDR	a4, [a3, a4]"
+	LDR	a4, [a4]
+	LDR	a3, [a2, #PTHREAD_CALLEVERY_RMA_TICKS]
+	TEQ	a3, a4
+	MOVEQ	pc, lr
+	B	__ul_hold_released
+#else
 	MOV	pc, lr
+#endif
 .L1:
 	WORD	__ul_global
 #ifdef __ARM_EABI__
 	WORD	__ul_mwc_on
+	WORD	__ul_hold_ticks		@ (P161)
 #endif
 #if __UNIXLIB_PARANOID
 semazero:
@@ -269,7 +286,11 @@ __pthread_unprotect_unsafe:
 
 	@ Check if callback missed
 	CMP	a4, #0
+#ifdef __ARM_EABI__
+	BEQ	4f
+#else
 	MOVEQ	pc, lr	@ No callback occured while ints were disabled
+#endif
 
 	LDR	a4, [ip, #PTHREAD_CALLEVERY_RMA_CALLBACK_SEMAPHORE]
 	CMP	a4, #0
@@ -282,10 +303,26 @@ __pthread_unprotect_unsafe:
 	STMFD	sp!, {a1, a2, lr}
 	BL	pthread_yield
 	LDMFD	sp!, {a1, a2, pc}
+#ifdef __ARM_EABI__
+	@ 2026 (P161): no callback was missed, but a tick may have been (its
+	@ switch skipped while held): as __pthread_enable_ints.  ip = block.
+4:
+	PIC_LOAD a3
+	LDR	a4, .L3 + 8		@ =__ul_hold_ticks
+ PICEQ "LDR	a4, [a3, a4]"
+	LDR	a4, [a4]
+	LDR	a3, [ip, #PTHREAD_CALLEVERY_RMA_TICKS]
+	TEQ	a3, a4
+	MOVEQ	pc, lr
+	STMFD	sp!, {a1, a2, lr}
+	BL	__ul_hold_released
+	LDMFD	sp!, {a1, a2, pc}
+#endif
 .L3:
 	WORD	__ul_global
 #ifdef __ARM_EABI__
 	WORD	__ul_mwc_on
+	WORD	__ul_hold_ticks		@ (P161)
 #endif
 
 #if __UNIXLIB_PARANOID
