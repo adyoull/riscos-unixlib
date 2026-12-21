@@ -5,6 +5,16 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.15-rc5 (2026-12-21, pre-release, tag v5.0.3.15-rc5)
+
+- **P159:** `*Set UnixLib$MallocCheck 1` before starting a program to check its heap use.
+  - A bad free, a double free, or a free of a written-over block is reported with the caller, then the program aborts.
+  - New memory is filled with &AA and freed memory with &55.
+  - It is slow, for testing only. GTK and Strada asked for it, for Strada's fontconfig crash.
+- **New test:** `mchktest`.
+
+**Tested:** Pi 4. RA and RB are the same as 5.0.3.14, and `mchktest` behaves as expected with the check on and off.
+
 ## 5.0.3.15-rc4 (2026-12-21, pre-release, tag v5.0.3.15-rc4)
 
 - **P158:** `*Set UnixLib$MallocZero 1` before starting a program makes malloc's large blocks (64 KB and over) zeroed again, as before P152. It's a test switch, for crashes that might come from code wrongly relying on that (Strada asked for it).

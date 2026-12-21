@@ -3904,6 +3904,26 @@ An audit of every hold found no leak in the source. On core 0 the same wait with
 | Variable unset | not zeroed | 2.4 ms | 55 ms |
 | Variable set to 1 | zeroed | 67 ms | 92 ms (as rc1) |
 
+### P159. `UnixLib$MallocCheck 1`: checked frees and filled blocks (`stdlib/alloc.c`) - commit `b3cc592`
+
+**Why.** GTK, replying about Strada's fontconfig crash (21 Dec): the FcStrSet that was read had been made microseconds earlier, so the likeliest cause is heap corruption or a block given out twice. GTK asked for a heap check in UnixLib that would catch the overwrite nearer its cause.
+
+**What it does.** With `UnixLib$MallocCheck` set to 1 when the program starts:
+- The threads' malloc caches and dlmalloc's fastbins are off, so every free goes through the checks.
+- Each free checks the block's header: aligned, with a sane size, marked in use by the next chunk, and not the heap's free top.
+  - A bad pointer, a block freed twice, or a header written over is reported on stderr, with the block, its size word, the caller and the reason.
+  - Then it aborts, so UnixLib's signal report gives the backtrace.
+- New memory is filled with &AA and freed memory with &55. A read of memory never written, or after a free, then gives the same wrong values every time. calloc still zeroes.
+- It is slow, and meant for testing only. It is read once, at the first malloc or free.
+
+**Verification.** New `mchktest`, Pi 4, MWC 1.16:
+- `ok`: 4 threads (two on other cores) × 20,000 malloc/realloc/free with the check on. PASS, with no false report. New blocks read &AA; calloc's read &00.
+- `double` and `double2`: reported as "freed already (it is the heap's free top now), or its header written over", then abort (rc 198).
+  - The first version missed these, because a block in a fastbin still looks in use. That's why fastbins are off with the check.
+- `wild` (a pointer 16 bytes into a block): reported as "size isn't sane", then abort.
+- `perftest alloc` and `numeric` with the check on: PASS.
+- RA and RB: the same as 5.0.3.14.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
