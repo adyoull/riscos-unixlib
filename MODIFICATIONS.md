@@ -4084,6 +4084,14 @@ Multicore asked UnixLib to map POSIX's calls onto it. The owner's condition: it 
 - Pi 4 and ARMX6 (MWC 1.18): 201,233 checks, 0 wrong. Before P166 the ARMX6 had 738 wrong.
 - `mwcruntest prio` passes with MWC 1.18 on both. RA and RB on the Pi: the same as before.
 
+### P167. The shared library exports `__dtoa_result_D2A` again (`gdtoa/dmisc.c`, `vscript`, `Makefile.am`) - commit `9c12ee8`
+
+**Problem.** The first shared build since 5.0.3.14 failed `tools/check-shared-abi.sh`: P140 (rc2) had removed `__dtoa_result_D2A`, which GCCSDK's `libunixlib.so.5` exports. A program linked with that library could name it.
+
+**Change.** The variable is back in the shared library only (`PIC`); nothing uses it. This cycle's internal symbols (`__ul_hold_*`, `__ul_sched_*` and four others) are hidden in `vscript`. libtool `-version-info` is 23:0:18, for `aligned_alloc`; the library is still `libunixlib.so.5`.
+
+**Verification.** The ABI check passes (1933 of GCCSDK's symbols, 169 more), with no text relocations. The static library's code and data are identical to rc10's. The shared library hasn't been run on RISC OS.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
