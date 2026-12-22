@@ -254,6 +254,8 @@ MWCModes    (5.0.3.13-rc8, P17) The other cases, one run each: the main
             core (sleep0, must print PASS), exit (3) from an aux thread,
             and a fault: a line naming the thread on another core and
             "data abort", then a segmentation fault.
+FaultThr    (5.0.3.16, P168, P170) SIGSEGV handlers that carry on, while
+            other threads run on this core. Must print PASS three times.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport

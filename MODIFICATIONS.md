@@ -4092,6 +4092,41 @@ Multicore asked UnixLib to map POSIX's calls onto it. The owner's condition: it 
 
 **Verification.** The ABI check passes (1933 of GCCSDK's symbols, 169 more), with no text relocations. The static library's code and data are identical to rc10's. The shared library hasn't been run on RISC OS.
 
+### P168. Resuming after a fault handler could lose the thread's registers (`signal/post.c`, `signal/_signal.s`, `pthread/ticker.c`, `sys/_jmp.s`) - commit `b32e7af`
+
+**Problem.** From OpenJDK (22 Dec): with 5.0.3.15, Java's repeated null checks and stack overflows crashed at a pc of 0x30 or 0x26. When a handler moves the pc, `post_signal` let go of the switcher's hold and then loaded the registers from its context. That context is on the signal handler stack, which the thread switcher uses from the top. P161 (5.0.3.15-rc7) switches threads at a release if a tick has passed, so any handler that lasted over a tick lost its context. Before P161 only a callback in those few instructions could do it.
+
+**Change.** `__signal_resume` (`_signal.s`) lets go of the hold and loads the registers in SVC mode with IRQs off, as the normal return from a fault does. A release never switches while a signal handler is running. `siglongjmp` out of a handler, with MWC in use, leaves the signal handler stack before it lets go of the hold.
+
+### P169. A thread that names itself at its start is named in MWC too (`pthread/mwcrun.c`) - commit `cd90835`
+
+From Strada and Octave (gap 33). A thread on another core can call `pthread_setname_np` before its creator has stored its MWC handle, and the name was then not passed on. It now uses handle 0, the calling thread.
+
+### P170. Two threads' faults could be mixed up (`signal/_signal.s`, `signal/post.c`, `pthread/ticker.c`) - commit `b32e7af`
+
+**Problem.** Found with P168's test; 5.0.3.14 has it too. RISC OS runs a waiting callback as it enters the error handler, before UnixLib can hold thread switching off. A tick during RISC OS's abort handling always waits until then. If the next thread faulted too, it replaced RISC OS's one register dump, and the first thread carried on with the other's registers, on its stack.
+
+**Change.**
+- `__h_cback` doesn't switch threads in the error handler's first instructions. `__signal_resume` makes the switch as the thread carries on, so a thread that faults all the time still lets others run.
+- P161 marked a tick as answered even when it refused to switch. It now does so only when it switches.
+- For faults that come through UnixLib's own abort handlers, `post_signal` reads the registers from the handler's stack copy. A callback could write the shared block again first.
+
+### P171. Two smaller gaps of the same kind (`signal/post.c`, `pthread/lock.c`) - commits `b32e7af`, `a9d5f53`
+
+From a review of every release of the hold; 5.0.3.14 has both.
+- A worker thread's fault was noted in shared variables before the hold was taken.
+- `__pthread_lock_unlock` read the lock after letting go of it, when another thread could already have freed it.
+
+**Verification of P168-P171.** New `mwcruntest faultone`, `faultthreads` and `faultthreadsmwc` (`FaultThr`).
+
+| ARMX6, MWC 1.18 | 5.0.3.14 | 5.0.3.15 | This version |
+|---|---|---|---|
+| `faultone`: one thread faults, another runs | pass | crash | pass |
+| `faultthreads`: two threads fault | crash | crash | pass |
+| `faultthreadsmwc`: and one on another core | not run | not run | pass |
+
+`faultresume`, `faultnest`, `workerfault`, `tickersolo` and `regcheck` pass too.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

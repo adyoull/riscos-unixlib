@@ -764,7 +764,7 @@ index d27945a..dc9707a 100644
        if (link_count >= SYMLINK_MAX_LINKS)
  	{
 diff --git a/gcc4/recipe/files/gcc/libunixlib/configure.ac b/gcc4/recipe/files/gcc/libunixlib/configure.ac
-index 53fe31c..9dc6384 100644
+index 53fe31c..3bf7c8d 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/configure.ac
 +++ b/gcc4/recipe/files/gcc/libunixlib/configure.ac
 @@ -5,7 +5,7 @@ dnl Process this file with autoconf to produce a configure script
@@ -772,7 +772,7 @@ index 53fe31c..9dc6384 100644
  
  AC_PREREQ(2.64)
 -AC_INIT([RISC OS UnixLib C Runtime Library], 5.0, [http://gccsdk.riscos.info/], [libunixlib])
-+AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.15, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
++AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.16, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
  AC_CONFIG_SRCDIR([assert/assert.c])
  AC_CONFIG_HEADER(config.h)
  
@@ -801,12 +801,12 @@ index a16a82f..af58de6 100644
  crt1_data:
  	.word	_init			@ #0
 diff --git a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
-index 7775d56..6ccf67b 100644
+index 7775d56..a1b3a57 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 +++ b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 @@ -1,4 +1,4 @@
 -                                UnixLib 5.0
-+                               UnixLib 5.0.3.15
++                               UnixLib 5.0.3.16
                                  ~~~~~~~~~~~
  
  This document provides a VERY short introduction to UnixLib, and only covers
@@ -9345,7 +9345,7 @@ index 54bb6bf..a707ec9 100644
 +  __pthread_enable_ints ();
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c b/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
-index d3fe656..ad8bc41 100644
+index d3fe656..08b1c79 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
 @@ -9,6 +9,19 @@
@@ -9453,7 +9453,7 @@ index d3fe656..ad8bc41 100644
          }
        else
          {
-@@ -241,7 +297,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+@@ -241,16 +297,43 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
  
            while (thread)
              {
@@ -9465,7 +9465,16 @@ index d3fe656..ad8bc41 100644
                thread = thread->nextwait;
              }
          }
-@@ -254,3 +314,23 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+     }
+ 
++  /* 2026 (P171): read before the hold is let go of: another thread may
++     then lock, unlock and free the lock.  */
++  int waiters = mutex->waiting != NULL;
+   __pthread_enable_ints ();
+ 
+-  if (mutex->waiting != NULL && yield)
++  if (waiters && yield)
+     pthread_yield ();
  
    return 0;
  }
@@ -9909,10 +9918,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..63d37e8
+index 0000000..6c2d1f8
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2707 @@
+@@ -0,0 +1,2713 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -11658,13 +11667,19 @@ index 0000000..63d37e8
 +void
 +__ul_mwc_set_name (pthread_t thread)
 +{
-+  if (__ul_mwc_on && thread->mwc_aux && thread->mwc_handle != 0
++  if (!__ul_mwc_on)
++    return;
++  /* 2026 (P169, from Strada): a thread may name itself before its creator
++     has stored its handle: 0 is the calling thread, as in
++     __ul_mwc_priority.  */
++  int self = thread == aux_self ();
++  if (thread->mwc_aux && (self || thread->mwc_handle != 0)
 +      && __ul_mwc.level >= 3)
 +    {
 +      char name[16];
 +      short_name (name, thread->name);
 +      (void) _swix (MWC_SWI (MWC_SetThreadName), _INR(0,1),
-+		    thread->mwc_handle, name);
++		    self ? 0 : thread->mwc_handle, name);
 +    }
 +}
 +
@@ -13902,10 +13917,10 @@ index fba1983..daa8ab7 100644
            && __pthread_running_thread->state == STATE_RUNNING)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c b/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c
 new file mode 100644
-index 0000000..7bea04f
+index 0000000..3306045
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c
-@@ -0,0 +1,564 @@
+@@ -0,0 +1,572 @@
 +/* Thread ticker: starting and stopping it, the Wimp filters, statistics.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -14358,10 +14373,15 @@ index 0000000..7bea04f
 +  unsigned int t = b->ticks;
 +  if (t == __ul_hold_ticks)
 +    return;
-+  __ul_hold_ticks = t;
-+  if (!__ul_global.pthread_system_running || !b->ticker_started
-+      || b->polling || b->pthread_callback_semaphore
-+      || b->pthread_worksemaphore || busy)
++  if (!__ul_global.pthread_system_running || !b->ticker_started)
++    {
++      __ul_hold_ticks = t;	/* no more ticks: don't ask at every release */
++      return;
++    }
++  if (b->polling || b->pthread_callback_semaphore
++      || b->pthread_worksemaphore || busy
++      /* (P168) On the signal handler stack, which the switcher uses.  */
++      || __ul_global.executing_signalhandler)
 +    return;
 +  /* User mode with IRQs on: not from a SWI handler, a callback or the
 +     signal set-up, which take the hold in SVC mode.  */
@@ -14369,6 +14389,9 @@ index 0000000..7bea04f
 +  __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
 +  if ((cpsr & 0x9F) != 0x10)
 +    return;
++  /* (P170) Only now: a refused release leaves the tick to the next one, or
++     to __signal_resume.  */
++  __ul_hold_ticks = t;
 +  hold_callbacks++;
 +  pthread_yield ();
 +}
@@ -15084,7 +15107,7 @@ index 0000000..cf00168
 +  return PRIO_ON (policy) ? 15 : RT_ON (policy) ? 99 : 0;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
-index 2109ed1..e14b51a 100644
+index 2109ed1..ed280a5 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 @@ -13,6 +13,78 @@
@@ -15286,7 +15309,18 @@ index 2109ed1..e14b51a 100644
  
  	B	__h_cback_common
  .L5:
-@@ -349,7 +442,10 @@ __h_error:
+@@ -340,6 +433,10 @@ __h_error:
+ 
+ 	@ Change to SVC26/SVC32 mode so we don't get any
+ 	@ callbacks while we are setting up the stack
++	@ 2026 (P170): RISC OS runs a waiting callback as it enters this
++	@ handler; from __h_error to this SWI __h_cback doesn't switch
++	@ threads.
++.Lh_error_svc:
+ 	SWI	XOS_EnterOS
+ 
+ 	LDR	a1, .L6	@=__ul_global
+@@ -349,7 +446,10 @@ __h_error:
  	BLNE	__pthread_disable_ints
  
  	BL	__setup_signalhandler_stack
@@ -15298,7 +15332,7 @@ index 2109ed1..e14b51a 100644
  
  #ifdef __ARM_EABI__
  	STMFD	sp!, {v1, v3}
-@@ -411,6 +507,20 @@ __h_error:
+@@ -411,6 +511,20 @@ __h_error:
  unrecoverable_error:
  	@ Bit 31-was set, therefore it was a hardware error.
  
@@ -15319,7 +15353,7 @@ index 2109ed1..e14b51a 100644
  #if !defined(__SOFTFP__)
  	@ Test the type of hardware error.  We currently aren't doing
  	@ much other than saying it was a Floating Point Exception
-@@ -631,15 +741,17 @@ __h_sigsys:
+@@ -631,15 +745,17 @@ __h_sigsys:
  	MOV	lr, ip			@ lr = callback register block
  
  	STMIA	lr!, {a1-ip}		@ store non-banked registers
@@ -15338,7 +15372,7 @@ index 2109ed1..e14b51a 100644
  	DECLARE_FUNCTION __h_sigsys
  
  @-----------------------------------------------------------------------
-@@ -684,6 +796,32 @@ __h_cback:
+@@ -684,6 +800,32 @@ __h_cback:
  
  	MOV	lr, ip
   PICEQ "LDR	r11, [ip, #PTHREAD_CALLEVERY_RMA_GOT_PTR]"
@@ -15371,7 +15405,7 @@ index 2109ed1..e14b51a 100644
  	LDR	a3, .L9			@=__ul_memory
   PICEQ "LDR	a3, [r11, a3]"
  	LDR	a2, [a3, #MEM_ROBASE]
-@@ -692,9 +830,18 @@ __h_cback:
+@@ -692,14 +834,39 @@ __h_cback:
  
  	@ When using shared libraries, the PC can be higher than the
  	@ application limit.
@@ -15393,7 +15427,28 @@ index 2109ed1..e14b51a 100644
  
  	LDR	a1, [ip, #PTHREAD_CALLEVERY_CALLBACK_FLAG]
  	TST	a1, #3			@ Check escape and internet flags
-@@ -708,6 +855,68 @@ __h_cback:
+ 	BNE	__h_cback_common
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	@ 2026 (P170, found with the OpenJDK port's report): not at the start
++	@ of the error handler, before it holds the switcher off.  RISC OS
++	@ keeps one exception dump and one error block: another thread's fault
++	@ in the meantime replaced them, and this one carried on with the
++	@ other's registers, on its stack.  A tick that comes while RISC OS
++	@ handles the abort always lands here.  (P161 switches later.)
++	LDR	a1, [ip, #PTHREAD_CALLEVERY_CALLBACK_REGS + 15 * 4]
++	LDR	a2, .L9f
++.Lh_cback_rel:
++	ADD	a2, pc, a2		@ __h_error
++	SUB	a2, a1, a2
++	CMP	a2, #.Lh_error_svc - __h_error
++	BLS	return_quickly
++#endif
++
+ 	LDR	a3, .L9+4		@ __ul_global
+  PICEQ "LDR	a3, [r11, a3]"
+ 	LDR	a1, [a3, #GBL_PTH_SYSTEM_RUNNING]
+@@ -708,6 +875,68 @@ __h_cback:
  	B	__h_cback_common
  
  return_quickly:
@@ -15462,7 +15517,7 @@ index 2109ed1..e14b51a 100644
  	MOV	lr, ip
  	LDR	a1, [lr, #16*4]
  	MSR	SPSR_cxsf, a1
-@@ -715,15 +924,43 @@ return_quickly:
+@@ -715,15 +944,45 @@ return_quickly:
  	MOV	a1, a1
  	LDR	lr, [lr, #15*4]
  	MOVS	pc, lr
@@ -15490,6 +15545,8 @@ index 2109ed1..e14b51a 100644
 +	WORD	__ul_ctx_check_stop
 +.L9e:
 +	WORD	__ul_cb_stats		@ 2026
++.L9f:
++	.word	__h_error - (.Lh_cback_rel + 8)	@ (P170)
 +#endif
  
  	@ This is the common entry point for many of the RISC OS exception
@@ -15506,7 +15563,7 @@ index 2109ed1..e14b51a 100644
  
  	LDR	a3, .L9+4		@=__ul_global
   PICEQ "LDR	a3, [v6, a3]"
-@@ -735,7 +972,8 @@ __h_cback_common:
+@@ -735,7 +994,8 @@ __h_cback_common:
  	BL	__setup_signalhandler_stack
  
  	@ Back to USR mode now we have a stack, but with IRQs disabled.
@@ -15516,7 +15573,22 @@ index 2109ed1..e14b51a 100644
  
  	@ The USR mode registers r0-r15 and CPSR are extracted from the
  	@ callback register block while IRQs are disabled. The registers
-@@ -778,6 +1016,7 @@ __h_cback_common:
+@@ -747,6 +1007,14 @@ __h_cback_common:
+ 	STMFD	sp!, {a2, a3, a4, v1, v2, v3, v4, v5}
+ 	LDR	a2, [a1, #8*4]		@ Copy CPSR
+ 	STMFD	sp!, {a2}
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	@ 2026 (P170): where they are, for post.c: once IRQs are on, a waiting
++	@ callback writes the block again.
++	LDR	a2, .L9g		@ =__ul_cback_saved
++ PICEQ "LDR	a2, [v6, a2]"
++	LDR	v2, [a2]		@ put back below: this may be a SIGINT
++	STR	sp, [a2]		@ that came just after a fault
++#endif
+ 
+ 	@ Check for an escape condition
+ 	LDR	a1, [ip, #PTHREAD_CALLEVERY_CALLBACK_FLAG]
+@@ -778,11 +1046,17 @@ __h_cback_common:
  
  	MOV	a1, #0
  	LDR	a2, [ip, #PTHREAD_CALLEVERY_CALLBACK_A1]
@@ -15524,7 +15596,17 @@ index 2109ed1..e14b51a 100644
  	@ Raise the signal in USR mode with IRQs enabled
  	SWI	XOS_IntOn
  	BL	__unixlib_raise_signal
-@@ -807,11 +1046,22 @@ __h_cback_common:
+ 	@ Disable IRQs again while updating semaphores
+ 	SWI	XOS_IntOff
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	LDR	a2, .L9g		@ =__ul_cback_saved (P170)
++ PICEQ "LDR	a2, [v6, a2]"
++	STR	v2, [a2]
++#endif
+ 
+ 	LDR	a3, .L9+4	@=__ul_global
+  PICEQ "LDR	a3, [v6, a3]"
+@@ -807,13 +1081,102 @@ __h_cback_common:
  				@ another callback
  	MOV	lr, a1
  	LDR	a1, [lr], #4	@ Get user PSR
@@ -15544,10 +15626,90 @@ index 2109ed1..e14b51a 100644
 +	MOV	a2, lr
 +	MOV	a3, sp
 +	LDR	pc, [ip, #PV_LOADUSRREGS]
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++.L9g:
++	WORD	__ul_cback_saved	@ 2026 (P170)
++#endif
  	DECLARE_FUNCTION __h_cback
  
++	@ 2026 (P168): void __signal_resume (unsigned int *regs, int release,
++	@ int executing): leave a signal handler for the context REGS (r0-r15,
++	@ CPSR), which is on the signal handler stack.  Called in USR mode,
++	@ from post.c.  RELEASE: let go of one level of the switcher's hold.
++	@ In SVC mode, so that no callback (a thread switch, on that same
++	@ stack) comes between that and loading the last register.
++	.global	__signal_resume
++	.hidden	__signal_resume
++	NAME	__signal_resume
++__signal_resume:
++	MOV	v1, a1
++	MOV	v2, a2
++	MOV	v3, a3
++	PIC_LOAD v4
++	SWI	XOS_EnterOS
++	TEQ	v2, #0
++	BLNE	__pthread_enable_ints
++	LDR	a3, .L10r	@=__ul_global
++ PICEQ "LDR	a3, [v4, a3]"
++	STR	v3, [a3, #GBL_EXECUTING_SIGNALHANDLER]
++	LDR	a1, [a3, #GBL_PVOPS]
++	CHGMODE_PV a1, SVC_Mode+IFlag, a1	@ IRQs off until the return
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	@ (P170) A tick came while the fault was handled (most do, in a thread
++	@ that faults again and again): switch threads now, as pthread_yield
++	@ does, with REGS as what this thread carries on from.
++	TEQ	v2, #0
++	TEQNE	v3, #0
++	MOVNE	v2, #0			@ in an outer handler still: no
++	TEQ	v2, #0
++	BEQ	1f
++	LDR	ip, [a3, #GBL_PTH_CALLEVERY_RMA]
++	LDR	a1, .L10s	@=__ul_hold_ticks
++ PICEQ "LDR	a1, [v4, a1]"
++	LDR	a1, [a1]
++	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_TICKS]
++	TEQ	a1, a2
++	BEQ	1f
++	LDR	a1, [ip, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE]
++	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_CALLBACK_SEMAPHORE]
++	ORR	a1, a1, a2
++	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_POLLING]
++	ORRS	a1, a1, a2
++	BNE	1f
++	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_TICKER_STARTED]
++	TEQ	a2, #0
++	BEQ	1f
++	MOV	a2, #16			@ r0-r15 and the CPSR, to the block
++0:	LDR	a1, [v1, a2, LSL #2]
++	STR	a1, [ip, a2, LSL #2]
++	SUBS	a2, a2, #1
++	BPL	0b
++	MOV	lr, ip
++	B	__pthread_callback
++1:
++#endif
++	LDR	a1, [v1, #16*4]
++	MOV	lr, v1
++	LDR	ip, [a3, #GBL_PVOPS]
++	TEQ	ip, #0
++	BNE	pv_cback_return
++	MSR	SPSR_cxsf, a1
++	LDMIA	lr, {a1, a2, a3, a4, v1, v2, v3, v4, v5, v6, sl, fp, ip, sp, lr}^
++	MOV	a1, a1
++	LDR	lr, [lr, #15*4]
++	MOVS	pc, lr
++.L10r:
++	WORD	__ul_global
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++.L10s:
++	WORD	__ul_hold_ticks		@ (P170)
++#endif
++	DECLARE_FUNCTION __signal_resume
++
  
-@@ -840,6 +1090,9 @@ __setup_signalhandler_stack:
+ 	@ Setup a USR mode stack for the signal handler and pthread
+ 	@ context switcher. Should be called in USR, SVC or IRQ mode.
+@@ -840,6 +1203,9 @@ __setup_signalhandler_stack:
  	MOVNE	pc, lr
  
  	ADD	a1, a3, #GBL_SIGNALHANDLER_SP
@@ -15557,7 +15719,7 @@ index 2109ed1..e14b51a 100644
  	TEQ	pc, pc
  	MOVNE	a2, pc
  	MRSEQ	a2, CPSR
-@@ -848,6 +1101,34 @@ __setup_signalhandler_stack:
+@@ -848,6 +1214,34 @@ __setup_signalhandler_stack:
  	LDMIANE	a1, {sp}^	@ Not USR mode, set USR sp
  	LDREQ	sp, [a1, #0]	@ USR mode
  	MOV	pc, lr
@@ -15592,7 +15754,7 @@ index 2109ed1..e14b51a 100644
  .L11:
  	WORD	__ul_global
  	DECLARE_FUNCTION __setup_signalhandler_stack
-@@ -863,10 +1144,25 @@ __h_exit:
+@@ -863,10 +1257,25 @@ __h_exit:
  	@ can not be trusted as we come here when OS_Exit is called
  	@ and this can be from anywhere (including the <Alt><Break>
  	@ TaskManager implementation).
@@ -15622,7 +15784,7 @@ index 2109ed1..e14b51a 100644
  	DECLARE_FUNCTION __h_exit
  
  @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-@@ -908,8 +1204,7 @@ __h_sigalrm:
+@@ -908,8 +1317,7 @@ __h_sigalrm:
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
  	@ Calculate delay in csecs between successive calls
@@ -15632,7 +15794,7 @@ index 2109ed1..e14b51a 100644
  	ADD	a1, a1, #1
  	@ Function to call
  	ADR	a2, __h_sigalrm_init
-@@ -939,6 +1234,7 @@ __h_sigalrm_init:
+@@ -939,6 +1347,7 @@ __h_sigalrm_init:
  
  #if PIC
  	.data
@@ -15640,7 +15802,7 @@ index 2109ed1..e14b51a 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -977,8 +1273,7 @@ __h_sigvtalrm:
+@@ -977,8 +1386,7 @@ __h_sigvtalrm:
  	TEQEQ	a2, #0
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
@@ -15650,7 +15812,7 @@ index 2109ed1..e14b51a 100644
  	ADD	a1, a1, #1
  	ADR	a2, __h_sigvtalrm_init
  	MOV	a3, ip
-@@ -1006,6 +1301,7 @@ __h_sigvtalrm_init:
+@@ -1006,6 +1414,7 @@ __h_sigvtalrm_init:
  
  #if PIC
  	.data
@@ -15658,7 +15820,7 @@ index 2109ed1..e14b51a 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -1045,8 +1341,7 @@ __h_sigprof:
+@@ -1045,8 +1454,7 @@ __h_sigprof:
  	TEQEQ	a2, #0
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
@@ -15668,7 +15830,7 @@ index 2109ed1..e14b51a 100644
  	ADD	a1, a1, #1
  	ADR	a2, __h_sigprof_init
  	MOV	a3, ip
-@@ -1074,6 +1369,7 @@ __h_sigprof_init:
+@@ -1074,6 +1482,7 @@ __h_sigprof_init:
  
  #if PIC
  	.data
@@ -15676,7 +15838,7 @@ index 2109ed1..e14b51a 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -1083,6 +1379,7 @@ __h_sigprof_sema:
+@@ -1083,6 +1492,7 @@ __h_sigprof_sema:
  	DECLARE_OBJECT __h_sigprof_sema
  
  	.data
@@ -15685,7 +15847,7 @@ index 2109ed1..e14b51a 100644
  @ The fp at the time when __h_cback_common is executed.  This value
  @ will be used during write_backtrace() to know when we can dump the CPSR
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/post.c b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
-index cb0fc62..bf35055 100644
+index cb0fc62..81ed19f 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 @@ -18,6 +18,9 @@
@@ -15716,7 +15878,7 @@ index cb0fc62..bf35055 100644
  };
  #endif
  
-@@ -55,6 +60,201 @@ __signal_have_saved_regs (int signo)
+@@ -55,6 +60,232 @@ __signal_have_saved_regs (int signo)
    return signo == SIGSEGV || signo == SIGBUS || signo == SIGILL;
  }
  
@@ -15754,6 +15916,30 @@ index cb0fc62..bf35055 100644
 +   never returns, and the level its diverted return would have let go of
 +   is let go of there.  */
 +static int raise_unsafe_levels;
++
++/* 2026 (P170): the CPSR and r0-r15 a hardware exception's handler
++   (__h_cback_common) copied to the signal handler stack, or NULL.  The
++   callback register block they came from may be written again by a
++   callback before post_signal reads it.  */
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++unsigned int *__ul_cback_saved;
++#endif
++
++static void
++saved_regs (unsigned int *to)
++{
++  const unsigned int *r = (const unsigned int *)
++    __ul_global.pthread_callevery_rma->callback_regs;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  if (__ul_cback_saved != NULL)
++    {
++      memcpy (to, __ul_cback_saved + 1, 16 * 4);
++      to[16] = __ul_cback_saved[0];
++      return;
++    }
++#endif
++  memcpy (to, r, 17 * 4);
++}
 +
 +/* The value of register N for an address: the pc reads 8 ahead.  */
 +static inline unsigned int
@@ -15895,6 +16081,11 @@ index cb0fc62..bf35055 100644
 +__ul_exception_from_worker (int signo, unsigned int pc, unsigned int far,
 +			    int kind)
 +{
++  /* 2026 (P171): held from here, as the error handler holds it: another
++     core-0 thread's fault would replace exc_regs.  */
++  const int hold = __ul_global.pthread_system_running;
++  if (hold)
++    __pthread_disable_ints ();
 +  memset (exc_regs, 0, sizeof (exc_regs));
 +  exc_regs[15] = pc;
 +  exc_regs[16] = 0x10;
@@ -15912,13 +16103,15 @@ index cb0fc62..bf35055 100644
 +  __unixlib_raise_signal (0, signo);
 +  exc_signo = 0;
 +  exc_worker = 0;
++  if (hold)
++    __pthread_enable_ints ();
 +}
 +#endif
 +
  /* Given an address to the approximate start of a function, try
     to obtain an embedded function name.  */
  static const char *
-@@ -111,7 +311,7 @@ extract_name (const unsigned int *pc,
+@@ -111,7 +342,7 @@ extract_name (const unsigned int *pc,
     Return 0 on sucess, 1 on fail.  */
  static int
  sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
@@ -15927,7 +16120,7 @@ index cb0fc62..bf35055 100644
  {
    struct ul_memory *mem = &__ul_memory;
  
-@@ -122,21 +322,17 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
+@@ -122,21 +353,17 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
    /* Perform an address validation on the user supplied handler address.
       We select a reasonable range of 16 instructions.  */
  
@@ -15958,7 +16151,7 @@ index cb0fc62..bf35055 100644
      {
  #ifdef DEBUG
        debug_printf ("-- sigsetup: handler %08x points to an invalid address\n",
-@@ -180,7 +376,7 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
+@@ -180,7 +407,7 @@ sigsetup (struct unixlib_sigstate *ss, sighandler_t handler,
        debug_printf ("-- sigsetup: will execute signal off a normal stack\n");
  #endif
        /* For one argument signals, the last two arguments will be ignored.  */
@@ -15967,7 +16160,7 @@ index cb0fc62..bf35055 100644
  #ifdef DEBUG
        debug_printf ("-- sigsetup: signal handler successfully executed\n");
  #endif
-@@ -310,16 +506,16 @@ __write_backtrace_thread (const unsigned int *fp)
+@@ -310,16 +537,16 @@ __write_backtrace_thread (const unsigned int *fp)
        const unsigned int * const lr = (unsigned int *)fp[LR_OFFSET];
        fprintf (stderr, "  (%8x) lr: %8x",
  	       (unsigned int)fp, (unsigned int)lr);
@@ -15988,7 +16181,7 @@ index cb0fc62..bf35055 100644
  	fputc('\n', stderr);
  #else
        /* Retrieve PC counter.
-@@ -431,6 +627,56 @@ __write_backtrace_thread (const unsigned int *fp)
+@@ -431,6 +658,56 @@ __write_backtrace_thread (const unsigned int *fp)
  }
  
  
@@ -16045,7 +16238,7 @@ index cb0fc62..bf35055 100644
  void
  __write_backtrace (int signo)
  {
-@@ -458,6 +704,31 @@ __write_backtrace (int signo)
+@@ -458,6 +735,33 @@ __write_backtrace (int signo)
  	  fprintf(stderr, abort_msg[0], abort_error_code);
        }
    }
@@ -16059,7 +16252,9 @@ index cb0fc62..bf35055 100644
 +  if (__signal_have_saved_regs (signo)
 +      && __ul_global.pthread_callevery_rma != NULL)
 +    {
-+      const int *r = __ul_global.pthread_callevery_rma->callback_regs;
++      unsigned int saved[17];
++      saved_regs (saved);
++      const int *r = (const int *) saved;
 +      /* (P87) A fault RISC OS reported as an error: its own registers.  */
 +      if (exc_signo == signo)
 +	r = (const int *) exc_regs;
@@ -16077,26 +16272,43 @@ index cb0fc62..bf35055 100644
  #endif
  
  #ifndef __SOFTFP__
-@@ -524,9 +795,16 @@ __write_backtrace (int signo)
- static void __attribute__ ((noreturn))
- __signal_restart (struct sigcontext *ctx)
- {
--  __asm__ volatile ("LDMIA %[base], {r0-r15}\n\t"
-+  /* 2026 (P87): the condition flags from arm_cpsr too, and a Thumb pc
-+     marked as such (an LDM to pc changes state on bit 0).  */
-+  if (ctx->arm_cpsr & 0x20)
-+    ctx->arm_pc |= 1;
-+  register struct sigcontext *base __asm__ ("r1") = ctx;
-+  __asm__ volatile ("LDR r0, [r1, #64]\n\t"
-+		    "MSR APSR_nzcvq, r0\n\t"
-+		    "LDMIA r1, {r0-r15}\n\t"
- 		    : /* No Outputs */
--		    : [base] "r" (ctx));
-+		    : "r" (base));
-   abort (); /* Never reached.  */
+@@ -521,13 +825,30 @@ __write_backtrace (int signo)
+     }
  }
  
-@@ -656,8 +934,10 @@ post_signal:
++/* Carry on at CTX, which is on the signal handler stack.  RELEASE: let go
++   of the switcher's hold too; EXECUTING is the new
++   __ul_global.executing_signalhandler.
++   2026 (P168, the OpenJDK port): both happen in _signal.s, in SVC mode,
++   on the way out.  The hold used to be let go of here in user mode, still
++   on the signal handler stack with executing_signalhandler 0.  A thread
++   switch then (P161 makes one at that very release if a tick has passed;
++   before, only a callback in the next few instructions) runs on the same
++   stack from its top, over CTX: the thread carried on at a pc of 0x30.  */
++extern void __signal_resume (unsigned int *regs, int release, int executing)
++     __attribute__ ((noreturn));
++
+ static void __attribute__ ((noreturn))
+-__signal_restart (struct sigcontext *ctx)
++__signal_restart (struct sigcontext *ctx, int release, int executing)
+ {
+-  __asm__ volatile ("LDMIA %[base], {r0-r15}\n\t"
+-		    : /* No Outputs */
+-		    : [base] "r" (ctx));
+-  abort (); /* Never reached.  */
++  unsigned int *r = (unsigned int *) &ctx->arm_r0;	/* r0-r15, cpsr */
++  /* 2026 (P87): the condition flags from arm_cpsr too, and a Thumb pc
++     marked as such: bit 0 of the pc, or the T bit.  User mode, IRQs on,
++     no IT block (the pc has moved).  */
++  unsigned int psr = (r[16] & 0xF80F0120u) | 0x10;
++  if (r[15] & 1)
++    psr |= 0x20, r[15] &= ~1u;
++  r[16] = psr;
++  __signal_resume (r, release, executing);
+ }
+ 
+ static void
+@@ -656,8 +977,10 @@ post_signal:
        act = term;
      }
  
@@ -16109,7 +16321,7 @@ index cb0fc62..bf35055 100644
        || (signo != SIGKILL && __u->stopped))
      {
        sigaddset (&ss->pending, signo);
-@@ -706,11 +986,56 @@ death:
+@@ -706,11 +1029,56 @@ death:
  	    __os_swi (Wimp_CommandWindow, regs);
  	  }
  
@@ -16167,7 +16379,7 @@ index cb0fc62..bf35055 100644
  	if (act == term)
  	  write_termination (signo);
  	else if (act == core)
-@@ -723,7 +1048,7 @@ death:
+@@ -723,7 +1091,7 @@ death:
  	  }
  
  	/* Die, returning information about how we died.  */
@@ -16176,7 +16388,7 @@ index cb0fc62..bf35055 100644
  	/* Never reached.  */
  	break;
        }
-@@ -744,29 +1069,77 @@ death:
+@@ -744,29 +1112,80 @@ death:
  	int flags = ss->actions[signo].sa_flags;
  	/* Re-instate the default signal handler.  We do this before executing
  	   the signal handler because a new handler might be setup whilst
@@ -16224,7 +16436,10 @@ index cb0fc62..bf35055 100644
  	       block.  */
 -	    memcpy (&ss->ucontext.arm_r0, __ul_global.pthread_callevery_rma->callback_regs, 4 * 17); /* r0-r15 + cpsr */
 -	    ss->ucontext.fault_address = ss->ucontext.arm_pc;
-+	    memcpy (&uc_own.arm_r0, __ul_global.pthread_callevery_rma->callback_regs, 4 * 17); /* r0-r15 + cpsr */
++	    saved_regs ((unsigned int *) &uc_own.arm_r0); /* r0-r15 + cpsr */
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	    __ul_cback_saved = NULL;
++#endif
 +	    /* 2026 (P87): for an undefined instruction the handler saved the
 +	       address after it (lr in UND mode): the instruction's own
 +	       address, as Linux gives it.  */
@@ -16267,7 +16482,7 @@ index cb0fc62..bf35055 100644
  	  {
  	    /* We got a fault setting up the stack frame for the handler.
  	       Nothing to do but die.  */
-@@ -782,13 +1155,39 @@ death:
+@@ -782,13 +1201,38 @@ death:
  
  	/* If the signal handler changed the PC of the saved registers, then
  	   restore all registers and pass control to the new location. */
@@ -16276,6 +16491,9 @@ index cb0fc62..bf35055 100644
 +	if (have_regs && uc_own.arm_pc != orig_pc)
  	  {
 -	    gbl->executing_signalhandler = 0;
+-	    if (gbl->pthread_system_running)
+-	      __pthread_enable_ints();
+-	    __signal_restart (&ss->ucontext);
 +	    /* 2026 (P87): no longer handling a signal either: the next one
 +	       (a JVM's next null check) would only have been marked
 +	       pending.  2026 (P89): unless this was a fault in a handler,
@@ -16283,13 +16501,11 @@ index cb0fc62..bf35055 100644
 +	       which is still running; undo just this level (the error
 +	       handler's __setup_signalhandler_stack and
 +	       __pthread_disable_ints).  */
++	    int executing = 0;
 +	    if (nested)
-+	      gbl->executing_signalhandler--;
++	      executing = gbl->executing_signalhandler - 1;
 +	    else
-+	      {
-+		ss->currently_handling = 0;
-+		gbl->executing_signalhandler = 0;
-+	      }
++	      ss->currently_handling = 0;
 +	    /* 2026 (P104, the OpenJDK port): and the level
 +	       __unixlib_raise_signal took, whose return (diverted to let
 +	       go of it) won't happen.  With threads on other cores the
@@ -16304,14 +16520,14 @@ index cb0fc62..bf35055 100644
 +		  __pthread_enable_ints ();
 +		raise_unsafe_levels = 0;
 +	      }
- 	    if (gbl->pthread_system_running)
- 	      __pthread_enable_ints();
--	    __signal_restart (&ss->ucontext);
-+	    __signal_restart (&uc_own);
++	    /* (P168) The error handler's level goes as the thread carries
++	       on, not here: see __signal_restart.  */
++	    __signal_restart (&uc_own, gbl->pthread_system_running != 0,
++			      executing);
  	  }
  	break;
        }
-@@ -827,8 +1226,31 @@ post_pending:
+@@ -827,8 +1271,31 @@ post_pending:
  void
  __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
  {
@@ -16343,7 +16559,7 @@ index cb0fc62..bf35055 100644
  #ifdef DEBUG
    __os_nl ();
    if (signo == 0)
-@@ -876,6 +1298,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -876,6 +1343,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
        ss->currently_handling = 1;
        post_signal (ss, signo);
      }
@@ -16375,7 +16591,7 @@ index cb0fc62..bf35055 100644
    else
      {
        /* We could be looping on a segfault.  Something bad may have
-@@ -896,6 +1343,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -896,6 +1388,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
    debug_printf ("-- __ul_raise_signal: returning\n");
  #endif
  
@@ -16386,7 +16602,7 @@ index cb0fc62..bf35055 100644
    return;
  
  error:
-@@ -903,5 +1354,5 @@ error:
+@@ -903,5 +1399,5 @@ error:
    __os_print (err);
    __os_print ("  Exiting.");
    __os_nl ();
@@ -22995,7 +23211,7 @@ index 487d724..c5559ff 100644
  	TST	a1, #1<<23
  	MOVEQ	a1, #3			@ ARM7, architecture 3
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/_jmp.s b/gcc4/recipe/files/gcc/libunixlib/sys/_jmp.s
-index 57eab3f..eb6392f 100644
+index 57eab3f..e469947 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/_jmp.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/_jmp.s
 @@ -65,10 +65,29 @@ setjmp:
@@ -23038,7 +23254,7 @@ index 57eab3f..eb6392f 100644
  	DECLARE_FUNCTION setjmp
  
  	.global	longjmp
-@@ -123,6 +145,19 @@ longjmp:
+@@ -123,6 +145,32 @@ longjmp:
  	LDR	a1, .L0 + 4	@ a1 = __ul_global
   PICEQ "LDR	a1, [v4, a1]"
  
@@ -23050,7 +23266,20 @@ index 57eab3f..eb6392f 100644
 +	LDR	a2, [a2]
 +	TEQ	a2, #0
 +	BEQ	0f
++	MOV	a3, a1
 +	LDMIA	v1!, {a1, a2}
++	@ 2026 (P168): siglongjmp out of a signal handler: off its stack
++	@ first, as once the hold is let go of a thread switch may use it.
++	LDR	a3, [a3, #GBL_EXECUTING_SIGNALHANDLER]
++	TEQ	a3, #0
++	BEQ	2f
++	TEQ	a1, #0
++#if defined(__SOFTFP__)
++	LDREQ	sp, [v1, #8*4]
++#elif defined(__VFP_FP__)
++	LDREQ	sp, [v1, #8*8 + 8*4]
++#endif
++2:
 +	BL	__ul_jmp_restore
 +	B	1f
 +0:
@@ -23058,7 +23287,7 @@ index 57eab3f..eb6392f 100644
  	@ Restore __ul_global.executing_signalhandler
  	LDR	lr, [v1], #4
  	STR	lr, [a1, #GBL_EXECUTING_SIGNALHANDLER]
-@@ -131,6 +166,9 @@ longjmp:
+@@ -131,6 +179,9 @@ longjmp:
  	LDR	lr, [v1], #4
  	LDR	a1, [a1, #GBL_PTH_CALLEVERY_RMA]
  	STR	lr, [a1, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE]
@@ -32901,10 +33130,10 @@ index 0000000..06f0024
 +  return __ul_utimens (p, times);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..d7752c9 100644
+index 606421f..cd7a9c7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
-@@ -5,6 +5,51 @@ VERSION {
+@@ -5,6 +5,52 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
@@ -32925,6 +33154,7 @@ index 606421f..d7752c9 100644
 +     __ul_hold_*;
 +     __ul_sched_*;
 +     __ul_cb_stats;
++     __ul_cback_saved;
 +     __pthread_switches;
 +     __fsstat_ino;
 +     __resolve_symlinks_info;
@@ -32956,7 +33186,7 @@ index 606421f..d7752c9 100644
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +61,19 @@ VERSION {
+@@ -16,12 +62,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -32976,7 +33206,7 @@ index 606421f..d7752c9 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +178,11 @@ VERSION {
+@@ -126,6 +179,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -32988,7 +33218,7 @@ index 606421f..d7752c9 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +194,9 @@ VERSION {
+@@ -137,6 +195,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;

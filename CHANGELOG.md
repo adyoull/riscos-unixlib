@@ -5,6 +5,18 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.16-rc1 (2026-12-22, pre-release, tag v5.0.3.16-rc1)
+
+Fixes a serious fault in 5.0.3.15. **Programs that carry on after a SIGSEGV or SIGILL handler, such as Java, shouldn't use 5.0.3.15 or its rc7 to rc10.**
+
+- **P168:** a thread that carries on after a fault handler keeps its registers. With 5.0.3.15 it could crash at a small address such as 0x30, if other threads were running on the same core. From OpenJDK.
+- **P170:** two threads faulting at about the same time no longer get each other's registers. 5.0.3.14 and earlier have this fault too.
+- **P169:** a thread on another core that names itself at its start shows that name in !Cores. From Strada and Octave.
+- **P171:** two smaller gaps of the same kind, in a worker thread's fault report and in unlocking a lock that is freed straight after.
+- **New test:** `FaultThr`.
+
+**Tested:** on the ARMX6 (MWC 1.18), the new tests and the other fault tests pass, and RB gives the same results as before. 5.0.3.15 crashes in the new tests. The shared library passes the symbol check. The Pi 4 and Java were still to be tried when this was tagged.
+
 ## 5.0.3.15 (2026-12-22, tag v5.0.3.15)
 
 The code of 5.0.3.15-rc10; the static library is the same. P167 affects the shared library only. libtool `-version-info` 23:0:18 (`aligned_alloc` is new; the shared library is still `libunixlib.so.5`).
