@@ -5,6 +5,21 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.16 (2026-12-22, tag v5.0.3.16)
+
+The same code as 5.0.3.16-rc1. libtool `-version-info` 23:1:18 (no new functions; the shared library is still `libunixlib.so.5`).
+
+**Please use this in place of 5.0.3.15,** which can crash programs that carry on after a SIGSEGV or SIGILL handler, such as Java.
+
+- **Carrying on after a fault:** a thread keeps its own registers, whether another thread is running (P168, broken in 5.0.3.15) or faulting too (P170, broken in every earlier version).
+- **Thread names:** a thread on another core that names itself at its start shows that name in !Cores (P169).
+- **Smaller gaps closed:** a worker thread's fault report, and unlocking a lock that is freed straight after (P171).
+
+**Tested (with rc1's code):**
+- **Java (OpenJDK) on the Pi 4, MWC 1.18:** its null-check and stack-overflow tests, which crashed with 5.0.3.15, pass on one core and on the worker cores.
+- **ARMX6, MWC 1.18:** the new `FaultThr` tests pass, and the regression sets RA and RB give the same results as before.
+- **Shared library:** passes the check against GCCSDK's symbols. Not run on RISC OS.
+
 ## 5.0.3.16-rc1 (2026-12-22, pre-release, tag v5.0.3.16-rc1)
 
 Fixes a serious fault in 5.0.3.15. **Programs that carry on after a SIGSEGV or SIGILL handler, such as Java, shouldn't use 5.0.3.15 or its rc7 to rc10.**
