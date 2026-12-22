@@ -19,6 +19,12 @@ VERSION {
      __pthread_mwc_wanted;
      __ul_self;
      __ul_mwc_*;
+     __ul_hold_*;
+     __ul_sched_*;
+     __ul_cb_stats;
+     __pthread_switches;
+     __fsstat_ino;
+     __resolve_symlinks_info;
      __ul_bkl_*;
      __ul_heap_info;
      __ul_clock_os;

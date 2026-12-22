@@ -33,6 +33,10 @@ THIS SOFTWARE.
 
 #ifndef MULTIPLE_THREADS
  char *dtoa_result;
+#elif defined(PIC)
+/* 2026 (P167): unused since P140, but GCCSDK's libunixlib.so.5 exports it,
+   so the shared library still does (tools/check-shared-abi.sh).  */
+ char *dtoa_result;
 #endif
 
  char *
