@@ -4127,6 +4127,29 @@ From a review of every release of the hold; 5.0.3.14 has both.
 
 `faultresume`, `faultnest`, `workerfault`, `tickersolo` and `regcheck` pass too.
 
+### P172. Each program has its own exception register block (`sys/_syslib.s`) - commit `d85bfc5`
+
+**Problem.** From Strada (22 Dec, riscos-unixlib-web W70); every earlier version has it. UnixLib left environment handler 13 at 0, so RISC OS wrote a fault's registers to its own block, which every task shares. If another task faulted before `__ul_exception_from_error` read the block, the program got that task's registers. A program that carries on after faults then crashed or ran at the wrong address, and a crash report could show another program's registers.
+
+**Change.** Strada's: the `handlers` table names a 17-word block in the program's data. `__env_riscos` puts the caller's back at exit, as for the other handlers.
+
+**Verification (Pi 4, MWC 1.18).** Two programs at once in task windows, three fault tests each:
+
+| Version | Passed |
+|---|---|
+| 5.0.3.16 | 2 of 6 (crashes, or the other program's addresses) |
+| This version | 6 of 6 |
+
+New test `FaultPair`.
+
+### P173. RISC OS on Linux: IRQs off while the signal handler stack is set up (`signal/_signal.s`) - commit `0632f9a`
+
+**Problem.** From Strada's report of a rare fault inside ShareFS on RISC OS on Linux, with the SVC sp in the program's memory. There, `pv_setup_stack` uses the signal handler stack in SVC mode for a moment, and IRQs were on when `__h_error` and `__raise` called it. Module code run by an interrupt would then use that stack, and ShareFS finds its workspace from the SVC sp.
+
+**Change.** IRQs are off from there until USR mode, on RISC OS on Linux only.
+
+**Not confirmed:** the fault is too rare to show that this cures it, and at least one other stray fault is still seen there under emulation, in 5.0.3.16 as well.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

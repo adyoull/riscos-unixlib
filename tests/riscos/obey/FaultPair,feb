@@ -1,0 +1,8 @@
+| (5.0.3.17, P172) Two programs taking faults at the same time, each in
+| a task window. Run it from the desktop, press Space when asked, and wait
+| 30 seconds for both to end. Both must print PASS twice. 5.0.3.16 and
+| earlier mix up their registers.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+StartDesktopTask TaskWindow "Obey <UST$Dir>.FaultPairB" -wimpslot 16000K -name FaultPair1
+StartDesktopTask TaskWindow "Obey <UST$Dir>.FaultPairB" -wimpslot 16000K -name FaultPair2

@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.17-rc1 (2026-12-22, pre-release, tag v5.0.3.17-rc1)
+
+- **P172:** two programs that fault at almost the same moment no longer get each other's registers. It matters most to programs that carry on after a fault (Java, Strada's unaligned-access repair). Crash reports were affected too. Every earlier version has this fault. Found and fixed by Strada.
+- **P173:** on RISC OS on Linux only, interrupts are off while UnixLib sets up its signal handler stack. This is for a rare fault inside ShareFS that Strada saw; a cure isn't confirmed.
+- **New test:** `FaultPair`.
+
+**Tested:** on the Pi 4 (MWC 1.18), two fault-test programs at once pass 6 of 6 runs; 5.0.3.16 passes 2 of 6. RB gives the same results as before, and `FaultPair` passes. Not run on the ARMX6. The shared library passes the symbol check.
+
 ## 5.0.3.16 (2026-12-22, tag v5.0.3.16)
 
 The same code as 5.0.3.16-rc1. libtool `-version-info` 23:1:18 (no new functions; the shared library is still `libunixlib.so.5`).

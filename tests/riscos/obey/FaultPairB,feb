@@ -1,0 +1,4 @@
+| Half of FaultPair, which starts it twice.
+WimpSlot -min 16000K
+Run <UST$Dir>.mwcruntest faultresume
+Run <UST$Dir>.mwcruntest faultthreads
