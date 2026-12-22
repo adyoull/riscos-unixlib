@@ -127,6 +127,13 @@ __raise:
 1:	LDR	ip, [sp, #12*4]
 
 	MOV	v1, a1
+	LDR	a1, .L0	@=__ul_global
+ PICEQ "LDR	a1, [v4, a1]"
+	LDR	a1, [a1, #GBL_PVOPS]
+	TEQ	a1, #0
+	BEQ	1f
+	PV_CHGMODE a1, SVC_Mode+IFlag	@ (P173, as __h_error)
+1:
 	BL	__setup_signalhandler_stack
 
 	BL	__pthread_disable_ints
@@ -445,6 +452,17 @@ __h_error:
 	TEQ	a1, #0
 	BLNE	__pthread_disable_ints
 
+	@ 2026 (P173): on RISC OS on Linux only, IRQs off until USR mode:
+	@ pv_setup_stack uses the signal handler stack in SVC mode for a
+	@ moment: an interrupt there ran module code on it, and ShareFS,
+	@ which finds its workspace from the SVC sp, aborted.
+	LDR	a1, .L6	@=__ul_global
+ PICEQ "LDR	a1, [v6, a1]"
+	LDR	a1, [a1, #GBL_PVOPS]
+	TEQ	a1, #0
+	BEQ	1f
+	PV_CHGMODE a1, SVC_Mode+IFlag
+1:
 	BL	__setup_signalhandler_stack
 	LDR	a1, .L6	@=__ul_global
  PICEQ "LDR	a1, [v6, a1]"
