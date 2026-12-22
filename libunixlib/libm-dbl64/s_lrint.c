@@ -59,7 +59,10 @@ __lrint (double x)
 	  i0 &= 0xfffff;
 	  i0 |= 0x100000;
 
-	  result = i0 >> (20 - j0);
+	  /* 2026 (P164, from Strada, 22 Dec): rounded to 0, whose exponent
+	     would make the shift 1043 (or 150): undefined, and 2 on ARM
+	     (it takes the count's low 8 bits) for lrint (0.5).  */
+	  result = j0 < 0 ? 0 : i0 >> (20 - j0);
 	}
     }
   else if (j0 < (int32_t) (8 * sizeof (long int)) - 1)

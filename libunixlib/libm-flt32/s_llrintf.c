@@ -62,7 +62,10 @@ __llrintf (float x)
 	  i0 &= 0x7fffff;
 	  i0 |= 0x800000;
 
-	  result = i0 >> (23 - j0);
+	  /* 2026 (P164, from Strada, 22 Dec): rounded to 0, whose exponent
+	     would make the shift 1043 (or 150): undefined, and 2 on ARM
+	     (it takes the count's low 8 bits) for lrint (0.5).  */
+	  result = j0 < 0 ? 0 : i0 >> (23 - j0);
 	}
     }
   else
