@@ -5,6 +5,43 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.15 (2026-12-22, tag v5.0.3.15)
+
+The code of 5.0.3.15-rc10; the static library is the same. P167 affects the shared library only. libtool `-version-info` 23:0:18 (`aligned_alloc` is new; the shared library is still `libunixlib.so.5`).
+
+**Tested:**
+- **Pi 4 and ARMX6 (native RISC OS, MWC 1.18):** `cvttest` and `mwcruntest prio` pass on both. On the Pi, the regression sets RA and RB give the same results as before.
+- **RISC OS on Linux (emulated, 5.31-39):** the thread, signal, clock, string and file tests pass without MWC. The exceptions are old limits of that system: `attest`'s access check, and `shmtest` with ARMEABISupport 1.05.
+- **Shared library:** builds and passes the check against GCCSDK's symbols. Not run on RISC OS.
+- **Ports:** Strada 0.0.0.316 is linked with rc10 and runs on both machines. 0 A.D. ran on rc9; no other port has run on rc10 yet.
+
+**Since 5.0.3.14, in short:**
+- **Threads on one core:**
+  - A thread that spends its time inside UnixLib can no longer keep the others waiting for up to a second (P161).
+  - `sleep` in a Wimp task is a timed wait, not a loop of yields, so the core can idle (P137).
+- **Threads on other cores (MWC):**
+  - Thread priorities, including `SCHED_FIFO`/`SCHED_RR` and nice, with MWC 1.17 or later (P162, P163). Nothing changes without it.
+  - A thread no longer sleeps holding UnixLib's lock, which could stop the desktop (P156, P157).
+  - Fewer SWIs sent to core 0: `getenv` (P138), reads and writes into the stack (P136), and stat and open (P145–P149, P151).
+- **Maths and formatting:**
+  - `lrint` and its family give 0 for 0.5, not 2 (P164).
+  - `rint` and `nearbyint` are right from 262144 to 524288 (P166).
+  - `asprintf` no longer crashes on `%lld` before `%s` (P165).
+  - `strtod` and printf's floats are thread-safe (P140).
+  - Square roots use the VFP instruction (P154).
+- **Memory:**
+  - `aligned_alloc` (P142); `qsort_r` is declared, and safe when memory runs out (P141).
+  - Large mallocs are zeroed, as in 5.0.3.14. `UnixLib$MallocZero 0` turns that off for speed (P152, P158, P160).
+- **Files:**
+  - `poll` follows POSIX (P143).
+  - A failed open for writing no longer leaves an empty directory (P144).
+  - A read can't extend a file opened with `O_RDONLY|O_TRUNC` (P151).
+- **Speed:** semaphores (P153), recursive mutexes (P139) and console output (P150).
+- **Diagnostics, off unless set:** `UnixLib$MallocCheck` checks the heap (P159); `UnixLib$LockStats` reports lock waits (P155).
+- **Shared library:** exports `__dtoa_result_D2A` again (P167; missing since rc2).
+
+**Known limit:** on RISC OS on Linux with MWC, `CLOCK_MONOTONIC` can differ between core 0 and other cores (P120's check, since 5.0.3.14).
+
 ## 5.0.3.15-rc10 (2026-12-22, pre-release, tag v5.0.3.15-rc10)
 
 - **P164:** `lrint`, `llrint`, `lrintf` and `llrintf` of 0.5 and -0.5 give 0 (they gave 2 and -2). From Strada.
