@@ -1,103 +1,41 @@
-/* Like vsprintf but provides a pointer to malloc'd storage, which must
-   be freed by the caller.
-   Copyright (C) 1994, 2003 Free Software Foundation, Inc.
-
-This file is part of the libiberty library.
-Libiberty is free software; you can redistribute it and/or
-modify it under the terms of the GNU Library General Public
-License as published by the Free Software Foundation; either
-version 2 of the License, or (at your option) any later version.
-
-Libiberty is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-Library General Public License for more details.
-
-You should have received a copy of the GNU Library General Public
-License along with libiberty; see the file COPYING.LIB.  If
-not, write to the Free Software Foundation, Inc., 59 Temple Place - Suite 330,
-Boston, MA 02111-1307, USA.  */
+/* vasprintf ()
+   Copyright (c) 2026 UnixLib Developers.  */
 
 #include <stdarg.h>
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
 
+/* 2026 (P165, from riscos-mesa, 22 Dec): this was libiberty's, which walked
+   the format itself to guess the length and took every integer as an int:
+   after a %lld or %llx (or a %a, %F, %zu, %jd...) the next %s was read from
+   the wrong place, and strlen crashed (panfrost's "modifier=0x%llx%s%s").
+   Now vsnprintf gives the length, so the two can't disagree.  Most strings
+   fit in BUF and are formatted once.  */
 int
 __vasprintf (char **result, const char *format, va_list args)
 {
-  const char *p = format;
-  /* Add one to make sure that it is never zero, which might cause malloc
-     to return NULL.  */
-  int total_width = strlen (format) + 1;
+  char buf[256];
   va_list ap;
 
   va_copy (ap, args);
-  while (*p != '\0')
-    {
-      if (*p++ == '%')
-	{
-	  while (strchr ("-+ #0", *p))
-	    ++p;
-	  if (*p == '*')
-	    {
-	      ++p;
-	      total_width += abs (va_arg (ap, int));
-	    }
-	  else
-	    total_width += strtoul (p, (char **) &p, 10);
-	  if (*p == '.')
-	    {
-	      ++p;
-	      if (*p == '*')
-		{
-		  ++p;
-		  total_width += abs (va_arg (ap, int));
-		}
-	      else
-	      total_width += strtoul (p, (char **) &p, 10);
-	    }
-	  while (strchr ("hlL", *p))
-	    ++p;
-	  /* Should be big enough for any format specifier except %s and floats.  */
-	  total_width += 30;
-	  switch (*p)
-	    {
-	    case 'd':
-	    case 'i':
-	    case 'o':
-	    case 'u':
-	    case 'x':
-	    case 'X':
-	    case 'c':
-	      (void) va_arg (ap, int);
-	      break;
-	    case 'f':
-	    case 'e':
-	    case 'E':
-	    case 'g':
-	    case 'G':
-	      (void) va_arg (ap, double);
-	      /* Since an ieee double can have an exponent of 307, we'll
-		 make the buffer wide enough to cover the gross case. */
-	      total_width += 307;
-	      break;
-	    case 's':
-	      total_width += strlen (va_arg (ap, char *));
-	      break;
-	    case 'p':
-	    case 'n':
-	      (void) va_arg (ap, char *);
-	      break;
-	    }
-	  p++;
-	}
-    }
+  int len = vsnprintf (buf, sizeof (buf), format, ap);
   va_end (ap);
-  *result = (char *) malloc (total_width);
-  if (*result != NULL)
-    return vsprintf (*result, format, args);
-  else
+
+  *result = NULL;
+  if (len < 0)
     return -1;
+  char *s = malloc ((size_t) len + 1);
+  if (s == NULL)
+    return -1;
+  if ((size_t) len < sizeof (buf))
+    memcpy (s, buf, (size_t) len + 1);
+  else if (vsnprintf (s, (size_t) len + 1, format, args) != len)
+    {
+      free (s);
+      return -1;
+    }
+  *result = s;
+  return len;
 }
 weak_alias (__vasprintf, vasprintf)
