@@ -4061,6 +4061,29 @@ Multicore asked UnixLib to map POSIX's calls onto it. The owner's condition: it 
 
 **Regression:** RA and RB on the Pi are the same as before. Schedtest (one core) still sees ENOTSUP for SCHED_RR.
 
+### P164. `lrint (0.5)` gave 2 (`libm-dbl64/s_lrint.c`, `s_llrint.c`, `libm-flt32/s_lrintf.c`, `s_llrintf.c`) - commit `178de93`
+
+**Problem.** From Strada (22 Dec): `lrint`, `llrint` and their float versions gave 2 or -2 for 0.5 and -0.5 (and, in rounding modes other than to nearest, for anything from 0.5 to 1 that rounds to 0). The value is rounded, then its exponent is read again: 0's exponent makes the shift 1043 (150 for floats), which C leaves undefined and ARM takes modulo 256. JavaScript's `Uint8ClampedArray` stored 0.5 as 2.
+
+**Change.** A negative exponent after rounding gives 0, as in glibc.
+
+### P165. `vasprintf` crashed on a 64-bit argument before a `%s` (`stdio/vasprintf.c`) - commit `07d9d3d`
+
+**Problem.** From riscos-mesa (22 Dec; MesaPanTest-5 on an RK3399). `vasprintf` (so `asprintf`) was libiberty's: it walked the format itself to guess the length, taking every integer as an int. After `%lld` or `%llx` the next `%s` was read from the wrong word, and `strlen` crashed. The conversions it didn't know (`%a`, `%F`, `%zu`, `%jd`, `%td`) put it out of step too.
+
+**Change.** `vsnprintf` gives the length, into a 256-byte buffer that is copied if the string fits (one formatting), otherwise again into the block. On failure `*result` is NULL. The block is now exactly the string's size; it used to be larger.
+
+### P166. `rint` and `nearbyint` wrong in one binade (`libm-dbl64/s_rint.c`, `s_nearbyint.c`, `libm-flt32/s_rintf.c`, `s_nearbyintf.c`) - commit `b4ced1b`
+
+**Problem.** Found by P164's test on the ARMX6: `rint (262144.75)` gave 262144. fdlibm folds a value's low bits into one before adding 2^52, against double rounding in wider registers. For |x| from 2^18 to 2^19 (floats: 2^21 to 2^22) that bit was shifted out, so a fraction of .75 became .5 and could round the wrong way.
+
+**Change.** The value is added as it is. VFP has no wider registers, so the sum is rounded once and is right in every rounding mode. glibc dropped the folding too. The code is shorter.
+
+**Verification of P164-P166.** New `cvttest`: 200,000 pseudo-random values, halves and powers of two against rounding done with integers, and 21 `asprintf` formats against `snprintf`.
+- Host (`tests/host/cvt`, in `make check`): the old `lrint` family and `vasprintf` fail or crash; the new code passes.
+- Pi 4 and ARMX6 (MWC 1.18): 201,233 checks, 0 wrong. Before P166 the ARMX6 had 738 wrong.
+- `mwcruntest prio` passes with MWC 1.18 on both. RA and RB on the Pi: the same as before.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

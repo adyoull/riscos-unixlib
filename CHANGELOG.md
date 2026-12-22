@@ -5,6 +5,15 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.15-rc10 (2026-12-22, pre-release, tag v5.0.3.15-rc10)
+
+- **P164:** `lrint`, `llrint`, `lrintf` and `llrintf` of 0.5 and -0.5 give 0 (they gave 2 and -2). From Strada.
+- **P165:** `asprintf` and `vasprintf` no longer crash when a `%lld` or `%llx` comes before a `%s`, and handle every conversion `printf` does. From riscos-mesa.
+- **P166:** `rint` and `nearbyint` are right for values from 262144 to 524288 (float versions: 2097152 to 4194304). `rint (262144.75)` gave 262144.
+- **New test:** `cvttest`, also run on the host by `make check`.
+
+**Tested:** Pi 4 and ARMX6 with MWC 1.18. RA and RB on the Pi are the same as before.
+
 ## 5.0.3.15-rc9 (2026-12-21, pre-release, tag v5.0.3.15-rc9)
 
 - **P163:** with MWC 1.17 and worker-core threads, Linux-style real-time and nice requests are mapped onto MWC's priorities instead of being refused or ignored.
