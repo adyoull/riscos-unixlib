@@ -307,9 +307,12 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
         }
     }
 
+  /* 2026 (P171): read before the hold is let go of: another thread may
+     then lock, unlock and free the lock.  */
+  int waiters = mutex->waiting != NULL;
   __pthread_enable_ints ();
 
-  if (mutex->waiting != NULL && yield)
+  if (waiters && yield)
     pthread_yield ();
 
   return 0;
