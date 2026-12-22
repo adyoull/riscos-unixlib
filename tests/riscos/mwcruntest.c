@@ -89,6 +89,10 @@
                udf and a jump into the page, 10,000 times each: the
                handler's arm_pc/si_addr are right and moving arm_pc
                carries on, flags kept; signal () still resets.
+     faultone  (P168) as faultresume, with a second thread running and
+               some handlers longer than a tick.
+     faultthreads (P168, P170) two threads fault at once, a third runs.
+               faultthreadsmwc: with a thread on another core too.
      faultnest (P89) a fault in the SIGSEGV handler is delivered again,
                nested, 2, 3 and 16 levels deep, and by SafeFetch's way
                (siglongjmp from the inner handler): each level carries on
@@ -5000,6 +5004,167 @@ faultresume_mode (void)
   return bad;
 }
 
+/* (P168, P170, the OpenJDK port) faultthreads: recoverable faults while other
+   core-0 threads run, so the ticker is on.  Two threads each make 3,000
+   faults the handler carries on from, a third only counts.  Every 16th
+   handler call takes over a tick, so a switch is due when it returns.
+   r4-r8 must be as they were, and every load must give 42.  With an
+   argument, a thread on another core counts too (the big lock is used).
+   5.0.3.15 lost the context there: a crash at a tiny pc.  Before P170 a
+   thread could also be given the other's registers.  faultone: only the
+   first thread faults (P168 alone).  */
+static volatile int ft_stop, ft_bad, ft_calls;
+static volatile unsigned int ft_spins, ft_aux_spins;
+static volatile int ft_done[2];
+static unsigned int ft_start;
+
+/* A minute is far too long: say how far each thread got, and end.  */
+static void
+ft_check_time (const char *who)
+{
+  unsigned int t;
+  _swix (OS_ReadMonotonicTime, _OUT(0), &t);
+  if (t - ft_start < 6000)
+    return;
+  char m[160];
+  int n = snprintf (m, sizeof m, "WRONG: stuck (%s): %d and %d faults, %d"
+		    " handler calls, counting thread %u, aux %u\nFAIL\n", who,
+		    ft_done[0], ft_done[1], ft_calls, ft_spins, ft_aux_spins);
+  write (1, m, n);
+  _exit (1);
+}
+
+static void
+ft_handler (int sig, siginfo_t *si, void *ctx)
+{
+  struct sigcontext *uc = ctx;
+  if (sig != SIGSEGV || uc->arm_r1 != (unsigned long) fr_page
+      || (unsigned long) si->si_addr != uc->arm_r1 + 8)
+    {
+      if (ft_bad++ < 5)
+	printf ("WRONG: handler: sig %d pc %lx r1 %lx addr %p\n", sig,
+		uc->arm_pc, uc->arm_r1, si->si_addr);
+      if (sig != SIGSEGV || ft_bad > 50)
+	_exit (1);
+    }
+  if ((++ft_calls & 15) == 0)
+    {
+      unsigned int t0, t;
+      _swix (OS_ReadMonotonicTime, _OUT(0), &t0);
+      do
+	_swix (OS_ReadMonotonicTime, _OUT(0), &t);
+      while (t - t0 < 3);
+      ft_check_time ("handler");
+    }
+  uc->arm_r0 = 42;
+  uc->arm_pc += 4;
+}
+
+static int __attribute__ ((noinline))
+ft_load (unsigned int seed)
+{
+  register void *r1 __asm__ ("r1") = fr_page;
+  register unsigned int r2 __asm__ ("r2") = seed;
+  register int r0 __asm__ ("r0") = 0;
+  register unsigned int r3 __asm__ ("r3") = 0;
+  __asm__ volatile ("add r4, r2, #1\n\t"
+		    "add r5, r2, #2\n\t"
+		    "add r6, r2, #3\n\t"
+		    "add r7, r2, #4\n\t"
+		    "add r8, r2, #5\n\t"
+		    "cmp r1, r1\n\t"
+		    "ldr r0, [r1, #8]\n\t"
+		    "movne r0, #0\n\t"
+		    "sub r4, r4, r2\n\t"
+		    "sub r5, r5, r2\n\t"
+		    "sub r6, r6, r2\n\t"
+		    "sub r7, r7, r2\n\t"
+		    "sub r8, r8, r2\n\t"
+		    "orr r3, r4, r5, lsl #4\n\t"
+		    "orr r3, r3, r6, lsl #8\n\t"
+		    "orr r3, r3, r7, lsl #12\n\t"
+		    "orr r3, r3, r8, lsl #16\n\t"
+		    : "+r" (r0), "+r" (r3) : "r" (r1), "r" (r2)
+		    : "r4", "r5", "r6", "r7", "r8", "cc", "memory");
+  return r3 == 0x54321 ? r0 : -1;
+}
+
+static void *
+ft_faulter (void *arg)
+{
+  unsigned int seed = (unsigned int) arg;
+  int ok = 0;
+  for (int i = 0; i < 3000; i++)
+    {
+      double d = i + 0.5;
+      __asm__ volatile ("" : "+w" (d));
+      ok += ft_load (seed + i) == 42 && d == i + 0.5;
+      ft_done[seed == 0x1000] = i + 1;
+    }
+  return (void *) ok;
+}
+
+static void *
+ft_counter (void *arg)
+{
+  volatile unsigned int *n = arg;
+  while (!ft_stop)
+    if ((++*n & 0xfffff) == 0 && n == &ft_spins)
+      ft_check_time ("counter");
+  return NULL;
+}
+
+static int
+faultthreads_mode (int aux, int one)
+{
+  int bad = 0;
+  struct sigaction sa;
+  memset (&sa, 0, sizeof sa);
+  sa.sa_sigaction = ft_handler;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction (SIGSEGV, &sa, NULL);
+  setvbuf (stdout, NULL, _IONBF, 0);
+  fr_page = mmap (NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (fr_page == MAP_FAILED)
+    {
+      printf ("WRONG: no page\nFAIL\n");
+      return 1;
+    }
+  _swix (OS_ReadMonotonicTime, _OUT(0), &ft_start);
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  pthread_t a = 0, b, c;
+  if (aux && pthread_create (&a, &aux_attr, ft_counter,
+			     (void *) &ft_aux_spins) != 0)
+    printf ("WRONG: aux thread\n"), bad++, a = 0;
+  if ((!one && pthread_create (&b, &c0, ft_faulter, (void *) 0x1000) != 0)
+      || pthread_create (&c, &c0, ft_counter, (void *) &ft_spins) != 0)
+    {
+      printf ("WRONG: threads\nFAIL\n");
+      return 1;
+    }
+  int ok1 = (int) ft_faulter ((void *) 0x100000), ok2 = 0;
+  void *r = (void *) 3000;
+  if (!one)
+    pthread_join (b, &r);
+  ok2 = (int) r;
+  ft_stop = 1;
+  pthread_join (c, NULL);
+  if (a)
+    pthread_join (a, NULL);
+  printf ("faultthreads%s: %d and %d of 3000 carried on right, %d handler"
+	  " calls, %d wrong; the counting thread got %s\n",
+	  aux ? "mwc" : one ? " (one)" : "",
+	  ok1, ok2, ft_calls, ft_bad, ft_spins ? "turns" : "none");
+  bad += ok1 != 3000 || ok2 != 3000 || ft_bad || ft_spins == 0
+	 || (a && ft_aux_spins == 0);
+  signal (SIGSEGV, SIG_DFL);
+  munmap (fr_page, 4096);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 /* (P89) A fault in a SIGSEGV handler is delivered again, nested, as a
    JVM's error reporter and SafeFetch need.  Each level faults on its own
    address (page + 64 * level + 8); after the nested one has carried on,
@@ -6328,6 +6493,12 @@ main (int argc, char **argv)
     return todfine_mode ();
   if (strcmp (mode, "faultresume") == 0)
     return faultresume_mode ();
+  if (strcmp (mode, "faultthreads") == 0)
+    return faultthreads_mode (0, 0);
+  if (strcmp (mode, "faultone") == 0)
+    return faultthreads_mode (0, 1);
+  if (strcmp (mode, "faultthreadsmwc") == 0)
+    return faultthreads_mode (1, 0);
   if (strcmp (mode, "faultnest") == 0)
     return faultnest_mode (0);
   if (strcmp (mode, "faultnestmax") == 0)

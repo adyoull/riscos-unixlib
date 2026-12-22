@@ -153,7 +153,20 @@ longjmp:
 	LDR	a2, [a2]
 	TEQ	a2, #0
 	BEQ	0f
+	MOV	a3, a1
 	LDMIA	v1!, {a1, a2}
+	@ 2026 (P168): siglongjmp out of a signal handler: off its stack
+	@ first, as once the hold is let go of a thread switch may use it.
+	LDR	a3, [a3, #GBL_EXECUTING_SIGNALHANDLER]
+	TEQ	a3, #0
+	BEQ	2f
+	TEQ	a1, #0
+#if defined(__SOFTFP__)
+	LDREQ	sp, [v1, #8*4]
+#elif defined(__VFP_FP__)
+	LDREQ	sp, [v1, #8*8 + 8*4]
+#endif
+2:
 	BL	__ul_jmp_restore
 	B	1f
 0:

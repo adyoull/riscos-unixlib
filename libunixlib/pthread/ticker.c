@@ -450,10 +450,15 @@ __ul_hold_released (void)
   unsigned int t = b->ticks;
   if (t == __ul_hold_ticks)
     return;
-  __ul_hold_ticks = t;
-  if (!__ul_global.pthread_system_running || !b->ticker_started
-      || b->polling || b->pthread_callback_semaphore
-      || b->pthread_worksemaphore || busy)
+  if (!__ul_global.pthread_system_running || !b->ticker_started)
+    {
+      __ul_hold_ticks = t;	/* no more ticks: don't ask at every release */
+      return;
+    }
+  if (b->polling || b->pthread_callback_semaphore
+      || b->pthread_worksemaphore || busy
+      /* (P168) On the signal handler stack, which the switcher uses.  */
+      || __ul_global.executing_signalhandler)
     return;
   /* User mode with IRQs on: not from a SWI handler, a callback or the
      signal set-up, which take the hold in SVC mode.  */
@@ -461,6 +466,9 @@ __ul_hold_released (void)
   __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
   if ((cpsr & 0x9F) != 0x10)
     return;
+  /* (P170) Only now: a refused release leaves the tick to the next one, or
+     to __signal_resume.  */
+  __ul_hold_ticks = t;
   hold_callbacks++;
   pthread_yield ();
 }

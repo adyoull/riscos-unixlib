@@ -95,6 +95,30 @@ static int post_nested;
    is let go of there.  */
 static int raise_unsafe_levels;
 
+/* 2026 (P170): the CPSR and r0-r15 a hardware exception's handler
+   (__h_cback_common) copied to the signal handler stack, or NULL.  The
+   callback register block they came from may be written again by a
+   callback before post_signal reads it.  */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+unsigned int *__ul_cback_saved;
+#endif
+
+static void
+saved_regs (unsigned int *to)
+{
+  const unsigned int *r = (const unsigned int *)
+    __ul_global.pthread_callevery_rma->callback_regs;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (__ul_cback_saved != NULL)
+    {
+      memcpy (to, __ul_cback_saved + 1, 16 * 4);
+      to[16] = __ul_cback_saved[0];
+      return;
+    }
+#endif
+  memcpy (to, r, 17 * 4);
+}
+
 /* The value of register N for an address: the pc reads 8 ahead.  */
 static inline unsigned int
 exc_reg (const unsigned int *r, unsigned int n)
@@ -235,6 +259,11 @@ void
 __ul_exception_from_worker (int signo, unsigned int pc, unsigned int far,
 			    int kind)
 {
+  /* 2026 (P171): held from here, as the error handler holds it: another
+     core-0 thread's fault would replace exc_regs.  */
+  const int hold = __ul_global.pthread_system_running;
+  if (hold)
+    __pthread_disable_ints ();
   memset (exc_regs, 0, sizeof (exc_regs));
   exc_regs[15] = pc;
   exc_regs[16] = 0x10;
@@ -252,6 +281,8 @@ __ul_exception_from_worker (int signo, unsigned int pc, unsigned int far,
   __unixlib_raise_signal (0, signo);
   exc_signo = 0;
   exc_worker = 0;
+  if (hold)
+    __pthread_enable_ints ();
 }
 #endif
 
@@ -714,7 +745,9 @@ __write_backtrace (int signo)
   if (__signal_have_saved_regs (signo)
       && __ul_global.pthread_callevery_rma != NULL)
     {
-      const int *r = __ul_global.pthread_callevery_rma->callback_regs;
+      unsigned int saved[17];
+      saved_regs (saved);
+      const int *r = (const int *) saved;
       /* (P87) A fault RISC OS reported as an error: its own registers.  */
       if (exc_signo == signo)
 	r = (const int *) exc_regs;
@@ -792,20 +825,30 @@ __write_backtrace (int signo)
     }
 }
 
+/* Carry on at CTX, which is on the signal handler stack.  RELEASE: let go
+   of the switcher's hold too; EXECUTING is the new
+   __ul_global.executing_signalhandler.
+   2026 (P168, the OpenJDK port): both happen in _signal.s, in SVC mode,
+   on the way out.  The hold used to be let go of here in user mode, still
+   on the signal handler stack with executing_signalhandler 0.  A thread
+   switch then (P161 makes one at that very release if a tick has passed;
+   before, only a callback in the next few instructions) runs on the same
+   stack from its top, over CTX: the thread carried on at a pc of 0x30.  */
+extern void __signal_resume (unsigned int *regs, int release, int executing)
+     __attribute__ ((noreturn));
+
 static void __attribute__ ((noreturn))
-__signal_restart (struct sigcontext *ctx)
+__signal_restart (struct sigcontext *ctx, int release, int executing)
 {
+  unsigned int *r = (unsigned int *) &ctx->arm_r0;	/* r0-r15, cpsr */
   /* 2026 (P87): the condition flags from arm_cpsr too, and a Thumb pc
-     marked as such (an LDM to pc changes state on bit 0).  */
-  if (ctx->arm_cpsr & 0x20)
-    ctx->arm_pc |= 1;
-  register struct sigcontext *base __asm__ ("r1") = ctx;
-  __asm__ volatile ("LDR r0, [r1, #64]\n\t"
-		    "MSR APSR_nzcvq, r0\n\t"
-		    "LDMIA r1, {r0-r15}\n\t"
-		    : /* No Outputs */
-		    : "r" (base));
-  abort (); /* Never reached.  */
+     marked as such: bit 0 of the pc, or the T bit.  User mode, IRQs on,
+     no IT block (the pc has moved).  */
+  unsigned int psr = (r[16] & 0xF80F0120u) | 0x10;
+  if (r[15] & 1)
+    psr |= 0x20, r[15] &= ~1u;
+  r[16] = psr;
+  __signal_resume (r, release, executing);
 }
 
 static void
@@ -1105,7 +1148,10 @@ death:
 	  {
 	    /* For those signals that support it, copy the registers from the save
 	       block.  */
-	    memcpy (&uc_own.arm_r0, __ul_global.pthread_callevery_rma->callback_regs, 4 * 17); /* r0-r15 + cpsr */
+	    saved_regs ((unsigned int *) &uc_own.arm_r0); /* r0-r15 + cpsr */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	    __ul_cback_saved = NULL;
+#endif
 	    /* 2026 (P87): for an undefined instruction the handler saved the
 	       address after it (lr in UND mode): the instruction's own
 	       address, as Linux gives it.  */
@@ -1164,13 +1210,11 @@ death:
 	       which is still running; undo just this level (the error
 	       handler's __setup_signalhandler_stack and
 	       __pthread_disable_ints).  */
+	    int executing = 0;
 	    if (nested)
-	      gbl->executing_signalhandler--;
+	      executing = gbl->executing_signalhandler - 1;
 	    else
-	      {
-		ss->currently_handling = 0;
-		gbl->executing_signalhandler = 0;
-	      }
+	      ss->currently_handling = 0;
 	    /* 2026 (P104, the OpenJDK port): and the level
 	       __unixlib_raise_signal took, whose return (diverted to let
 	       go of it) won't happen.  With threads on other cores the
@@ -1185,9 +1229,10 @@ death:
 		  __pthread_enable_ints ();
 		raise_unsafe_levels = 0;
 	      }
-	    if (gbl->pthread_system_running)
-	      __pthread_enable_ints();
-	    __signal_restart (&uc_own);
+	    /* (P168) The error handler's level goes as the thread carries
+	       on, not here: see __signal_restart.  */
+	    __signal_restart (&uc_own, gbl->pthread_system_running != 0,
+			      executing);
 	  }
 	break;
       }

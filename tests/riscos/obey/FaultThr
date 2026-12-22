@@ -1,0 +1,10 @@
+| (5.0.3.16, P168, P170) SIGSEGV handlers that carry on, while other
+| threads run on this core: one faulting thread, then two, then two with
+| a thread on another core. Must print PASS three times. 5.0.3.15
+| crashes in the first.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Run <UST$Dir>.mwcruntest faultone
+Run <UST$Dir>.mwcruntest faultthreads
+Run <UST$Dir>.mwcruntest faultthreadsmwc

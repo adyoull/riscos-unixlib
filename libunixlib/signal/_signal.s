@@ -433,6 +433,10 @@ __h_error:
 
 	@ Change to SVC26/SVC32 mode so we don't get any
 	@ callbacks while we are setting up the stack
+	@ 2026 (P170): RISC OS runs a waiting callback as it enters this
+	@ handler; from __h_error to this SWI __h_cback doesn't switch
+	@ threads.
+.Lh_error_svc:
 	SWI	XOS_EnterOS
 
 	LDR	a1, .L6	@=__ul_global
@@ -847,6 +851,22 @@ __h_cback:
 	TST	a1, #3			@ Check escape and internet flags
 	BNE	__h_cback_common
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ 2026 (P170, found with the OpenJDK port's report): not at the start
+	@ of the error handler, before it holds the switcher off.  RISC OS
+	@ keeps one exception dump and one error block: another thread's fault
+	@ in the meantime replaced them, and this one carried on with the
+	@ other's registers, on its stack.  A tick that comes while RISC OS
+	@ handles the abort always lands here.  (P161 switches later.)
+	LDR	a1, [ip, #PTHREAD_CALLEVERY_CALLBACK_REGS + 15 * 4]
+	LDR	a2, .L9f
+.Lh_cback_rel:
+	ADD	a2, pc, a2		@ __h_error
+	SUB	a2, a1, a2
+	CMP	a2, #.Lh_error_svc - __h_error
+	BLS	return_quickly
+#endif
+
 	LDR	a3, .L9+4		@ __ul_global
  PICEQ "LDR	a3, [r11, a3]"
 	LDR	a1, [a3, #GBL_PTH_SYSTEM_RUNNING]
@@ -948,6 +968,8 @@ pv_return_quickly:
 	WORD	__ul_ctx_check_stop
 .L9e:
 	WORD	__ul_cb_stats		@ 2026
+.L9f:
+	.word	__h_error - (.Lh_cback_rel + 8)	@ (P170)
 #endif
 
 	@ This is the common entry point for many of the RISC OS exception
@@ -985,6 +1007,14 @@ __h_cback_common:
 	STMFD	sp!, {a2, a3, a4, v1, v2, v3, v4, v5}
 	LDR	a2, [a1, #8*4]		@ Copy CPSR
 	STMFD	sp!, {a2}
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ 2026 (P170): where they are, for post.c: once IRQs are on, a waiting
+	@ callback writes the block again.
+	LDR	a2, .L9g		@ =__ul_cback_saved
+ PICEQ "LDR	a2, [v6, a2]"
+	LDR	v2, [a2]		@ put back below: this may be a SIGINT
+	STR	sp, [a2]		@ that came just after a fault
+#endif
 
 	@ Check for an escape condition
 	LDR	a1, [ip, #PTHREAD_CALLEVERY_CALLBACK_FLAG]
@@ -1022,6 +1052,11 @@ __h_cback_common:
 	BL	__unixlib_raise_signal
 	@ Disable IRQs again while updating semaphores
 	SWI	XOS_IntOff
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	LDR	a2, .L9g		@ =__ul_cback_saved (P170)
+ PICEQ "LDR	a2, [v6, a2]"
+	STR	v2, [a2]
+#endif
 
 	LDR	a3, .L9+4	@=__ul_global
  PICEQ "LDR	a3, [v6, a3]"
@@ -1062,7 +1097,85 @@ pv_cback_return:
 	MOV	a2, lr
 	MOV	a3, sp
 	LDR	pc, [ip, #PV_LOADUSRREGS]
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+.L9g:
+	WORD	__ul_cback_saved	@ 2026 (P170)
+#endif
 	DECLARE_FUNCTION __h_cback
+
+	@ 2026 (P168): void __signal_resume (unsigned int *regs, int release,
+	@ int executing): leave a signal handler for the context REGS (r0-r15,
+	@ CPSR), which is on the signal handler stack.  Called in USR mode,
+	@ from post.c.  RELEASE: let go of one level of the switcher's hold.
+	@ In SVC mode, so that no callback (a thread switch, on that same
+	@ stack) comes between that and loading the last register.
+	.global	__signal_resume
+	.hidden	__signal_resume
+	NAME	__signal_resume
+__signal_resume:
+	MOV	v1, a1
+	MOV	v2, a2
+	MOV	v3, a3
+	PIC_LOAD v4
+	SWI	XOS_EnterOS
+	TEQ	v2, #0
+	BLNE	__pthread_enable_ints
+	LDR	a3, .L10r	@=__ul_global
+ PICEQ "LDR	a3, [v4, a3]"
+	STR	v3, [a3, #GBL_EXECUTING_SIGNALHANDLER]
+	LDR	a1, [a3, #GBL_PVOPS]
+	CHGMODE_PV a1, SVC_Mode+IFlag, a1	@ IRQs off until the return
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ (P170) A tick came while the fault was handled (most do, in a thread
+	@ that faults again and again): switch threads now, as pthread_yield
+	@ does, with REGS as what this thread carries on from.
+	TEQ	v2, #0
+	TEQNE	v3, #0
+	MOVNE	v2, #0			@ in an outer handler still: no
+	TEQ	v2, #0
+	BEQ	1f
+	LDR	ip, [a3, #GBL_PTH_CALLEVERY_RMA]
+	LDR	a1, .L10s	@=__ul_hold_ticks
+ PICEQ "LDR	a1, [v4, a1]"
+	LDR	a1, [a1]
+	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_TICKS]
+	TEQ	a1, a2
+	BEQ	1f
+	LDR	a1, [ip, #PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE]
+	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_CALLBACK_SEMAPHORE]
+	ORR	a1, a1, a2
+	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_POLLING]
+	ORRS	a1, a1, a2
+	BNE	1f
+	LDR	a2, [ip, #PTHREAD_CALLEVERY_RMA_TICKER_STARTED]
+	TEQ	a2, #0
+	BEQ	1f
+	MOV	a2, #16			@ r0-r15 and the CPSR, to the block
+0:	LDR	a1, [v1, a2, LSL #2]
+	STR	a1, [ip, a2, LSL #2]
+	SUBS	a2, a2, #1
+	BPL	0b
+	MOV	lr, ip
+	B	__pthread_callback
+1:
+#endif
+	LDR	a1, [v1, #16*4]
+	MOV	lr, v1
+	LDR	ip, [a3, #GBL_PVOPS]
+	TEQ	ip, #0
+	BNE	pv_cback_return
+	MSR	SPSR_cxsf, a1
+	LDMIA	lr, {a1, a2, a3, a4, v1, v2, v3, v4, v5, v6, sl, fp, ip, sp, lr}^
+	MOV	a1, a1
+	LDR	lr, [lr, #15*4]
+	MOVS	pc, lr
+.L10r:
+	WORD	__ul_global
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+.L10s:
+	WORD	__ul_hold_ticks		@ (P170)
+#endif
+	DECLARE_FUNCTION __signal_resume
 
 
 	@ Setup a USR mode stack for the signal handler and pthread
