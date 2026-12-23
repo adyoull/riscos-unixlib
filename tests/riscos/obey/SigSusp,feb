@@ -1,4 +1,4 @@
-| (5.0.3.18, P180) sigsuspend, and the sleeps that use it, see a signal that
+| (5.0.3.17, P180) sigsuspend, and the sleeps that use it, see a signal that
 | comes just before the wait. Must print PASS; 5.0.3.17 and earlier say
 | "never ended".
 RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport

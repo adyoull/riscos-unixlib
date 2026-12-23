@@ -1,4 +1,4 @@
-| (5.0.3.18, P179) poll and select on a worker core keep time, and see an
+| (5.0.3.17, P179) poll and select on a worker core keep time, and see an
 | eventfd's or a pipe's write at once. Load MWC first. Must print PASS;
 | 5.0.3.17 and earlier say "too late".
 RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport

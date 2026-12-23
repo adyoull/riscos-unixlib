@@ -4216,6 +4216,38 @@ New tests: David's `jointest` (`JoinEnd`), and `mwcruntest joingap` and `mainjoi
 
 **Verification.** Pi 4 and ARMX6, MWC 1.18. rc3: `joingap` hangs at the first join, `mainjoin` always. Now: 200 joins in the gap and 2,000 at other moments, and all three `mainjoin` cases, pass on both; `jointest 60 4` passes twice on each, and `jointest 30 4 0` (all on core 0). `mutexes`, `faultthreads` and RB as before. Not run with MWC 1.19.
 
+### P179. `poll` and `select` on a worker core keep time, and wake at once (`unix/ul_select.c`, `pthread/mwcrun.c`, `unix/eventfd.c`, `unix/dev.c`) - commit `3a8a10b`
+**Found and first fixed by Strada** (its web73). On a thread on another core, the end of a wait was rounded up to a centisecond and then had to be passed, so 10 ms took 20 to 30. A write to an eventfd or a pipe was seen up to 10 ms late, as the thread slept 1 to 10 ms between looks. Strada's compositor drew 34 frames a second there, asking for 60.
+
+- **Time** comes from MWC's counter on those threads. `select` also gives back the time left exactly.
+- **A write to an eventfd or a pipe** is counted, and ends the sleep. Either the writer sees the sleeper or the sleeper sees the new count, so no write is missed.
+- **Changed from Strada's version:** such a wake looks only at eventfds and pipes. Sockets are still asked at the old rate (1 ms, doubling to 10), as each look is a SWI on core 0 (P44). A thread that waits for no eventfd or pipe isn't woken. A worker no longer calls the task window's sleep (`OS_UpCall` 6).
+- **A cost:** each write also wakes a waiting worker. A program that does nothing but write to an eventfd ran at about a quarter of its speed on the Pi 4 while a worker waited.
+
+New test: `polltime` (`PollWait`).
+
+**Verification (MWC 1.18).** Averages, on a worker core:
+
+| | Pi 4, rc4 | Pi 4, now | ARMX6, rc4 | ARMX6, now |
+|---|---|---|---|---|
+| `poll` for 1 ms | 21.3 ms | 1.2 | 20.4 | 1.1 to 1.7 |
+| `poll` for 11 ms | 30.0 | 11.9 | 30.0 | 11.1 |
+| an eventfd's write seen after | 8.9 | 0.00 | 6.6 | 0.01 |
+| a pipe's write seen after | 9.6 | 0.47 | 7.1 | 0.16 |
+
+Strada drew 59 frames a second on the Pi 4 with its own version; it hasn't been run with this one.
+
+**Not changed:** core 0 has the same rounding (1 ms takes about 20).
+
+### P180. `sigsuspend` could miss its signal (`signal/sigsuspend.c`, `signal/post.c`) - commit `bd458a9`
+From Multicore. If the signal was already pending when `sigsuspend` let it in, its handler ran before the wait was marked as begun, and the wait never ended. In every version so far. `usleep` uses it outside the desktop.
+
+- Signals given to a handler are now counted. The wait ends when the count has changed since before the mask did.
+
+New test: `sigsustest` (`SigSusp`).
+
+**Tests only:** `jointest` copies `MWC$Level` before it uses it (from Multicore: it could run without MWC and still print PASS). `joingap` no longer takes a time when the desktop gave it no turn for a hang. It failed once on the Pi 4 for a reason that wasn't found, and then passed over 100 runs.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

@@ -5,6 +5,36 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.17 (2026-12-23, tag v5.0.3.17)
+
+5.0.3.17-rc4 with two more fixes (P179, P180). libtool `-version-info` 23:2:18 (no new functions; the shared library is still `libunixlib.so.5`).
+
+**New since 5.0.3.17-rc4:**
+- **`poll` and `select` on another core** keep time, and a write to an eventfd or a pipe ends them at once (P179). A 1 ms wait took about 21 ms, and a write was seen up to 10 ms late. Found and first fixed by Strada.
+- **`sigsuspend` no longer waits for ever** if its signal came just before the wait (P180). From Multicore.
+
+**Also new since 5.0.3.16:**
+- **`pthread_join` could wait for ever** if it was called just as the other thread was ending (P178). openQ4 stopped this way. **Found and fixed by David Sharp** (pull request #7).
+- **Two programs that fault at almost the same moment** no longer get each other's registers (P172). Found and fixed by Strada.
+- **The desktop no longer stops** while a thread on another core reads a file without a pause (P174). From Multicore.
+- **A mutex or read-write lock left as all zeros works,** as on Linux (P176). It gave an error that few programs look at, so they ran with no lock. From riscos-mesa.
+- **A signal handler can unlock a mutex** that another thread is waiting for (P177). It used to end the program. From OpenJDK.
+- **Core 0's fast clock** (with MWC) no longer turns itself off after one slow moment (P175).
+- **RISC OS on Linux:** interrupts are off while the signal handler stack is set up (P173).
+
+**Please note:**
+- A lock that used to be ignored is now really taken. A program that never unlocks such a lock can now wait for ever, as on Linux.
+- With MWC 1.18, a thread on another core can read files in blocks of 16 KB or more about a quarter slower than with 5.0.3.16 while core 0 is busy in UnixLib. With MWC 1.19, Multicore found it faster than 5.0.3.16.
+
+**New tests:** `PollWait`, `SigSusp`, `FaultPair`, `LockFair`, `ZeroLock`, `HandlerLock`, `JoinEnd` (David Sharp) and `JoinGap`.
+
+**Tested:**
+- **Pi 4 and ARMX6, MWC 1.18:** the regression sets RA and RB, all the new tests except `FaultPair`, and a minute of `JoinEnd` pass on both. RB gives the same results as before. `FaultPair` passed on the Pi 4 with rc1.
+- **MWC 1.19:** Multicore ran rc4's join tests on both machines, and they pass. The two newest fixes haven't been run with it.
+- **Strada** has used rc3 since 0.0.0.330, and its own version of P179 since 0.0.0.332.
+- **Shared library:** passes the check against GCCSDK's symbols. Not run on RISC OS.
+- **Java (OpenJDK)** hasn't been run since rc2, when one stack-overflow run in nine ended with the error that P177 is about.
+
 ## 5.0.3.17-rc4 (2026-12-23, pre-release, tag v5.0.3.17-rc4)
 
 - **P178:** `pthread_join` could wait for ever if it was called just as the other thread was ending. **Found and fixed by David Sharp** (pull request #7), with a test. In every version so far.

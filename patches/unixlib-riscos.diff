@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..6098e62 100644
+index e887b17..e22e138 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -151,10 +151,12 @@ fenv_src = \
@@ -313,7 +313,7 @@ index e887b17..6098e62 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 23:1:18 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 23:2:18 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
@@ -1627,10 +1627,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..cb36ec0
+index 0000000..0739b75
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,231 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -1780,6 +1780,13 @@ index 0000000..cb36ec0
 +extern int __ul_monotonic_anchor (uint64_t *ticks, uint64_t *ns);
 +extern int __ul_mwc_clock (clock_t *cs);
 +extern int __ul_mwc_sleep_ns (uint64_t ns);
++/* 2026 (P179, from Strada): select's sleep on an aux thread, ended by a
++   write to an eventfd or a pipe.  The count of those writes (*PIPES: of
++   pipes' alone); a sleep of up to NS while the count is still SEEN (0 on
++   core 0); a write has been made (PIPE: to a pipe).  */
++extern int __ul_mwc_fd_events (int *pipes);
++extern int __ul_mwc_fd_sleep (int seen, uint64_t ns);
++extern void __ul_mwc_fd_event (int pipe);
 +/* 2026 (P137): the MWC counter NS nanoseconds from now, for a core-0
 +   sleep's mwc_deadline; 0 while MWC isn't in use.  */
 +extern uint64_t __ul_mwc_ticks_after_ns (uint64_t ns);
@@ -10096,10 +10103,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..e6462cd
+index 0000000..331ec67
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2767 @@
+@@ -0,0 +1,2820 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -11522,6 +11529,59 @@ index 0000000..e6462cd
 +    if (futex_wait (&word, 0, (uint32_t) deadline,
 +		    (uint32_t) (deadline >> 32)) == FUTEX_TIMEDOUT)
 +      break;
++  bkl_take_after_sleep (self, &held);
++  return 1;
++}
++
++/* 2026 (P179, from Strada): select () on an aux thread slept 1 to 10 ms
++   between its looks at the descriptors, so what another thread wrote to an
++   eventfd or a pipe (GLib's wake-up: WebKit's compositor and Web Workers
++   wait in one) was seen up to 10 ms late.  Those writes are counted here,
++   and end the sleep.  Either the writer sees the sleeper or the sleeper
++   sees the new count (both sequentially consistent).  A thread that ends
++   in its sleep leaves fd_sleepers one too high: only a needless wake.  */
++static volatile int fd_event, fd_pipe_event;
++static volatile unsigned int fd_sleepers;
++
++int
++__ul_mwc_fd_events (int *pipes)
++{
++  /* The pipes' last (it's counted first): a write between the two is then
++     either looked at now or ends the sleep, and never missed.  */
++  int events = __atomic_load_n (&fd_event, __ATOMIC_SEQ_CST);
++  *pipes = __atomic_load_n (&fd_pipe_event, __ATOMIC_SEQ_CST);
++  return events;
++}
++
++void
++__ul_mwc_fd_event (int pipe)
++{
++  if (!__ul_mwc_on)
++    return;
++  if (pipe)
++    __atomic_fetch_add (&fd_pipe_event, 1, __ATOMIC_SEQ_CST);
++  __atomic_fetch_add (&fd_event, 1, __ATOMIC_SEQ_CST);
++  if (__atomic_load_n (&fd_sleepers, __ATOMIC_SEQ_CST))
++    (void) futex_wake (&fd_event, 0x7FFFFFFF);
++}
++
++int
++__ul_mwc_fd_sleep (int seen, uint64_t ns)
++{
++  pthread_t self = __ul_mwc_on ? aux_self () : NULL;
++  if (self == NULL)
++    return 0;
++  uint64_t deadline = read_counter () + ns_to_ticks (ns);
++  struct bkl_sleep held;	/* (P156, as __ul_mwc_sleep_ns) */
++  bkl_drop_for_sleep (self, (unsigned int) __builtin_return_address (0),
++		      1, &held);
++  __atomic_fetch_add (&fd_sleepers, 1, __ATOMIC_SEQ_CST);
++  while (__atomic_load_n (&fd_event, __ATOMIC_SEQ_CST) == seen
++	 && read_counter () < deadline)
++    if (futex_wait (&fd_event, seen, (uint32_t) deadline,
++		    (uint32_t) (deadline >> 32)) == FUTEX_TIMEDOUT)
++      break;
++  __atomic_fetch_sub (&fd_sleepers, 1, __ATOMIC_SEQ_CST);
 +  bkl_take_after_sleep (self, &held);
 +  return 1;
 +}
@@ -16165,7 +16225,7 @@ index 2109ed1..e284c11 100644
  @ The fp at the time when __h_cback_common is executed.  This value
  @ will be used during write_backtrace() to know when we can dump the CPSR
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/post.c b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
-index cb0fc62..81ed19f 100644
+index cb0fc62..ad601f8 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 @@ -18,6 +18,9 @@
@@ -16590,7 +16650,7 @@ index cb0fc62..81ed19f 100644
  #endif
  
  #ifndef __SOFTFP__
-@@ -521,13 +825,30 @@ __write_backtrace (int signo)
+@@ -521,15 +825,37 @@ __write_backtrace (int signo)
      }
  }
  
@@ -16625,8 +16685,15 @@ index cb0fc62..81ed19f 100644
 +  __signal_resume (r, release, executing);
  }
  
++/* 2026 (P180, from Multicore): how many signals have been given to a
++   handler, for sigsuspend: __u->sleeping alone can't tell it of one that
++   came before it was set.  Only changed with the hold taken.  */
++volatile unsigned int __ul_signals_handled;
++
  static void
-@@ -656,8 +977,10 @@ post_signal:
+ post_signal (struct unixlib_sigstate *ss, int signo)
+ {
+@@ -656,8 +982,10 @@ post_signal:
        act = term;
      }
  
@@ -16639,7 +16706,7 @@ index cb0fc62..81ed19f 100644
        || (signo != SIGKILL && __u->stopped))
      {
        sigaddset (&ss->pending, signo);
-@@ -706,11 +1029,56 @@ death:
+@@ -706,11 +1034,56 @@ death:
  	    __os_swi (Wimp_CommandWindow, regs);
  	  }
  
@@ -16697,7 +16764,7 @@ index cb0fc62..81ed19f 100644
  	if (act == term)
  	  write_termination (signo);
  	else if (act == core)
-@@ -723,7 +1091,7 @@ death:
+@@ -723,12 +1096,13 @@ death:
  	  }
  
  	/* Die, returning information about how we died.  */
@@ -16706,7 +16773,13 @@ index cb0fc62..81ed19f 100644
  	/* Never reached.  */
  	break;
        }
-@@ -744,29 +1112,80 @@ death:
+ 
+     case handle:
++      __ul_signals_handled++;	/* (P180) */
+       /* Call a handler for this signal.  */
+       {
+ #ifdef DEBUG
+@@ -744,29 +1118,80 @@ death:
  	int flags = ss->actions[signo].sa_flags;
  	/* Re-instate the default signal handler.  We do this before executing
  	   the signal handler because a new handler might be setup whilst
@@ -16800,7 +16873,7 @@ index cb0fc62..81ed19f 100644
  	  {
  	    /* We got a fault setting up the stack frame for the handler.
  	       Nothing to do but die.  */
-@@ -782,13 +1201,38 @@ death:
+@@ -782,13 +1207,38 @@ death:
  
  	/* If the signal handler changed the PC of the saved registers, then
  	   restore all registers and pass control to the new location. */
@@ -16845,7 +16918,7 @@ index cb0fc62..81ed19f 100644
  	  }
  	break;
        }
-@@ -827,8 +1271,31 @@ post_pending:
+@@ -827,8 +1277,31 @@ post_pending:
  void
  __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
  {
@@ -16877,7 +16950,7 @@ index cb0fc62..81ed19f 100644
  #ifdef DEBUG
    __os_nl ();
    if (signo == 0)
-@@ -876,6 +1343,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -876,6 +1349,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
        ss->currently_handling = 1;
        post_signal (ss, signo);
      }
@@ -16909,7 +16982,7 @@ index cb0fc62..81ed19f 100644
    else
      {
        /* We could be looping on a segfault.  Something bad may have
-@@ -896,6 +1388,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -896,6 +1394,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
    debug_printf ("-- __ul_raise_signal: returning\n");
  #endif
  
@@ -16920,7 +16993,7 @@ index cb0fc62..81ed19f 100644
    return;
  
  error:
-@@ -903,5 +1399,5 @@ error:
+@@ -903,5 +1405,5 @@ error:
    __os_print (err);
    __os_print ("  Exiting.");
    __os_nl ();
@@ -16942,6 +17015,42 @@ index edc8126..f2983cf 100644
    if (sigaction (sig, &act, &oact) < 0)
      return SIG_ERR;
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/sigsuspend.c b/gcc4/recipe/files/gcc/libunixlib/signal/sigsuspend.c
+index fe04726..c374176 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/signal/sigsuspend.c
++++ b/gcc4/recipe/files/gcc/libunixlib/signal/sigsuspend.c
+@@ -16,6 +16,8 @@
+ #  include <sys/debug.h>
+ #endif
+ 
++extern volatile unsigned int __ul_signals_handled;	/* post.c */
++
+ /* Change the set of blocked signals to SET,
+    wait until a signal arrives, and restore the set of blocked signals.  */
+ int
+@@ -28,6 +30,7 @@ sigsuspend (const sigset_t * set)
+   if (set == NULL)
+     return __set_errno (EINVAL);
+ 
++  const unsigned int handled = __ul_signals_handled;
+   if (sigprocmask (SIG_SETMASK, set, &oset) < 0)
+     return -1;
+ 
+@@ -42,7 +45,13 @@ sigsuspend (const sigset_t * set)
+ #ifdef DEBUG
+   debug_printf ("-- sigsuspend: Process suspended. Waiting for a signal.\r\n");
+ #endif
+-  while (__u->sleeping)
++  /* 2026 (P180, from Multicore): or until one has been handled since before
++     the mask changed.  sigprocmask gives a pending signal to its handler
++     there and then, before 'sleeping' is set, and the wait then never
++     ended: usleep, outside the desktop, when its alarm was already due.
++     'sleeping' is also one flag for the whole program: another thread's
++     sigsuspend could set it again before this one saw it cleared.  */
++  while (__u->sleeping && __ul_signals_handled == handled)
+     pthread_yield ();
+ #ifdef DEBUG
+   debug_printf ("-- sigsuspend: Signal received. Process continuing\r\n");
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/sigvec.c b/gcc4/recipe/files/gcc/libunixlib/signal/sigvec.c
 index 55e2963..82e1084 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/sigvec.c
@@ -29205,20 +29314,21 @@ index 0000000..d50ca18
 +  return buf;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c b/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
-index de312db..1bca687 100644
+index de312db..2eae27f 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/dev.c
-@@ -22,6 +22,9 @@
+@@ -22,6 +22,10 @@
  #include <internal/swiparams.h>
  #include <internal/unix.h>
  #include <internal/symlinks.h>
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  include <internal/mwc.h>
 +#  include <internal/identity.h>
 +#endif
  
  /* #define DEBUG */
  #ifdef DEBUG
-@@ -41,7 +44,7 @@ const struct dev __dev[NDEV] = {
+@@ -41,7 +45,7 @@ const struct dev __dev[NDEV] = {
  
    /* DEV_PIPE */
    {__pipeopen, __pipeclose, __piperead, __pipewrite,
@@ -29227,7 +29337,7 @@ index de312db..1bca687 100644
     __nullstat},
  
    /* DEV_NULL */
-@@ -78,6 +81,11 @@ const struct dev __dev[NDEV] = {
+@@ -78,6 +82,11 @@ const struct dev __dev[NDEV] = {
    /* DEV_EVENTFD */
    {__nullopen, __eventfd_close, __eventfd_read, __eventfd_write,
     __nulllseek, __nullioctl, __eventfd_select, __nullstat, __nullfstat,
@@ -29239,7 +29349,7 @@ index de312db..1bca687 100644
     __nullstat}
  };
  
-@@ -105,6 +113,9 @@ static const struct sfile __sfile[] = {
+@@ -105,6 +114,9 @@ static const struct sfile __sfile[] = {
    {"random", DEV_RANDOM},
    {"urandom", DEV_RANDOM},
    {"dsp", DEV_DSP},
@@ -29249,7 +29359,7 @@ index de312db..1bca687 100644
    {"custom", DEV_CUSTOM},
  /*   {"pipe", DEV_PIPE}, does open on /dev/pipe make sense ?  */
  /*   {"socket", DEV_SOCKET}, does open on /dev/socket make sense ?  */
-@@ -151,21 +162,177 @@ __getdevtype (const char *filename, int ro_control)
+@@ -151,21 +163,177 @@ __getdevtype (const char *filename, int ro_control)
    return DEV_RISCOS;
  }
  
@@ -29431,7 +29541,7 @@ index de312db..1bca687 100644
      return (void *) -1;
  
    ro_filename = target;
-@@ -174,8 +341,18 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
+@@ -174,8 +342,18 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
  #endif
  
    /* Get file vital statistics.  */
@@ -29452,7 +29562,7 @@ index de312db..1bca687 100644
    if ((err = SWI_OS_File_ReadCatInfo (ro_filename, &objtype, NULL, NULL,
  				      NULL, &attr)) != NULL)
      return (void *) __ul_seterr (err, EOPSYS);
-@@ -339,12 +516,30 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
+@@ -339,12 +517,30 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
        return (void *) __set_errno (EAGAIN);
      }
  
@@ -29483,7 +29593,7 @@ index de312db..1bca687 100644
    /* If we got the RISC OS file handle from OS, we don't close it.  */
    if (file_desc->dflag & FILE_HANDLE_FROM_OS)
      return 0;
-@@ -367,7 +562,10 @@ __fsclose (struct __unixlib_fd *file_desc)
+@@ -367,7 +563,10 @@ __fsclose (struct __unixlib_fd *file_desc)
      return __ul_seterr (err, EOPSYS);
  
    char *buffer;
@@ -29495,7 +29605,7 @@ index de312db..1bca687 100644
      buffer = __canonicalise_handle (fhandle);
    else
      buffer = NULL;
-@@ -390,6 +588,105 @@ __fsclose (struct __unixlib_fd *file_desc)
+@@ -390,6 +589,105 @@ __fsclose (struct __unixlib_fd *file_desc)
    return (!err) ? 0 : __ul_seterr (err, EOPSYS);
  }
  
@@ -29601,7 +29711,7 @@ index de312db..1bca687 100644
  int
  __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
  {
-@@ -414,8 +711,52 @@ __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
+@@ -414,8 +712,52 @@ __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
      {
        const _kernel_oserror *err;
        unsigned not_read;
@@ -29656,7 +29766,7 @@ index de312db..1bca687 100644
  	return __ul_seterr (err, EOPSYS);
  
        return nbyte - not_read;
-@@ -431,6 +772,10 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+@@ -431,6 +773,10 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
  #endif
    const _kernel_oserror *err;
    unsigned not_written;
@@ -29667,7 +29777,7 @@ index de312db..1bca687 100644
    if ((err = SWI_OS_GBPB_WriteBytes ((int) file_desc->devicehandle->handle,
  				     data, nbyte, &not_written)) != NULL)
      return __ul_seterr (err, EOPSYS);
-@@ -438,6 +783,101 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+@@ -438,6 +784,101 @@ __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
    return nbyte - not_written;
  }
  
@@ -29769,7 +29879,7 @@ index de312db..1bca687 100644
  __off_t
  __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
  {
-@@ -446,18 +886,19 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
+@@ -446,18 +887,19 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
  
    const _kernel_oserror *err;
    int handle = (int) file_desc->devicehandle->handle;
@@ -29794,7 +29904,7 @@ index de312db..1bca687 100644
  	}
      }
    else if (whence == SEEK_END)
-@@ -466,7 +907,7 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
+@@ -466,7 +908,7 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
        if ((err = SWI_OS_Args_GetExtent (handle, &extent)) == NULL)
  	{
  	  lpos += extent;
@@ -29803,7 +29913,7 @@ index de312db..1bca687 100644
  	}
      }
    else
-@@ -475,8 +916,58 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
+@@ -475,8 +917,58 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
    return !err ? lpos : __ul_seterr (err, EOPSYS);
  }
  
@@ -29862,7 +29972,7 @@ index de312db..1bca687 100644
  {
    if (buf == NULL)
      return __set_errno (EINVAL);
-@@ -509,14 +1000,19 @@ __fsstat (const char *ux_filename, struct stat *buf)
+@@ -509,14 +1001,19 @@ __fsstat (const char *ux_filename, struct stat *buf)
  
    if (rtrn_get_attrs)
      {
@@ -29883,7 +29993,19 @@ index de312db..1bca687 100644
  
    return __stat (objtype, load, exec, length, attr, buf);
  }
-@@ -658,6 +1154,29 @@ __pipewrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+@@ -652,12 +1149,40 @@ __pipewrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+ 	  int write_err = __fswrite (file_desc, data, nbyte);
+ 	  /* Restore the pointer to where we found it.  */
+ 	  if ((err = SWI_OS_Args_SetFilePtr (handle, fileptr)) == NULL)
+-	    return write_err;
++	    {
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	      __ul_mwc_fd_event (1);	/* (P179) */
++#endif
++	      return write_err;
++	    }
+ 	}
+     }
    return __ul_seterr (err, EPIPE);
  }
  
@@ -30054,10 +30176,16 @@ index 0000000..52e8a51
 +  return access (name, type);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/eventfd.c b/gcc4/recipe/files/gcc/libunixlib/unix/eventfd.c
-index 6eb6ecb..5b559b1 100644
+index 6eb6ecb..541556a 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/eventfd.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/eventfd.c
-@@ -15,6 +15,40 @@
+@@ -12,9 +12,46 @@
+ #include <internal/unix.h>
+ #include <internal/dev.h>
+ #include <sys/eventfd.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  include <internal/mwc.h>
++#endif
  
  #define MAX_COUNTER (UINT64_MAX - 1)
  
@@ -30098,7 +30226,7 @@ index 6eb6ecb..5b559b1 100644
  int
  eventfd(unsigned int counter_start, int flags)
  {
-@@ -60,21 +94,26 @@ __eventfd_read (struct __unixlib_fd *file_desc, void *data, int nbyte)
+@@ -60,21 +97,26 @@ __eventfd_read (struct __unixlib_fd *file_desc, void *data, int nbyte)
    eventfd_t *count_ptr = (eventfd_t *)file_desc->devicehandle->handle;
    for (;;)
      {
@@ -30127,7 +30255,7 @@ index 6eb6ecb..5b559b1 100644
  
  	/* If we're not blocking, then we break out of the loop and return EAGAIN.  */
  	if (file_desc->dflag & EFD_NONBLOCK)
-@@ -82,7 +121,8 @@ __eventfd_read (struct __unixlib_fd *file_desc, void *data, int nbyte)
+@@ -82,7 +124,8 @@ __eventfd_read (struct __unixlib_fd *file_desc, void *data, int nbyte)
  
  	/* If we are blocking, then yield to other threads so the one doing the writing
  	 * can signal when it's ready (by incrementing the counter).  */
@@ -30137,7 +30265,7 @@ index 6eb6ecb..5b559b1 100644
      }
  
    return __set_errno (EAGAIN);
-@@ -104,6 +144,7 @@ __eventfd_write (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+@@ -104,6 +147,7 @@ __eventfd_write (struct __unixlib_fd *file_desc, const void *data, int nbyte)
  
    for (;;)
      {
@@ -30145,18 +30273,21 @@ index 6eb6ecb..5b559b1 100644
        eventfd_t counter = *count_ptr;
  
        eventfd_t remaining = MAX_COUNTER - counter;
-@@ -114,8 +155,10 @@ __eventfd_write (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+@@ -114,8 +158,13 @@ __eventfd_write (struct __unixlib_fd *file_desc, const void *data, int nbyte)
  	  /* The increment will not overflow, so do it and return number of bytes
  	   * written.  */
  	  *count_ptr = counter + inc;
 +	  counter_unlock ();
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	  __ul_mwc_fd_event (0);	/* (P179) */
++#endif
  	  return sizeof(eventfd_t);
  	}
 +      counter_unlock ();
  
        /* The addition will overflow, if we're not blocking, then break out of
         * loop and return EAGAIN.  */
-@@ -124,7 +167,8 @@ __eventfd_write (struct __unixlib_fd *file_desc, const void *data, int nbyte)
+@@ -124,7 +173,8 @@ __eventfd_write (struct __unixlib_fd *file_desc, const void *data, int nbyte)
  
        /* If we are blocking, then yield to other threads so that the one doing the
         * reading can signal when it's ready (by reducing the counter).  */
@@ -30166,7 +30297,7 @@ index 6eb6ecb..5b559b1 100644
      }
  
    return __set_errno (EAGAIN);
-@@ -135,7 +179,9 @@ __eventfd_select (struct __unixlib_fd *file_desc, int fd, fd_set *read,
+@@ -135,7 +185,9 @@ __eventfd_select (struct __unixlib_fd *file_desc, int fd, fd_set *read,
  		  fd_set *write, fd_set *except)
  {
    eventfd_t *count_ptr = (eventfd_t *)file_desc->devicehandle->handle;
@@ -32568,7 +32699,7 @@ index e6daacd..917ff22 100644
    struct __unixlib_fd *file_desc = getfd (fd);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c b/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c
-index 6107ad9..8a36ec3 100644
+index 6107ad9..3e67e60 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c
 @@ -16,6 +16,10 @@
@@ -32582,41 +32713,142 @@ index 6107ad9..8a36ec3 100644
  
  /* #define DEBUG */
  #ifdef DEBUG
-@@ -168,6 +172,11 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -168,6 +172,21 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
  
    int zerotime = 0;
    unsigned int end = 0, now = 0;
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +  /* (P44) An aux thread's sleep between checks: 1 ms, doubling to 10.  */
 +  uint64_t aux_wait_ns = 1000000;
-+  unsigned int last_clock = 0;
++  /* 2026 (P179, from Strada): there, the time comes from the counter, not in
++     centiseconds: the end was rounded up to one and then had to be passed,
++     so a wait of 10 ms took 20 to 30 (Strada's compositor: 34 frames a
++     second, asking for 60); and core 0 gets no SWIs to read the clock.
++     AUX_DUE is when to look at everything again.  A write to an eventfd or
++     a pipe ends the sleep before that (AUX_WAKES: one of them is waited
++     for); then only those are looked at, as every other kind of look is a
++     SWI on core 0, and the writes may be nothing to do with this wait.  */
++  uint64_t aux_now = 0, aux_end = 0, aux_due = 0;
++  int aux_seen = 0, aux_pipes = 0, aux_pipes_seen = 0, aux_wakes = 0;
++  const int aux = __ul_mwc_monotonic_ns (&aux_now);
 +#endif
    if (timeout)
      {
        if (!timeout->tv_usec && !timeout->tv_sec)
-@@ -179,7 +188,7 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -179,7 +198,13 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
              return __set_errno (EINVAL);
  
            /* OK, so we can't cope with anything more than roughly 248.55 days!  */
 -          now = clock ();
-+          now = __ul_clock_os ();
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	  if (aux)
++	    aux_end = aux_now + (uint64_t) timeout->tv_sec * 1000000000ull
++		      + (uint64_t) timeout->tv_usec * 1000;
++	  else
++#endif
++	    now = __ul_clock_os ();
  	  end = now + timeout->tv_sec * 100 + (timeout->tv_usec + 9999) / 10000;
          }
      }
-@@ -365,7 +374,11 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -241,6 +266,21 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+       int fd = nfds;
+ 
+       /* At this point live_fds is 0, as are all new fd sets.  */
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      int look_at_all = 1, look_at_pipes = 1;
++      if (aux)
++	{
++	  (void) __ul_mwc_monotonic_ns (&aux_now);
++	  look_at_all = aux_now >= aux_due
++			|| (timeout && !zerotime && aux_now >= aux_end);
++	  /* Read before the look, so that a write after it ends the sleep.  */
++	  aux_seen = __ul_mwc_fd_events (&aux_pipes);
++	  look_at_pipes = look_at_all || aux_pipes != aux_pipes_seen;
++	  aux_pipes_seen = aux_pipes;
++	}
++#else
++      const int look_at_all = 1;
++#endif
+ 
+       while (fd-- > 0)
+ 	{
+@@ -255,6 +295,20 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+               fd_set *read_p = (readfds && FD_ISSET(fd, readfds)) ? &new_readfds : NULL;
+               fd_set *write_p = (writefds && FD_ISSET(fd, writefds)) ? &new_writefds : NULL;
+ 
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	      if (aux)
++		{
++		  const unsigned int type = file_desc->devicehandle->type;
++		  if (read_p && (type == DEV_EVENTFD || type == DEV_PIPE))
++		    aux_wakes = 1;
++		  /* (A socket's bits are still set below, for
++		     __return_fd_set.)  */
++		  if (!look_at_all && type != DEV_EVENTFD
++		      && select_func != __sockselect
++		      && !(type == DEV_PIPE && look_at_pipes))
++		    continue;
++		}
++#endif
+               if (select_func == __nullselect)
+                 {
+                   if (read_p)
+@@ -336,11 +390,20 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+ 	 R0 = 0. It occasionally sets R13_user -= 4, and appears to mess up
+ 	 the SVC stack too.  */
+       struct timeval poll = {0, 0};
+-      int result = sock_nfds ? _sselect (sock_nfds,
+-					 readfds ? &newsock_readfds : readfds,
+-					 writefds ? &newsock_writefds : writefds,
+-					 exceptfds ? &newsock_exceptfds : exceptfds,
+-					 &poll) : sock_nfds;
++      int result = 0;
++      if (sock_nfds && look_at_all)
++	result = _sselect (sock_nfds,
++			   readfds ? &newsock_readfds : readfds,
++			   writefds ? &newsock_writefds : writefds,
++			   exceptfds ? &newsock_exceptfds : exceptfds,
++			   &poll);
++      else if (sock_nfds)
++	{
++	  /* (P179) Not asked this time: none is ready.  */
++	  FD_ZERO (&newsock_readfds);
++	  FD_ZERO (&newsock_writefds);
++	  FD_ZERO (&newsock_exceptfds);
++	}
+ #ifdef DEBUG
+       fprintf (stderr, "%d\n", result);
+ #endif
+@@ -365,7 +428,14 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
        if (timeout)
  	{
  	  /* Difference will always be < 2^31  */
 -	  if (end < clock ())
-+	  unsigned int t_now = __ul_clock_os ();
++	  int late;
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-+	  last_clock = t_now;
++	  if (aux)
++	    late = aux_now >= aux_end;	/* (as the look began) */
++	  else
 +#endif
-+	  if (end < t_now)
++	    late = end < (unsigned int) __ul_clock_os ();
++	  if (late)
  	    {
  #ifdef DEBUG
  	      __os_print ("Select timeout\n\r");
-@@ -395,7 +408,35 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -383,7 +453,11 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+       __os_print ("Loop\n\r");
+ #endif
+ 
+-      if (gbl->taskwindow)
++      if (gbl->taskwindow
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++	  && !aux	/* (P179: core 0 isn't waiting) */
++#endif
++	  )
+ 	{
+ 	  int regs[10];
+ 
+@@ -395,7 +469,45 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
  	}
  
        __pthread_enable_ints();
@@ -32629,31 +32861,53 @@ index 6107ad9..8a36ec3 100644
 +	 the wait lasted (Strada's web task, 6 Dec: its network task's
 +	 start-up took 186 s instead of 1 s).  The sleep is a futex wait on
 +	 this core, 1 ms at first, doubling to 10 ms while nothing is
-+	 ready, and never past the timeout.  */
-+      {
-+	uint64_t ns = aux_wait_ns;
-+	if (timeout && end >= last_clock)
-+	  {
-+	    uint64_t left = (uint64_t) (end - last_clock + 1) * 10000000;
-+	    if (ns > left)
-+	      ns = left;
-+	  }
-+	if (__ul_mwc_sleep_ns (ns))
-+	  {
-+	    if (aux_wait_ns < 10000000)
-+	      aux_wait_ns *= 2;
-+	  }
-+	else
-+	  pthread_yield ();
-+      }
++	 ready, and never past the timeout.  (P179: or until a write to an
++	 eventfd or a pipe, if one is waited for.)  */
++      if (aux)
++	{
++	  /* From now, not from before the look: that may have waited longer
++	     than this for core 0, and with no sleep at all the looks would
++	     follow straight on.  */
++	  (void) __ul_mwc_monotonic_ns (&aux_now);
++	  if (look_at_all)
++	    {
++	      aux_due = aux_now + aux_wait_ns;
++	      if (aux_wait_ns < 10000000)
++		aux_wait_ns *= 2;
++	    }
++	  uint64_t until = aux_due;
++	  if (timeout && until > aux_end)
++	    until = aux_end;
++	  if (aux_now < until)
++	    {
++	      if (aux_wakes)
++		(void) __ul_mwc_fd_sleep (aux_seen, until - aux_now);
++	      else
++		(void) __ul_mwc_sleep_ns (until - aux_now);
++	    }
++	}
++      else
++	pthread_yield ();
 +#else
        pthread_yield();
 +#endif
        __pthread_disable_ints();
      }
  
-@@ -429,7 +470,7 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -427,9 +539,19 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+   dump_fd_set (nfds, readfds, stderr);
+ #endif
  
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  if (timeout && !zerotime && aux)
++    {
++      (void) __ul_mwc_monotonic_ns (&aux_now);
++      uint64_t left = aux_now < aux_end ? (aux_end - aux_now) / 1000 : 0;
++      timeout->tv_sec = left / 1000000;
++      timeout->tv_usec = left % 1000000;
++    }
++  else
++#endif
    if (timeout && !zerotime)
      {
 -      now = clock () - now;
