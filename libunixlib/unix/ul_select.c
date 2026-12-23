@@ -175,7 +175,17 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   /* (P44) An aux thread's sleep between checks: 1 ms, doubling to 10.  */
   uint64_t aux_wait_ns = 1000000;
-  unsigned int last_clock = 0;
+  /* 2026 (P179, from Strada): there, the time comes from the counter, not in
+     centiseconds: the end was rounded up to one and then had to be passed,
+     so a wait of 10 ms took 20 to 30 (Strada's compositor: 34 frames a
+     second, asking for 60); and core 0 gets no SWIs to read the clock.
+     AUX_DUE is when to look at everything again.  A write to an eventfd or
+     a pipe ends the sleep before that (AUX_WAKES: one of them is waited
+     for); then only those are looked at, as every other kind of look is a
+     SWI on core 0, and the writes may be nothing to do with this wait.  */
+  uint64_t aux_now = 0, aux_end = 0, aux_due = 0;
+  int aux_seen = 0, aux_pipes = 0, aux_pipes_seen = 0, aux_wakes = 0;
+  const int aux = __ul_mwc_monotonic_ns (&aux_now);
 #endif
   if (timeout)
     {
@@ -188,7 +198,13 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
             return __set_errno (EINVAL);
 
           /* OK, so we can't cope with anything more than roughly 248.55 days!  */
-          now = __ul_clock_os ();
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	  if (aux)
+	    aux_end = aux_now + (uint64_t) timeout->tv_sec * 1000000000ull
+		      + (uint64_t) timeout->tv_usec * 1000;
+	  else
+#endif
+	    now = __ul_clock_os ();
 	  end = now + timeout->tv_sec * 100 + (timeout->tv_usec + 9999) / 10000;
         }
     }
@@ -250,6 +266,21 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
       int fd = nfds;
 
       /* At this point live_fds is 0, as are all new fd sets.  */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      int look_at_all = 1, look_at_pipes = 1;
+      if (aux)
+	{
+	  (void) __ul_mwc_monotonic_ns (&aux_now);
+	  look_at_all = aux_now >= aux_due
+			|| (timeout && !zerotime && aux_now >= aux_end);
+	  /* Read before the look, so that a write after it ends the sleep.  */
+	  aux_seen = __ul_mwc_fd_events (&aux_pipes);
+	  look_at_pipes = look_at_all || aux_pipes != aux_pipes_seen;
+	  aux_pipes_seen = aux_pipes;
+	}
+#else
+      const int look_at_all = 1;
+#endif
 
       while (fd-- > 0)
 	{
@@ -264,6 +295,20 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
               fd_set *read_p = (readfds && FD_ISSET(fd, readfds)) ? &new_readfds : NULL;
               fd_set *write_p = (writefds && FD_ISSET(fd, writefds)) ? &new_writefds : NULL;
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	      if (aux)
+		{
+		  const unsigned int type = file_desc->devicehandle->type;
+		  if (read_p && (type == DEV_EVENTFD || type == DEV_PIPE))
+		    aux_wakes = 1;
+		  /* (A socket's bits are still set below, for
+		     __return_fd_set.)  */
+		  if (!look_at_all && type != DEV_EVENTFD
+		      && select_func != __sockselect
+		      && !(type == DEV_PIPE && look_at_pipes))
+		    continue;
+		}
+#endif
               if (select_func == __nullselect)
                 {
                   if (read_p)
@@ -345,11 +390,20 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
 	 R0 = 0. It occasionally sets R13_user -= 4, and appears to mess up
 	 the SVC stack too.  */
       struct timeval poll = {0, 0};
-      int result = sock_nfds ? _sselect (sock_nfds,
-					 readfds ? &newsock_readfds : readfds,
-					 writefds ? &newsock_writefds : writefds,
-					 exceptfds ? &newsock_exceptfds : exceptfds,
-					 &poll) : sock_nfds;
+      int result = 0;
+      if (sock_nfds && look_at_all)
+	result = _sselect (sock_nfds,
+			   readfds ? &newsock_readfds : readfds,
+			   writefds ? &newsock_writefds : writefds,
+			   exceptfds ? &newsock_exceptfds : exceptfds,
+			   &poll);
+      else if (sock_nfds)
+	{
+	  /* (P179) Not asked this time: none is ready.  */
+	  FD_ZERO (&newsock_readfds);
+	  FD_ZERO (&newsock_writefds);
+	  FD_ZERO (&newsock_exceptfds);
+	}
 #ifdef DEBUG
       fprintf (stderr, "%d\n", result);
 #endif
@@ -374,11 +428,14 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
       if (timeout)
 	{
 	  /* Difference will always be < 2^31  */
-	  unsigned int t_now = __ul_clock_os ();
+	  int late;
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-	  last_clock = t_now;
+	  if (aux)
+	    late = aux_now >= aux_end;	/* (as the look began) */
+	  else
 #endif
-	  if (end < t_now)
+	    late = end < (unsigned int) __ul_clock_os ();
+	  if (late)
 	    {
 #ifdef DEBUG
 	      __os_print ("Select timeout\n\r");
@@ -396,7 +453,11 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
       __os_print ("Loop\n\r");
 #endif
 
-      if (gbl->taskwindow)
+      if (gbl->taskwindow
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	  && !aux	/* (P179: core 0 isn't waiting) */
+#endif
+	  )
 	{
 	  int regs[10];
 
@@ -417,23 +478,33 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
 	 the wait lasted (Strada's web task, 6 Dec: its network task's
 	 start-up took 186 s instead of 1 s).  The sleep is a futex wait on
 	 this core, 1 ms at first, doubling to 10 ms while nothing is
-	 ready, and never past the timeout.  */
-      {
-	uint64_t ns = aux_wait_ns;
-	if (timeout && end >= last_clock)
-	  {
-	    uint64_t left = (uint64_t) (end - last_clock + 1) * 10000000;
-	    if (ns > left)
-	      ns = left;
-	  }
-	if (__ul_mwc_sleep_ns (ns))
-	  {
-	    if (aux_wait_ns < 10000000)
-	      aux_wait_ns *= 2;
-	  }
-	else
-	  pthread_yield ();
-      }
+	 ready, and never past the timeout.  (P179: or until a write to an
+	 eventfd or a pipe, if one is waited for.)  */
+      if (aux)
+	{
+	  /* From now, not from before the look: that may have waited longer
+	     than this for core 0, and with no sleep at all the looks would
+	     follow straight on.  */
+	  (void) __ul_mwc_monotonic_ns (&aux_now);
+	  if (look_at_all)
+	    {
+	      aux_due = aux_now + aux_wait_ns;
+	      if (aux_wait_ns < 10000000)
+		aux_wait_ns *= 2;
+	    }
+	  uint64_t until = aux_due;
+	  if (timeout && until > aux_end)
+	    until = aux_end;
+	  if (aux_now < until)
+	    {
+	      if (aux_wakes)
+		(void) __ul_mwc_fd_sleep (aux_seen, until - aux_now);
+	      else
+		(void) __ul_mwc_sleep_ns (until - aux_now);
+	    }
+	}
+      else
+	pthread_yield ();
 #else
       pthread_yield();
 #endif
@@ -468,6 +539,16 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
   dump_fd_set (nfds, readfds, stderr);
 #endif
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  if (timeout && !zerotime && aux)
+    {
+      (void) __ul_mwc_monotonic_ns (&aux_now);
+      uint64_t left = aux_now < aux_end ? (aux_end - aux_now) / 1000 : 0;
+      timeout->tv_sec = left / 1000000;
+      timeout->tv_usec = left % 1000000;
+    }
+  else
+#endif
   if (timeout && !zerotime)
     {
       now = __ul_clock_os () - now;

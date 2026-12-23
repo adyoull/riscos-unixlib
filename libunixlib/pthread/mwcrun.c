@@ -1424,6 +1424,59 @@ __ul_mwc_sleep_ns (uint64_t ns)
   return 1;
 }
 
+/* 2026 (P179, from Strada): select () on an aux thread slept 1 to 10 ms
+   between its looks at the descriptors, so what another thread wrote to an
+   eventfd or a pipe (GLib's wake-up: WebKit's compositor and Web Workers
+   wait in one) was seen up to 10 ms late.  Those writes are counted here,
+   and end the sleep.  Either the writer sees the sleeper or the sleeper
+   sees the new count (both sequentially consistent).  A thread that ends
+   in its sleep leaves fd_sleepers one too high: only a needless wake.  */
+static volatile int fd_event, fd_pipe_event;
+static volatile unsigned int fd_sleepers;
+
+int
+__ul_mwc_fd_events (int *pipes)
+{
+  /* The pipes' last (it's counted first): a write between the two is then
+     either looked at now or ends the sleep, and never missed.  */
+  int events = __atomic_load_n (&fd_event, __ATOMIC_SEQ_CST);
+  *pipes = __atomic_load_n (&fd_pipe_event, __ATOMIC_SEQ_CST);
+  return events;
+}
+
+void
+__ul_mwc_fd_event (int pipe)
+{
+  if (!__ul_mwc_on)
+    return;
+  if (pipe)
+    __atomic_fetch_add (&fd_pipe_event, 1, __ATOMIC_SEQ_CST);
+  __atomic_fetch_add (&fd_event, 1, __ATOMIC_SEQ_CST);
+  if (__atomic_load_n (&fd_sleepers, __ATOMIC_SEQ_CST))
+    (void) futex_wake (&fd_event, 0x7FFFFFFF);
+}
+
+int
+__ul_mwc_fd_sleep (int seen, uint64_t ns)
+{
+  pthread_t self = __ul_mwc_on ? aux_self () : NULL;
+  if (self == NULL)
+    return 0;
+  uint64_t deadline = read_counter () + ns_to_ticks (ns);
+  struct bkl_sleep held;	/* (P156, as __ul_mwc_sleep_ns) */
+  bkl_drop_for_sleep (self, (unsigned int) __builtin_return_address (0),
+		      1, &held);
+  __atomic_fetch_add (&fd_sleepers, 1, __ATOMIC_SEQ_CST);
+  while (__atomic_load_n (&fd_event, __ATOMIC_SEQ_CST) == seen
+	 && read_counter () < deadline)
+    if (futex_wait (&fd_event, seen, (uint32_t) deadline,
+		    (uint32_t) (deadline >> 32)) == FUTEX_TIMEDOUT)
+      break;
+  __atomic_fetch_sub (&fd_sleepers, 1, __ATOMIC_SEQ_CST);
+  bkl_take_after_sleep (self, &held);
+  return 1;
+}
+
 /* (P137) The counter NS nanoseconds from now (signal/sleep.c: a core-0
    thread's sleep, as a timed wait to the microsecond); 0 while MWC isn't
    in use, or the counter can't be read.  */

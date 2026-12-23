@@ -12,6 +12,9 @@
 #include <internal/unix.h>
 #include <internal/dev.h>
 #include <sys/eventfd.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/mwc.h>
+#endif
 
 #define MAX_COUNTER (UINT64_MAX - 1)
 
@@ -156,6 +159,9 @@ __eventfd_write (struct __unixlib_fd *file_desc, const void *data, int nbyte)
 	   * written.  */
 	  *count_ptr = counter + inc;
 	  counter_unlock ();
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	  __ul_mwc_fd_event (0);	/* (P179) */
+#endif
 	  return sizeof(eventfd_t);
 	}
       counter_unlock ();
