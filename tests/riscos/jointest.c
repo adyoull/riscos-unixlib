@@ -16,7 +16,8 @@
        (each posts 3 batches and ends) and joins them, again and again;
      - watchdog: on a worker core; if nothing moves for 10 s it prints
        where each thread is and FAIL, and ends the program.
-   Usage: jointest [seconds] [threads at once]  (default 60 4).
+   Usage: jointest [seconds] [threads at once] [mwc]  (default 60 4 1;
+   mwc 0 runs everything on core 0).
    Prints PASS or FAIL.  Without MWC everything runs on core 0.
 
    Pi 4, MWC 1.18, 60 s, 4 at once: 5.0.3.16 hung in 9 runs of 22 (after
@@ -27,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <kernel.h>
 #include <swis.h>
 
@@ -146,11 +148,9 @@ watchdog (void *arg)
 	    printf (" thread %d %s;", i, what[churn_at[i]]);
 	  printf ("\nFAIL: pthread_join hung\n");
 	  fflush (stdout);
-	  _kernel_swi_regs r;
-	  r.r[0] = 0;
-	  r.r[1] = 0x58454241;	/* "ABEX" */
-	  r.r[2] = 1;
-	  _kernel_swi (OS_Exit, &r, &r);
+	  /* Not OS_Exit: from another core that ends whichever program
+	     core 0 is running.  UnixLib's _exit ends this one.  */
+	  _exit (1);
 	}
     }
   return NULL;
@@ -188,7 +188,9 @@ main (int argc, char **argv)
   if (at_once > 16)
     at_once = 16;
   pthread_attr_init (&aux);
-  if (lvl && *lvl && pthread_attr_setmwc_np (&aux, 1) == 0)
+  if (argc > 3 && atoi (argv[3]) == 0)
+    pthread_attr_setmwc_np (&aux, 0);
+  else if (lvl && *lvl && pthread_attr_setmwc_np (&aux, 1) == 0)
     on_aux = 1;
   printf ("jointest: %d s, %d short-lived thread(s) at once; feeder, sleeper "
 	  "and watchdog %s\n", secs, at_once,

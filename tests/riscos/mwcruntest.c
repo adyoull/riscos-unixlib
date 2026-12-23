@@ -91,6 +91,11 @@
                carries on, flags kept; signal () still resets.
      lockfair  (P174) core 0 gets the big lock within 200 ms while a
                thread on another core calls pread without a pause.
+     joingap   (P178) 200 joins of a thread between its look for a joiner
+               and its end; 2,000 at other moments leave no memory behind.
+     mainjoin [0-2] (P178) a join of the main thread after its
+               pthread_exit, by a thread here, on another core, and in the
+               gap.
      zerolock  (P176) 4 threads on 4 cores take each of 20,000 calloced
                mutexes and rwlocks, never initialised, at the same moment.
      faultone  (P168) as faultresume, with a second thread running and
@@ -2884,6 +2889,156 @@ mutexes_mode (void)
 	  " %ld times two inside, in %lld ms\n%s\n", n, mx_count, want, mx_bad,
 	  (now_ns () - t0) / 1000000, bad ? "FAIL" : "PASS");
   return bad;
+}
+
+/* ---- (P178) joining a thread as it ends ------------------------------- */
+
+/* pthread_exit calls this (when a program has it; it's libgcc's, for an old
+   way of doing alloca) with switching on, between its look for a joiner and
+   the thread's end: David Sharp's gap.  Letting the joiner run here makes
+   the join land in the gap every time, with or without MWC.  */
+static volatile int ft_stop;
+static unsigned int ft_start;
+static volatile int jg_gap, jg_gaps;
+
+void
+__gcc_alloca_thread_free_all (void)
+{
+  if (!jg_gap)
+    return;
+  jg_gaps++;
+  for (int i = 0; i < 5; i++)
+    sched_yield ();
+}
+
+static void
+jg_check_time (const char *what)
+{
+  unsigned int t;
+  _swix (OS_ReadMonotonicTime, _OUT(0), &t);
+  if (t - ft_start < 500)
+    return;
+  char m[120];
+  int n = snprintf (m, sizeof m, "WRONG: %s: the joiner was never woken\n"
+		    "FAIL\n", what);
+  write (1, m, n);
+  /* Not OS_Exit from here: on another core it's passed to core 0 and ends
+     whichever program that is running (it was RDPServer, 23 Dec).  */
+  _exit (1);
+}
+
+static void *
+jg_watch (void *arg)
+{
+  while (!ft_stop)
+    {
+      jg_check_time (arg);
+      sched_yield ();
+    }
+  return NULL;
+}
+
+static void *
+jg_end (void *arg)
+{
+  return arg;
+}
+
+/* joingap: joins that land in the gap, and joins of threads that have just
+   ended, whose nodes must be freed (each was lost).  */
+static int
+joingap_mode (void)
+{
+  int bad = 0;
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  pthread_t w, t;
+  setvbuf (stdout, NULL, _IONBF, 0);
+  _swix (OS_ReadMonotonicTime, _OUT(0), &ft_start);
+  pthread_create (&w, &c0, jg_watch, "joingap");
+  jg_gap = 1;
+  for (int i = 1; i <= 200; i++)
+    {
+      void *r = NULL;
+      int before = jg_gaps;
+      pthread_create (&t, &c0, jg_end, (void *) i);
+      while (jg_gaps == before)	/* it's in the gap now */
+	sched_yield ();
+      int e = pthread_join (t, &r);
+      bad += e != 0 || r != (void *) i;
+      _swix (OS_ReadMonotonicTime, _OUT(0), &ft_start);
+    }
+  jg_gap = 0;
+  printf ("joingap: 200 joins in the gap, %d wrong\n", bad);
+  int used[2], n = 2000, lost;
+  for (int k = 0; k < 2; k++)
+    {
+      for (int i = 0; i < n; i++)
+	{
+	  void *r = NULL;
+	  pthread_create (&t, &c0, jg_end, (void *) (i + 1));
+	  for (int y = 0; y < i % 6; y++)
+	    sched_yield ();
+	  bad += pthread_join (t, &r) != 0 || r != (void *) (i + 1);
+	  _swix (OS_ReadMonotonicTime, _OUT(0), &ft_start);
+	}
+      for (int y = 0; y < 10; y++)
+	sched_yield ();
+      _swix (OS_ReadMonotonicTime, _OUT(0), &ft_start);
+      used[k] = mallinfo ().uordblks;
+    }
+  lost = used[1] - used[0];
+  printf ("joingap: %d more joins at different moments: %d wrong, %d bytes"
+	  " more in use after\n", n, bad, lost);
+  bad += lost > 4096;
+  ft_stop = 1;
+  pthread_join (w, NULL);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
+}
+
+/* mainjoin N: the main thread ends with pthread_exit while others run on,
+   and is joined: 0 after it has gone, by a core-0 thread; 1 the same, by a
+   thread on another core; 2 in the gap.  */
+static pthread_t mj_main;
+
+static void *
+mj_joiner (void *arg)
+{
+  int how = (int) arg;
+  void *r = NULL;
+  if (how == 2)
+    while (!jg_gaps)
+      sched_yield ();
+  else
+    usleep (300000);
+  int e = pthread_join (mj_main, &r);
+  int e2 = pthread_join (mj_main, NULL);	/* only once */
+  int bad = e != 0 || r != (void *) 42 || e2 != EINVAL;
+  printf ("mainjoin %d: pthread_join gave %d, value %d; again %d\n%s\n", how,
+	  e, (int) r, e2, bad ? "FAIL" : "PASS");
+  ft_stop = 1;
+  return NULL;
+}
+
+static int
+mainjoin_mode (int how)
+{
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  pthread_t a, b;
+  setvbuf (stdout, NULL, _IONBF, 0);
+  mj_main = pthread_self ();
+  _swix (OS_ReadMonotonicTime, _OUT(0), &ft_start);
+  make (&a, jg_watch, "mainjoin");
+  if (how == 1)
+    make (&b, mj_joiner, (void *) how);
+  else
+    pthread_create (&b, &c0, mj_joiner, (void *) how);
+  jg_gap = how == 2;
+  pthread_exit ((void *) 42);
 }
 
 /* ---- (P176) locks of all zeros --------------------------------------- */
@@ -6822,6 +6977,10 @@ main (int argc, char **argv)
     return clock0_mode ();
   if (strcmp (mode, "mutexes") == 0)
     return mutexes_mode ();
+  if (strcmp (mode, "joingap") == 0)
+    return joingap_mode ();
+  if (strcmp (mode, "mainjoin") == 0)
+    return mainjoin_mode (argc > 2 ? atoi (argv[2]) : 0);
   if (strcmp (mode, "zerolock") == 0)
     return zerolock_mode ();
   if (strcmp (mode, "bigblock") == 0)

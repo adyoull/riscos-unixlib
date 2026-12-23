@@ -61,6 +61,18 @@ pthread_join (pthread_t tojoin, void **status)
       __pthread_enable_ints ();
       return __ul_mwc_join (tojoin, status);
     }
+
+  /* 2026 (P178): the main thread, which called pthread_exit and now waits
+     for the threads on other cores to end the program (exit.c): it is
+     over, but its state never says so, and a join waited for ever.  */
+  if (tojoin->mwc_exited)
+    {
+      if (status != NULL)
+	*status = tojoin->ret;
+      tojoin->detachstate = PTHREAD_CREATE_DETACHED;
+      __pthread_enable_ints ();
+      return 0;
+    }
 #endif
 
   switch (tojoin->state)
@@ -84,6 +96,9 @@ pthread_join (pthread_t tojoin, void **status)
         if (status != NULL)
           *status = tojoin->ret;
 
+	/* 2026 (P178): joined, so the switcher can free its node when it
+	   takes it off the list; it kept it for a join, for ever.  */
+	tojoin->detachstate = PTHREAD_CREATE_DETACHED;
         __pthread_enable_ints ();
         break;
 

@@ -1,0 +1,10 @@
+| (5.0.3.17, P178) pthread_join of a thread as it ends, without and with
+| other cores: each line must print PASS. 5.0.3.17-rc3 and earlier say
+| "the joiner was never woken".
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Run <UST$Dir>.mwcruntest joingap
+Run <UST$Dir>.mwcruntest mainjoin 0
+Run <UST$Dir>.mwcruntest mainjoin 1
+Run <UST$Dir>.mwcruntest mainjoin 2

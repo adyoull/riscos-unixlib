@@ -191,10 +191,20 @@ main (void)
   signal (SIGALRM, on_alarm);
   struct itimerval it = { { 0, 0 }, { 0, 300000 } };
   t0 = ms_now ();
-  setitimer (ITIMER_REAL, &it, NULL);
+  el = 0;
+  if (setitimer (ITIMER_REAL, &it, NULL) != 0)
+    {
+      /* A desktop program, a task window: UnixLib has no timers there.  */
+      printf ("all waiting, posted by a signal handler: skipped, no timers"
+	      " here (run it full screen)\n");
+      sem_post (&s1);
+      el = -1;
+    }
   r = sem_wait (&s1);
-  el = ms_now () - t0;
-  result ("all waiting, posted by a signal handler (ms)",
+  if (el >= 0)
+    el = ms_now () - t0;
+  if (el >= 0)
+    result ("all waiting, posted by a signal handler (ms)",
 	  r == 0 && el >= 250 && el <= 600, "%.0f", el);
   sem_post (&s2);
   pthread_join (u, NULL);
