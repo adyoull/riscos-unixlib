@@ -602,6 +602,17 @@ bkl_lock_core0 (int depth)
       if ((spins & 63) == 0)
 	{
 	  unsigned int was = start;
+	  /* (P174) MWC pauses the serving of SWIs after 4 ms in each 10, to
+	     leave core 0 to the program.  The lock's owner may be waiting
+	     for its SWI in such a pause, and then this only spins.
+	     MWC_Core0Wait says that core 0 is only waiting for its threads:
+	     what is served within the next 10 ms isn't paused.  The word
+	     is never the value asked for, so it returns at once.  */
+	  if (__ul_mwc.level >= 5)
+	    {
+	      static volatile unsigned int word;
+	      (void) _swix (MWC_SWI (MWC_Core0Wait), _INR(0,3), &word, 1, 0, 0);
+	    }
 	  core0_report_wait (&start, core0_let_callbacks_run (),
 			     "the big lock", expected);
 	  if (was != 2 && start == 2)
