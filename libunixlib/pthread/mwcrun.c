@@ -607,8 +607,11 @@ bkl_lock_core0 (int depth)
 	     for its SWI in such a pause, and then this only spins.
 	     MWC_Core0Wait says that core 0 is only waiting for its threads:
 	     what is served within the next 10 ms isn't paused.  The word
-	     is never the value asked for, so it returns at once.  */
-	  if (__ul_mwc.level >= 5)
+	     is never the value asked for, so it returns at once.  From MWC
+	     1.19, which then ends a pause at once.  1.18 ends it only at
+	     the next tick, and counts what it served: core 0's next wait
+	     was then for a longer pause (Pi 4: 32 ms a call, against 15).  */
+	  if (__ul_mwc.version >= 119)
 	    {
 	      static volatile unsigned int word;
 	      (void) _swix (MWC_SWI (MWC_Core0Wait), _INR(0,3), &word, 1, 0, 0);
