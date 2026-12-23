@@ -9,7 +9,11 @@
 #include <limits.h>
 
 #include <internal/os.h>
+#include <internal/unix.h>
 #include <internal/mwc.h>
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  include <internal/identity.h>
+#endif
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 /* 2026 (P74): a mutex's owner is taken only by an atomic compare-and-
@@ -21,6 +25,14 @@
   ((type) == LOCK_MUTEX ? __pthread_mutex_try_take (m) : (m)->owner == NULL)
 #else
 #  define MUTEX_FREE_TAKE(m, type) ((m)->owner == NULL)
+#endif
+
+/* (P177) How many times this thread holds switching off.  */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+#  define SWITCHING_HELD() __pthread_held ()
+#else
+#  define SWITCHING_HELD() \
+  (__ul_global.pthread_callevery_rma->pthread_worksemaphore)
 #endif
 
 /* Mark a mutex/rwlock as owned by the current thread */
@@ -81,6 +93,19 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
 
 #ifdef PTHREAD_DEBUG
       debug_printf ("-- __pthread_lock_block: Unavailable, yielding %p from %p\n", mutex, __pthread_running_thread);
+#endif
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      /* (P177) The caller holds switching off as well (one level is this
+	 function's caller's), on core 0: the owner can never run to let go,
+	 and the yield below is fatal.  Say what it is.  */
+      if (__ul_global.pthread_system_running && __pthread_held () > 1
+	  && __ul_mwc_thread () == NULL)
+	__pthread_fatal_error (__ul_global.executing_signalhandler
+			       ? "A signal handler waited for a lock that"
+				 " another thread holds; no other thread can"
+				 " run until the handler returns"
+			       : "A lock that another thread holds was waited"
+				 " for with context switching disabled");
 #endif
       __pthread_enable_ints ();
       /* Yield until the mutex becomes available */
@@ -344,7 +369,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
   int waiters = mutex->waiting != NULL;
   __pthread_enable_ints ();
 
-  if (waiters && yield)
+  /* 2026 (P177, the OpenJDK port): not while the caller holds switching off
+     itself, as a signal handler does: the yield, which is only for
+     fairness, was then the fatal "pthread_yield called with context
+     switching disabled".  The waiter runs once the hold is let go of.  */
+  if (waiters && yield && SWITCHING_HELD () == 0)
     pthread_yield ();
 
   return 0;

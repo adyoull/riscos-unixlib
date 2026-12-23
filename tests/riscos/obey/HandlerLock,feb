@@ -1,0 +1,7 @@
+| (5.0.3.17, P177) A SIGSEGV handler that takes a mutex other threads are
+| queued for, with trylock. Must print PASS; 5.0.3.17-rc2 and earlier
+| end with "pthread_yield called with context switching disabled".
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Run <UST$Dir>.mwcruntest handlerlock

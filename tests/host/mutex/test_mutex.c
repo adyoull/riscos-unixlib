@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <internal/unix.h>
 #include <internal/mwc.h>
+#include <internal/identity.h>
 #include <string.h>
 #include <threads.h>
 #include <stdatomic.h>
@@ -15,7 +16,7 @@
 _Thread_local pthread_t fake_self;
 volatile int __ul_mwc_on = 1;
 static struct __pthread_callevery_block cev;
-struct ul_global __ul_global = { 1, &cev };
+struct ul_global __ul_global = { 1, 0, &cev };
 
 static atomic_int hold_owner;		/* 0 free, else a thread number */
 static _Thread_local int hold_depth, my_id;
@@ -39,6 +40,9 @@ __pthread_enable_ints (void)
   if (--hold_depth == 0)
     atomic_store (&hold_owner, 0);
 }
+
+int __pthread_held (void) { return hold_depth; }
+pthread_t __ul_mwc_thread (void) { return fake_self; }
 
 /* Wait, holding nothing, until a waker changes this thread's state.  */
 /* A waiter left asleep with the mutex free (a lost wakeup) is counted
