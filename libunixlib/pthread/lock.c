@@ -129,6 +129,38 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
   __pthread_running_thread->nextwait = NULL;
 }
 
+/* 2026 (P176, from riscos-mesa): a mutex or rwlock in calloced or static
+   memory that nobody initialised.  POSIX doesn't allow it, but with glibc
+   it works, so programs have such locks without knowing; EINVAL, which
+   hardly any of them looks at, left them with no lock at all.  All zeros
+   is made what the static initialiser gives.  Only looked at when the type
+   is wrong, so good locks pay nothing.
+
+   Two threads may get here at once: the hold lets one of them change the
+   lock, and the other then finds the type right.  The type is written
+   last, as the fast paths read it without the hold.
+
+   A destroyed lock isn't all zeros (its attr.type is set), so using one
+   is still EINVAL.  */
+int
+__pthread_lock_from_zeros (pthread_mutex_t *lock,
+			   const enum __pthread_locktype type)
+{
+  int ok;
+
+  __pthread_disable_ints ();
+  if (lock->type == LOCK_INVALID && lock->count == 0 && lock->owner == NULL
+      && lock->waiting == NULL && lock->attr.pshared == 0
+      && lock->attr.type == 0 && lock->attr.clock_id == 0)
+    {
+      lock->attr.type = PTHREAD_MUTEX_DEFAULT;
+      __atomic_store_n (&lock->type, type, __ATOMIC_RELEASE);
+    }
+  ok = lock->type == type || (type == LOCK_READ && lock->type == LOCK_WRITE);
+  __pthread_enable_ints ();
+  return ok;
+}
+
 /* Main routine for locking a mutex/rwlock */
 int
 __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type, const int trylock)

@@ -91,6 +91,8 @@
                carries on, flags kept; signal () still resets.
      lockfair  (P174) core 0 gets the big lock within 200 ms while a
                thread on another core calls pread without a pause.
+     zerolock  (P176) 4 threads on 4 cores take each of 20,000 calloced
+               mutexes and rwlocks, never initialised, at the same moment.
      faultone  (P168) as faultresume, with a second thread running and
                some handlers longer than a tick.
      faultthreads (P168, P170) two threads fault at once, a third runs.
@@ -2878,6 +2880,78 @@ mutexes_mode (void)
   printf ("mutexes: 3 aux threads and 2 on this core x %d: %ld of %ld,"
 	  " %ld times two inside, in %lld ms\n%s\n", n, mx_count, want, mx_bad,
 	  (now_ns () - t0) / 1000000, bad ? "FAIL" : "PASS");
+  return bad;
+}
+
+/* ---- (P176) locks of all zeros --------------------------------------- */
+
+#define ZL_ROUNDS 20000
+#define ZL_THREADS 4
+static pthread_mutex_t *zl_m;		/* calloced, never initialised */
+static pthread_rwlock_t *zl_r;
+static int *zl_mc, *zl_rc, *zl_arrived;
+static int zl_err;
+
+static void *
+zl_worker (void *arg)
+{
+  (void) arg;
+  for (int i = 0; i < ZL_ROUNDS; i++)
+    {
+      /* All the threads' first use of lock I at the same moment.  */
+      __atomic_fetch_add (&zl_arrived[i], 1, __ATOMIC_ACQ_REL);
+      for (int n = 1; __atomic_load_n (&zl_arrived[i], __ATOMIC_ACQUIRE)
+	   < ZL_THREADS; n++)
+	if (n % 2000 == 0)
+	  sched_yield ();	/* fewer cores than threads */
+      int e = pthread_mutex_lock (&zl_m[i]) != 0;
+      int c = zl_mc[i];
+      for (volatile int k = 0; k < 20; k++)
+	;
+      zl_mc[i] = c + 1;
+      e += pthread_mutex_unlock (&zl_m[i]) != 0;
+      e += pthread_rwlock_wrlock (&zl_r[i]) != 0;
+      c = zl_rc[i];
+      for (volatile int k = 0; k < 20; k++)
+	;
+      zl_rc[i] = c + 1;
+      e += pthread_rwlock_unlock (&zl_r[i]) != 0;
+      if (e)
+	__atomic_fetch_add (&zl_err, e, __ATOMIC_RELAXED);
+    }
+  return NULL;
+}
+
+static int
+zerolock_mode (void)
+{
+  zl_m = calloc (ZL_ROUNDS, sizeof (*zl_m));
+  zl_r = calloc (ZL_ROUNDS, sizeof (*zl_r));
+  zl_mc = calloc (ZL_ROUNDS, sizeof (int));
+  zl_rc = calloc (ZL_ROUNDS, sizeof (int));
+  zl_arrived = calloc (ZL_ROUNDS, sizeof (int));
+  if (!zl_m || !zl_r || !zl_mc || !zl_rc || !zl_arrived)
+    {
+      printf ("no memory\nFAIL\n");
+      return 1;
+    }
+  long long t0 = now_ns ();
+  pthread_t t[ZL_THREADS - 1];
+  for (int i = 0; i < ZL_THREADS - 1; i++)
+    make (&t[i], zl_worker, NULL);
+  zl_worker (NULL);
+  for (int i = 0; i < ZL_THREADS - 1; i++)
+    pthread_join (t[i], NULL);
+  int wrong = 0;
+  for (int i = 0; i < ZL_ROUNDS; i++)
+    wrong += zl_mc[i] != ZL_THREADS || zl_rc[i] != ZL_THREADS
+	     || zl_m[i].owner != NULL || zl_m[i].waiting != NULL
+	     || zl_r[i].owner != NULL || zl_r[i].waiting != NULL;
+  int bad = wrong != 0 || zl_err != 0;
+  printf ("zerolock: 3 aux threads and this one, first use of %d mutexes and"
+	  " %d rwlocks at once: %d wrong, %d errors, %lld ms\n%s\n", ZL_ROUNDS,
+	  ZL_ROUNDS, wrong, zl_err, (now_ns () - t0) / 1000000,
+	  bad ? "FAIL" : "PASS");
   return bad;
 }
 
@@ -6661,6 +6735,8 @@ main (int argc, char **argv)
     return clock0_mode ();
   if (strcmp (mode, "mutexes") == 0)
     return mutexes_mode ();
+  if (strcmp (mode, "zerolock") == 0)
+    return zerolock_mode ();
   if (strcmp (mode, "bigblock") == 0)
     return bigblock_mode ();
   if (strcmp (mode, "bigoff") == 0)

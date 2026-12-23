@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <internal/unix.h>
 #include <internal/mwc.h>
+#include <string.h>
 #include <threads.h>
 #include <stdatomic.h>
 
@@ -127,6 +128,83 @@ worker (void *arg)
   return 0;
 }
 
+/* (P176) Locks of all zeros: every thread's first use of each lock at
+   the same moment.  */
+#define ZROUNDS 20000
+static pthread_mutex_t zm[ZROUNDS];
+static pthread_rwlock_t zr[ZROUNDS];
+static int zcount[ZROUNDS], zrcount[ZROUNDS];
+static atomic_int zarrived[ZROUNDS], zerr;
+
+static int
+zworker (void *arg)
+{
+  static struct __pthread_thread nodes[4];
+  int id = (int) (long) arg;
+  my_id = id + 1;
+  fake_self = &nodes[id];
+  fake_self->state = STATE_RUNNING;
+  for (int i = 0; i < ZROUNDS; i++)
+    {
+      atomic_fetch_add (&zarrived[i], 1);
+      for (int n = 0; atomic_load (&zarrived[i]) < 4; n++)
+	if (n > 100)
+	  sched_yield ();	/* fewer cores than threads */
+      if (pthread_mutex_lock (&zm[i]) != 0)
+	atomic_fetch_add (&zerr, 1);
+      zcount[i]++;
+      if (pthread_mutex_unlock (&zm[i]) != 0)
+	atomic_fetch_add (&zerr, 1);
+      if (pthread_rwlock_wrlock (&zr[i]) != 0)
+	atomic_fetch_add (&zerr, 1);
+      zrcount[i]++;
+      if (pthread_rwlock_unlock (&zr[i]) != 0)
+	atomic_fetch_add (&zerr, 1);
+    }
+  return 0;
+}
+
+static int
+zeros (void)
+{
+  int bad = 0;
+#define Z(c) do { if (!(c)) { bad++; printf ("WRONG: %s\n", #c); } } while (0)
+  static pthread_mutex_t a, b, c, d;
+  static pthread_rwlock_t ra, rb, rc;
+  Z (pthread_mutex_lock (&a) == 0 && pthread_mutex_lock (&a) == EDEADLK
+     && pthread_mutex_unlock (&a) == 0);
+  Z (pthread_mutex_destroy (&a) == 0 && pthread_mutex_lock (&a) == EINVAL);
+  Z (pthread_mutex_trylock (&b) == 0 && pthread_mutex_unlock (&b) == 0);
+  Z (pthread_mutex_unlock (&c) == EPERM && pthread_mutex_destroy (&c) == 0);
+  pthread_mutexattr_t n = { 0, PTHREAD_MUTEX_NORMAL, 0 };
+  pthread_mutex_init (&d, &n);
+  Z (pthread_mutex_destroy (&d) == 0 && pthread_mutex_lock (&d) == EINVAL);
+  memset (&d, 0x55, sizeof (d));
+  Z (pthread_mutex_lock (&d) == EINVAL);
+  memset (&d, 0, sizeof (d));
+  d.count = 1;
+  Z (pthread_mutex_lock (&d) == EINVAL);
+  Z (pthread_rwlock_rdlock (&ra) == 0 && pthread_rwlock_tryrdlock (&ra) == 0
+     && pthread_rwlock_trywrlock (&ra) == EBUSY
+     && pthread_rwlock_unlock (&ra) == 0 && pthread_rwlock_unlock (&ra) == 0);
+  Z (pthread_rwlock_destroy (&ra) == 0 && pthread_rwlock_rdlock (&ra) == EINVAL);
+  Z (pthread_rwlock_trywrlock (&rb) == 0 && pthread_rwlock_unlock (&rb) == 0);
+  Z (pthread_rwlock_destroy (&rc) == 0 && pthread_rwlock_wrlock (&rc) == EINVAL);
+  thrd_t t[4];
+  for (int i = 0; i < 4; i++)
+    thrd_create (&t[i], zworker, (void *) (long) i);
+  for (int i = 0; i < 4; i++)
+    thrd_join (t[i], NULL);
+  int wrong = 0;
+  for (int i = 0; i < ZROUNDS; i++)
+    wrong += zcount[i] != 4 || zrcount[i] != 4 || zm[i].waiting != NULL
+	     || zr[i].waiting != NULL;
+  Z (wrong == 0 && zerr == 0);
+  printf ("locks of zeros: 4 threads x %d first uses: %d wrong, %d errors: %s\n",
+	  ZROUNDS, wrong, (int) zerr, bad ? "WRONG" : "ok");
+  return bad;
+}
+
 int
 main (void)
 {
@@ -153,6 +231,8 @@ main (void)
        && pthread_mutex_trylock (&r) == 0 && pthread_mutex_unlock (&r) == 0
        && pthread_mutex_destroy (&r) == 0;
   printf ("errorcheck mutex: %s\n", ok ? "ok" : "WRONG"); fails += !ok;
+
+  fails += zeros ();
 
   /* Contention.  */
   pthread_mutex_init (&m, NULL);

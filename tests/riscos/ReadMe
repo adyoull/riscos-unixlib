@@ -261,6 +261,8 @@ FaultPair   (5.0.3.17, P172) Two programs taking faults at the same time.
             twice. (FaultPairB is the half it starts twice.)
 LockFair    (5.0.3.17, P174) With MWC: this core gets UnixLib's lock while
             a thread on another core reads a file without a pause.
+ZeroLock    (5.0.3.18, P176) With MWC: mutexes and rwlocks of all zeros
+            work, first used by four cores at once.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport

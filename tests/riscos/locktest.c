@@ -155,6 +155,36 @@ main (void)
   pthread_mutex_destroy (&nm);
   CHECK (pthread_mutex_lock (&nm) == EINVAL, "destroyed: lock is EINVAL");
 
+  /* (P176) All zeros is as the static initialiser; destroyed or other
+     contents still aren't a lock.  */
+  static pthread_mutex_t z1, z2, z3, z4;
+  static pthread_rwlock_t r1, r2;
+  static pthread_cond_t zc;
+  CHECK (pthread_mutex_lock (&z1) == 0 && pthread_mutex_lock (&z1) == EDEADLK
+	 && pthread_mutex_unlock (&z1) == 0, "zeros: lock, relock, unlock");
+  struct timespec past = { 1, 0 };
+  CHECK (pthread_mutex_lock (&z1) == 0
+	 && pthread_cond_timedwait (&zc, &z1, &past) == ETIMEDOUT
+	 && pthread_mutex_unlock (&z1) == 0, "zeros: condition variable");
+  CHECK (pthread_mutex_destroy (&z1) == 0
+	 && pthread_mutex_lock (&z1) == EINVAL, "zeros: destroyed, then EINVAL");
+  CHECK (pthread_mutex_trylock (&z2) == 0 && pthread_mutex_unlock (&z2) == 0,
+	 "zeros: trylock");
+  CHECK (pthread_mutex_destroy (&z3) == 0, "zeros: destroy unused");
+  pthread_mutexattr_settype (&a, PTHREAD_MUTEX_NORMAL);
+  pthread_mutex_init (&z4, &a);
+  CHECK (pthread_mutex_destroy (&z4) == 0
+	 && pthread_mutex_lock (&z4) == EINVAL, "destroyed normal: EINVAL");
+  memset (&z4, 0x55, sizeof (z4));
+  CHECK (pthread_mutex_lock (&z4) == EINVAL, "rubbish: EINVAL");
+  CHECK (pthread_rwlock_rdlock (&r1) == 0 && pthread_rwlock_tryrdlock (&r1) == 0
+	 && pthread_rwlock_trywrlock (&r1) == EBUSY
+	 && pthread_rwlock_unlock (&r1) == 0 && pthread_rwlock_unlock (&r1) == 0,
+	 "zeros: rwlock, two readers");
+  CHECK (pthread_rwlock_wrlock (&r2) == 0 && pthread_rwlock_unlock (&r2) == 0
+	 && pthread_rwlock_destroy (&r2) == 0
+	 && pthread_rwlock_wrlock (&r2) == EINVAL, "zeros: rwlock, a writer");
+
   /* A waiter gets the mutex when it is given up.  */
   pthread_t w;
   pthread_mutex_lock (&wm);

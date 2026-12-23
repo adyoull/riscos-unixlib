@@ -78,12 +78,15 @@ pthread_mutex_destroy (pthread_mutex_t *mutex)
   if (mutex == NULL)
     return EINVAL;
 
-  if (mutex->type != LOCK_MUTEX)
+  if (mutex->type != LOCK_MUTEX
+      && !__pthread_lock_from_zeros (mutex, LOCK_MUTEX))	/* (P176) */
     return EINVAL;
 
   if (mutex->count != 0 || mutex->waiting != NULL)
     return EBUSY;
 
+  /* (P176) So that it's never all zeros: see __pthread_lock_from_zeros.  */
+  mutex->attr.type = PTHREAD_MUTEX_DEFAULT;
   mutex->type = LOCK_INVALID;
 
   return 0;
@@ -93,7 +96,9 @@ pthread_mutex_destroy (pthread_mutex_t *mutex)
 int
 pthread_mutex_trylock (pthread_mutex_t *mutex)
 {
-  if (mutex == NULL || mutex->type != LOCK_MUTEX)
+  if (mutex == NULL
+      || (mutex->type != LOCK_MUTEX
+	  && !__pthread_lock_from_zeros (mutex, LOCK_MUTEX)))	/* (P176) */
     return EINVAL;
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
@@ -110,7 +115,9 @@ pthread_mutex_trylock (pthread_mutex_t *mutex)
 int
 pthread_mutex_lock (pthread_mutex_t *mutex)
 {
-  if (mutex == NULL || mutex->type != LOCK_MUTEX)
+  if (mutex == NULL
+      || (mutex->type != LOCK_MUTEX
+	  && !__pthread_lock_from_zeros (mutex, LOCK_MUTEX)))	/* (P176) */
     return EINVAL;
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)

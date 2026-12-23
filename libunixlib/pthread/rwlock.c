@@ -5,6 +5,14 @@
 #include <errno.h>
 #include <pthread.h>
 
+/* 2026 (P176): an all-zero lock is made ready, as in pthread/mutex.c.  */
+static inline int
+rwlock_valid (pthread_rwlock_t *rwlock)
+{
+  return rwlock->type == LOCK_READ || rwlock->type == LOCK_WRITE
+	 || __pthread_lock_from_zeros (rwlock, LOCK_READ);
+}
+
 /* Initialise a rwlock object with the specified attributes */
 int
 pthread_rwlock_init (pthread_rwlock_t *rwlock, const pthread_rwlockattr_t *attr)
@@ -44,12 +52,14 @@ pthread_rwlock_destroy (pthread_rwlock_t *rwlock)
   if (rwlock == NULL)
     return EINVAL;
 
-  if (rwlock->type != LOCK_READ && rwlock->type != LOCK_WRITE)
+  if (!rwlock_valid (rwlock))
     return EINVAL;
 
   if (rwlock->count != 0 || rwlock->waiting != NULL)
     return EBUSY;
 
+  /* (P176) So that it's never all zeros: see __pthread_lock_from_zeros.  */
+  rwlock->attr.type = PTHREAD_MUTEX_DEFAULT;
   rwlock->type = LOCK_INVALID;
 
   return 0;
@@ -59,7 +69,7 @@ pthread_rwlock_destroy (pthread_rwlock_t *rwlock)
 int
 pthread_rwlock_rdlock (pthread_rwlock_t *rwlock)
 {
-  if (rwlock == NULL || (rwlock->type != LOCK_WRITE && rwlock->type != LOCK_READ))
+  if (rwlock == NULL || !rwlock_valid (rwlock))
     return EINVAL;
 
   return __pthread_lock_lock (rwlock, LOCK_READ, 0);
@@ -69,7 +79,7 @@ pthread_rwlock_rdlock (pthread_rwlock_t *rwlock)
 int
 pthread_rwlock_wrlock (pthread_rwlock_t *rwlock)
 {
-  if (rwlock == NULL || (rwlock->type != LOCK_WRITE && rwlock->type != LOCK_READ))
+  if (rwlock == NULL || !rwlock_valid (rwlock))
     return EINVAL;
 
   return __pthread_lock_lock (rwlock, LOCK_WRITE, 0);
@@ -79,7 +89,7 @@ pthread_rwlock_wrlock (pthread_rwlock_t *rwlock)
 int
 pthread_rwlock_tryrdlock (pthread_rwlock_t *rwlock)
 {
-  if (rwlock == NULL || (rwlock->type != LOCK_WRITE && rwlock->type != LOCK_READ))
+  if (rwlock == NULL || !rwlock_valid (rwlock))
     return EINVAL;
 
   return __pthread_lock_lock (rwlock, LOCK_READ, 1);
@@ -89,7 +99,7 @@ pthread_rwlock_tryrdlock (pthread_rwlock_t *rwlock)
 int
 pthread_rwlock_trywrlock (pthread_rwlock_t *rwlock)
 {
-  if (rwlock == NULL || (rwlock->type != LOCK_WRITE && rwlock->type != LOCK_READ))
+  if (rwlock == NULL || !rwlock_valid (rwlock))
     return EINVAL;
 
   return __pthread_lock_lock (rwlock, LOCK_WRITE, 1);

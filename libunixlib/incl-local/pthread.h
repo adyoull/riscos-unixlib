@@ -376,6 +376,11 @@ extern pthread_t __pthread_new_node (pthread_t node);
 /* Common routines used by mutex/rwlock/cond functions */
 extern int __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype, const int trylock);
 extern int __pthread_lock_unlock (pthread_mutex_t *mutex, const int yield);
+/* 2026 (P176): 1 if LOCK, whose type isn't a valid one, is all zeros: it's
+   now as PTHREAD_MUTEX_INITIALIZER (TYPE LOCK_MUTEX) or
+   PTHREAD_RWLOCK_INITIALIZER (LOCK_READ) makes it.  0 if it isn't.  */
+extern int __pthread_lock_from_zeros (pthread_mutex_t *lock,
+				      const enum __pthread_locktype type);
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 /* 2026 (P74): take a free mutex for the running thread with one atomic

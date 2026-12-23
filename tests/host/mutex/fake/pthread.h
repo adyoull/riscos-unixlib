@@ -31,7 +31,7 @@ struct __pthread_thread
 #define PTHREAD_MUTEX_NORMAL 0
 #define PTHREAD_MUTEX_ERRORCHECK 1
 #define PTHREAD_MUTEX_RECURSIVE 2
-#define PTHREAD_MUTEX_DEFAULT PTHREAD_MUTEX_NORMAL
+#define PTHREAD_MUTEX_DEFAULT PTHREAD_MUTEX_ERRORCHECK	/* as UnixLib */
 #define PTHREAD_PROCESS_PRIVATE 0
 extern _Thread_local pthread_t fake_self;
 #define __pthread_running_thread fake_self
@@ -41,6 +41,16 @@ extern void __pthread_disable_ints (void);
 extern void __pthread_enable_ints (void);
 extern int __pthread_lock_lock (pthread_mutex_t *, const enum __pthread_locktype, const int);
 extern int __pthread_lock_unlock (pthread_mutex_t *, const int);
+extern int __pthread_lock_from_zeros (pthread_mutex_t *, const enum __pthread_locktype);
+typedef pthread_mutex_t pthread_rwlock_t;
+typedef pthread_mutexattr_t pthread_rwlockattr_t;
+int pthread_rwlock_init (pthread_rwlock_t *, const pthread_rwlockattr_t *);
+int pthread_rwlock_destroy (pthread_rwlock_t *);
+int pthread_rwlock_rdlock (pthread_rwlock_t *);
+int pthread_rwlock_wrlock (pthread_rwlock_t *);
+int pthread_rwlock_tryrdlock (pthread_rwlock_t *);
+int pthread_rwlock_trywrlock (pthread_rwlock_t *);
+int pthread_rwlock_unlock (pthread_rwlock_t *);
 int pthread_mutex_init (pthread_mutex_t *, const pthread_mutexattr_t *);
 int pthread_mutex_lock (pthread_mutex_t *);
 int pthread_mutex_trylock (pthread_mutex_t *);
