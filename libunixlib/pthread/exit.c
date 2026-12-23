@@ -125,6 +125,23 @@ pthread_exit (void *status)
     {
       /* Not the last thread */
       thread->state = STATE_IDLE;
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+      /* A pthread_join that came after the 'joined' check above, while
+	 __pthread_exit ran with interrupts on (state still STATE_CLEANUP),
+	 set 'joined' and blocked, and nothing would wake it: it hung for
+	 ever (with MWC, as re-taking the hold can wait for another core
+	 and let core 0 switch to the joiner in that window).  STATE_IDLE
+	 is set in the same held section as this check, so a later join
+	 sees it and returns at once.  */
+      if (thread->joined)
+	{
+	  pthread_t joiner = thread->joined;
+	  joiner->ret = thread->ret;
+	  thread->joined = NULL;
+	  thread->detachstate = PTHREAD_CREATE_DETACHED;
+	  __pthread_wake (joiner);
+	}
+#endif
       __pthread_enable_ints ();
 
       while (1)
