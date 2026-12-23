@@ -8981,10 +8981,10 @@ index 7eb548c..d1eef0d 100644
    /* It will have already have been removed from the list of running threads */
    if (thread->state == STATE_UNALLOCED)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/exit.c b/gcc4/recipe/files/gcc/libunixlib/pthread/exit.c
-index 868bf3b..c4aed5d 100644
+index 868bf3b..9824853 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/exit.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/exit.c
-@@ -8,6 +8,7 @@
+@@ -8,12 +8,33 @@
  
  #include <internal/os.h>
  #include <internal/unix.h>
@@ -8992,7 +8992,33 @@ index 868bf3b..c4aed5d 100644
  
  #ifdef PTHREAD_DEBUG
  #  define DEBUG
-@@ -26,6 +27,12 @@ pthread_exit (void *status)
+ #  include <sys/debug.h>
+ #endif
+ 
++/* Give THREAD's result to the thread that is joining it, if there is one,
++   and let that run.  Called with the hold taken.  */
++static void
++wake_joiner (pthread_t thread)
++{
++  pthread_t joiner = thread->joined;
++
++  if (joiner == NULL)
++    return;
++  joiner->ret = thread->ret;
++  thread->joined = NULL;
++  /* We have joined, so treat the thread as detached.  */
++  thread->detachstate = PTHREAD_CREATE_DETACHED;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  __pthread_wake (joiner);	/* (P17: it may be on another core) */
++#else
++  joiner->state = STATE_RUNNING;
++#endif
++}
++
+ /* Exit from the current thread, or exit the entire program if there
+    is only a single thread.  */
+ void
+@@ -26,6 +47,12 @@ pthread_exit (void *status)
    if (! gbl->pthread_system_running)
      exit ((int)status);
  
@@ -9005,19 +9031,34 @@ index 868bf3b..c4aed5d 100644
    __pthread_disable_ints ();
  
  #ifdef PTHREAD_DEBUG
-@@ -51,7 +58,11 @@ pthread_exit (void *status)
-     {
-       thread = __pthread_running_thread->joined;
-       thread->ret = status;
-+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-+      __pthread_wake (thread);	/* (P17: it may be on another core) */
-+#else
-       thread->state = STATE_RUNNING;
-+#endif
-       __pthread_running_thread->joined = NULL;
+@@ -46,20 +73,14 @@ pthread_exit (void *status)
+   /* Save return value */
+   __pthread_running_thread->ret = status;
  
-       /* We have joined, so treat the thread as detached.  */
-@@ -73,7 +84,12 @@ pthread_exit (void *status)
+-  /* Sort out the joined thread */
+-  if (__pthread_running_thread->joined)
+-    {
+-      thread = __pthread_running_thread->joined;
+-      thread->ret = status;
+-      thread->state = STATE_RUNNING;
+-      __pthread_running_thread->joined = NULL;
+-
+-      /* We have joined, so treat the thread as detached.  */
+-      __pthread_running_thread->detachstate = PTHREAD_CREATE_DETACHED;
+-    }
+-
+   thread = __pthread_running_thread;
+ 
++  /* (P178) A joiner is not looked for here, as it used to be, but once,
++     below, in the held section that ends the thread.  __pthread_exit runs
++     with switching on, so a pthread_join could come after a look here, and
++     nothing woke it (found by David Sharp); and a joiner woken here could
++     run before this thread had finished.  */
++
+   /* We have to re-enable interrupts because during pthread_exit we
+      potentially can call 'free' to tear-down any memory chunks allocated
+      with 'alloca'.  */
+@@ -73,7 +94,12 @@ pthread_exit (void *status)
  
    gbl->pthread_num_running_threads--;
  
@@ -9031,7 +9072,7 @@ index 868bf3b..c4aed5d 100644
      {
  #ifdef PTHREAD_DEBUG
        debug_printf ("-- pthread_exit: Last or penultimate thread exited, stopping interrupts\n");
-@@ -81,6 +97,29 @@ pthread_exit (void *status)
+@@ -81,11 +107,42 @@ pthread_exit (void *status)
        /* There is no need for the ticker if there is only one thread left.  */
        __pthread_stop_ticker ();
      }
@@ -9054,6 +9095,10 @@ index 868bf3b..c4aed5d 100644
 +  if (gbl->pthread_num_running_threads > 0 && __ul_mwc_on
 +      && __pthread_is_main_thread (thread))
 +    {
++      /* (P178) It never gets to STATE_IDLE: a join that came before is
++	 woken here, and a later one sees mwc_exited (join.c).  */
++      wake_joiner (thread);
++      thread->mwc_exited = 1;
 +      __pthread_enable_ints ();
 +      __ul_mwc_main_waits ();	/* doesn't return */
 +    }
@@ -9061,6 +9106,15 @@ index 868bf3b..c4aed5d 100644
  
    if (gbl->pthread_num_running_threads > 0)
      {
+       /* Not the last thread */
+       thread->state = STATE_IDLE;
++      /* In the same held section as STATE_IDLE: a pthread_join either came
++	 before, and is woken here, or comes after, sees STATE_IDLE and
++	 returns at once.  */
++      wake_joiner (thread);
+       __pthread_enable_ints ();
+ 
+       while (1)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/heldwait.c b/gcc4/recipe/files/gcc/libunixlib/pthread/heldwait.c
 new file mode 100644
 index 0000000..422d173
@@ -9156,7 +9210,7 @@ index 0000000..422d173
 +  return 1;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/join.c b/gcc4/recipe/files/gcc/libunixlib/pthread/join.c
-index 0efb1a8..dca8d77 100644
+index 0efb1a8..d7ead33 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/join.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/join.c
 @@ -9,6 +9,7 @@
@@ -9181,7 +9235,7 @@ index 0efb1a8..dca8d77 100644
      {
  #ifdef PTHREAD_DEBUG
        __os_print ("-- pthread_join: Target thread does not exist\r\n");
-@@ -47,6 +53,16 @@ pthread_join (pthread_t tojoin, void **status)
+@@ -47,6 +53,28 @@ pthread_join (pthread_t tojoin, void **status)
        return EINVAL;
      }
  
@@ -9193,12 +9247,34 @@ index 0efb1a8..dca8d77 100644
 +      __pthread_enable_ints ();
 +      return __ul_mwc_join (tojoin, status);
 +    }
++
++  /* 2026 (P178): the main thread, which called pthread_exit and now waits
++     for the threads on other cores to end the program (exit.c): it is
++     over, but its state never says so, and a join waited for ever.  */
++  if (tojoin->mwc_exited)
++    {
++      if (status != NULL)
++	*status = tojoin->ret;
++      tojoin->detachstate = PTHREAD_CREATE_DETACHED;
++      __pthread_enable_ints ();
++      return 0;
++    }
 +#endif
 +
    switch (tojoin->state)
      {
        case STATE_UNALLOCED:
-@@ -83,7 +99,11 @@ pthread_join (pthread_t tojoin, void **status)
+@@ -68,6 +96,9 @@ pthread_join (pthread_t tojoin, void **status)
+         if (status != NULL)
+           *status = tojoin->ret;
+ 
++	/* 2026 (P178): joined, so the switcher can free its node when it
++	   takes it off the list; it kept it for a join, for ever.  */
++	tojoin->detachstate = PTHREAD_CREATE_DETACHED;
+         __pthread_enable_ints ();
+         break;
+ 
+@@ -83,7 +114,11 @@ pthread_join (pthread_t tojoin, void **status)
          __pthread_enable_ints ();
  
  	/* Will not return until the other thread has exited.  */

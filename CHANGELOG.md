@@ -5,6 +5,15 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.17-rc4 (2026-12-23, pre-release, tag v5.0.3.17-rc4)
+
+- **P178:** `pthread_join` could wait for ever if it was called just as the other thread was ending. **Found and fixed by David Sharp** (pull request #7), with a test. In every version so far.
+  - The fix now looks for a joiner once, at the thread's very end, so there's no gap left.
+  - Joining the main thread after it called `pthread_exit`, with threads on other cores, also waited for ever. Fixed too.
+- **New tests:** `JoinEnd` (David Sharp) and `JoinGap`. `Sem` no longer stops at its last step in a task window: the step is skipped, as UnixLib has no timers there.
+
+**Tested** on the Pi 4 and the ARMX6 with MWC 1.18: the new tests, the mutex and fault tests and RB pass. The shared library passes the symbol check. Not run with MWC 1.19.
+
 ## 5.0.3.17-rc3 (2026-12-23, pre-release, tag v5.0.3.17-rc3)
 
 - **P176:** a mutex or read-write lock left as all zeros now works, as on Linux. Before, it gave `EINVAL` and the program ran with no lock. From riscos-mesa.

@@ -4201,6 +4201,21 @@ New test: `mwcruntest handlerlock` (`HandlerLock`); `handlerblock` shows the mes
 
 **Verification.** Pi 4 and ARMX6: the version before ends with that message in `handlerlock`; this one passes twice on each (about 750 unlocks in the handler with a thread queued). `handlerblock` ends the program with the new message. An uncontended lock and unlock costs the same as before. `faultone`, `faultthreads`, `faultthreadsmwc` pass, and RB gives the same results as before on both. OpenJDK's own test hasn't been run with it yet.
 
+### P178. `pthread_join` could wait for ever (`pthread/exit.c`, `pthread/join.c`) - commits `09d02fe` (David Sharp, pull request #7), `c660465`
+**Found, explained and first fixed by David Sharp** (openQ4 stopped in about one level load in six; his test hung in 9 runs of 22 on a Pi 4).
+
+`pthread_exit` looked for a joiner, let go of the hold for `__pthread_exit`, and only then marked the thread `STATE_IDLE`. A `pthread_join` in between set `joined` and blocked, and nothing woke it. It isn't only with MWC: since P161 (5.0.3.15), letting go of the hold there can itself switch threads.
+
+- David's fix looks for a joiner again where `STATE_IDLE` is set. On top of it, the early look is gone: there is one, in the held section that ends the thread, so there's no gap. A joiner also no longer runs before the thread has finished.
+- **The main thread,** when it calls `pthread_exit` with threads on other cores, waits for them and never becomes `STATE_IDLE`, so any later join of it waited for ever (Multicore asked about the join in the gap). It is now marked as ended, and `pthread_join` returns its value.
+- A join of a thread that is `STATE_IDLE` now marks it detached, so its node is freed. Without that it would be lost; no loss was seen in 2,000 joins, so it is rare at most.
+
+New tests: David's `jointest` (`JoinEnd`), and `mwcruntest joingap` and `mainjoin` (`JoinGap`), which make the join land in the gap every time. `semtest` skips its last step where there are no timers (a desktop program): it waited for ever.
+
+**A trap for tests:** a thread on another core mustn't call `OS_Exit`: it ends whichever program core 0 is running. The first versions of these tests did, and very likely crashed RDPServer on the ARMX6. They use `_exit` now.
+
+**Verification.** Pi 4 and ARMX6, MWC 1.18. rc3: `joingap` hangs at the first join, `mainjoin` always. Now: 200 joins in the gap and 2,000 at other moments, and all three `mainjoin` cases, pass on both; `jointest 60 4` passes twice on each, and `jointest 30 4 0` (all on core 0). `mutexes`, `faultthreads` and RB as before. Not run with MWC 1.19.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
