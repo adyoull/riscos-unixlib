@@ -4180,6 +4180,27 @@ New test: `mwcruntest lockfair`. (`LockFair`).
 
 **Change.** When the OS's time is ahead, the counter is read again. The clocks disagree only if the time that passed can't explain the difference.
 
+### P176. A mutex or rwlock of all zeros works (`pthread/mutex.c`, `pthread/rwlock.c`, `pthread/lock.c`) - commit `d777006`
+From riscos-mesa. A `pthread_mutex_t` or `pthread_rwlock_t` in calloced or static memory that nobody initialised gave `EINVAL`, which hardly any program looks at, so it ran with no lock. POSIX doesn't allow such a lock, but with glibc it works, so programs have them without knowing. Mesa's v3d driver was one: 0 A.D. crashed with two threads on two cores.
+
+- An all-zero lock is now made what `PTHREAD_MUTEX_INITIALIZER` or `PTHREAD_RWLOCK_INITIALIZER` gives, with the hold taken, on its first lock, trylock or destroy. This is only looked at when the type is wrong, so good locks pay nothing.
+- A destroyed lock is still `EINVAL` (destroy sets `attr.type`, so it's never all zeros), and so is any other content.
+- An all-zero `pthread_cond_t` already worked: it's the same as the initialiser.
+
+New test: `mwcruntest zerolock` (`ZeroLock`), and checks in `locktest` and the host mutex test.
+
+**Verification.** Pi 4 and ARMX6 (MWC 1.18): four cores take each of 20,000 mutexes and 20,000 rwlocks for the first time at once. rc2: 20,000 of 20,000 wrong. Now: 0, twice on each. `locktest`, `rwtest` and `oncetest` pass.
+
+### P177. Unlocking a mutex in a signal handler could end the program (`pthread/lock.c`) - commit `4ca4a52`
+From the OpenJDK port (one Java run in nine that overflowed 20 stacks at once). Signal handlers run with thread switching held off. `pthread_mutex_unlock` yields for fairness if a thread is still on the mutex's list, and in a handler that was the fatal "pthread_yield called with context switching disabled". The same went for any other caller that holds switching off. In every version so far.
+
+- The yield is now left out while switching is held off.
+- A handler that has to *wait* for a mutex another core-0 thread holds still ends the program: that thread can't run until the handler returns. The message now says so.
+
+New test: `mwcruntest handlerlock` (`HandlerLock`); `handlerblock` shows the message.
+
+**Verification.** Pi 4 and ARMX6: the version before ends with that message in `handlerlock`; this one passes twice on each (about 750 unlocks in the handler with a thread queued). `handlerblock` ends the program with the new message. An uncontended lock and unlock costs the same as before. `faultone`, `faultthreads`, `faultthreadsmwc` pass, and RB gives the same results as before on both. OpenJDK's own test hasn't been run with it yet.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

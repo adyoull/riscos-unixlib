@@ -2684,7 +2684,7 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..6f4a8d0 100644
+index eed3e61..82cc3c9 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 @@ -99,8 +99,19 @@ struct __pthread_thread
@@ -2905,10 +2905,16 @@ index eed3e61..6f4a8d0 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -199,6 +377,25 @@ extern pthread_t __pthread_new_node (pthread_t node);
+@@ -198,6 +376,30 @@ extern pthread_t __pthread_new_node (pthread_t node);
+ /* Common routines used by mutex/rwlock/cond functions */
  extern int __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype, const int trylock);
  extern int __pthread_lock_unlock (pthread_mutex_t *mutex, const int yield);
- 
++/* 2026 (P176): 1 if LOCK, whose type isn't a valid one, is all zeros: it's
++   now as PTHREAD_MUTEX_INITIALIZER (TYPE LOCK_MUTEX) or
++   PTHREAD_RWLOCK_INITIALIZER (LOCK_READ) makes it.  0 if it isn't.  */
++extern int __pthread_lock_from_zeros (pthread_mutex_t *lock,
++				      const enum __pthread_locktype type);
++
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +/* 2026 (P74): take a free mutex for the running thread with one atomic
 +   compare-and-swap of its owner (nothing held); 1 if taken.  Every
@@ -2927,11 +2933,10 @@ index eed3e61..6f4a8d0 100644
 +   fast unlock (pthread/mutex.c) found some (takes the hold itself).  */
 +extern void __pthread_lock_wake (pthread_mutex_t *mutex);
 +#endif
-+
+ 
  /* Call all cleanup handlers registered for the current thread */
  extern void __pthread_cleanup_callhandlers (void);
- 
-@@ -215,6 +412,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -215,6 +417,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
  
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
@@ -9345,14 +9350,18 @@ index 54bb6bf..a707ec9 100644
 +  __pthread_enable_ints ();
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c b/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
-index d3fe656..08b1c79 100644
+index d3fe656..0c29372 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
-@@ -9,6 +9,19 @@
+@@ -9,6 +9,31 @@
  #include <limits.h>
  
  #include <internal/os.h>
++#include <internal/unix.h>
 +#include <internal/mwc.h>
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  include <internal/identity.h>
++#endif
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
 +/* 2026 (P74): a mutex's owner is taken only by an atomic compare-and-
@@ -9365,10 +9374,18 @@ index d3fe656..08b1c79 100644
 +#else
 +#  define MUTEX_FREE_TAKE(m, type) ((m)->owner == NULL)
 +#endif
++
++/* (P177) How many times this thread holds switching off.  */
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++#  define SWITCHING_HELD() __pthread_held ()
++#else
++#  define SWITCHING_HELD() \
++  (__ul_global.pthread_callevery_rma->pthread_worksemaphore)
++#endif
  
  /* Mark a mutex/rwlock as owned by the current thread */
  static void
-@@ -49,15 +62,36 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
+@@ -49,15 +74,49 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
      {
        __pthread_running_thread->state = STATE_MUTEX_WAIT;
  
@@ -9391,6 +9408,19 @@ index d3fe656..08b1c79 100644
 +
  #ifdef PTHREAD_DEBUG
        debug_printf ("-- __pthread_lock_block: Unavailable, yielding %p from %p\n", mutex, __pthread_running_thread);
++#endif
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++      /* (P177) The caller holds switching off as well (one level is this
++	 function's caller's), on core 0: the owner can never run to let go,
++	 and the yield below is fatal.  Say what it is.  */
++      if (__ul_global.pthread_system_running && __pthread_held () > 1
++	  && __ul_mwc_thread () == NULL)
++	__pthread_fatal_error (__ul_global.executing_signalhandler
++			       ? "A signal handler waited for a lock that"
++				 " another thread holds; no other thread can"
++				 " run until the handler returns"
++			       : "A lock that another thread holds was waited"
++				 " for with context switching disabled");
  #endif
        __pthread_enable_ints ();
        /* Yield until the mutex becomes available */
@@ -9406,7 +9436,46 @@ index d3fe656..08b1c79 100644
          wait = 0; /* Lock is now available for us */
        else
          {
-@@ -105,7 +139,21 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
+@@ -95,6 +154,38 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
+   __pthread_running_thread->nextwait = NULL;
+ }
+ 
++/* 2026 (P176, from riscos-mesa): a mutex or rwlock in calloced or static
++   memory that nobody initialised.  POSIX doesn't allow it, but with glibc
++   it works, so programs have such locks without knowing; EINVAL, which
++   hardly any of them looks at, left them with no lock at all.  All zeros
++   is made what the static initialiser gives.  Only looked at when the type
++   is wrong, so good locks pay nothing.
++
++   Two threads may get here at once: the hold lets one of them change the
++   lock, and the other then finds the type right.  The type is written
++   last, as the fast paths read it without the hold.
++
++   A destroyed lock isn't all zeros (its attr.type is set), so using one
++   is still EINVAL.  */
++int
++__pthread_lock_from_zeros (pthread_mutex_t *lock,
++			   const enum __pthread_locktype type)
++{
++  int ok;
++
++  __pthread_disable_ints ();
++  if (lock->type == LOCK_INVALID && lock->count == 0 && lock->owner == NULL
++      && lock->waiting == NULL && lock->attr.pshared == 0
++      && lock->attr.type == 0 && lock->attr.clock_id == 0)
++    {
++      lock->attr.type = PTHREAD_MUTEX_DEFAULT;
++      __atomic_store_n (&lock->type, type, __ATOMIC_RELEASE);
++    }
++  ok = lock->type == type || (type == LOCK_READ && lock->type == LOCK_WRITE);
++  __pthread_enable_ints ();
++  return ok;
++}
++
+ /* Main routine for locking a mutex/rwlock */
+ int
+ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type, const int trylock)
+@@ -105,7 +196,21 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
    debug_printf ("-- __pthread_lock_lock: %p type %d for %p\n", mutex, type, __pthread_running_thread);
  #endif
  
@@ -9429,7 +9498,7 @@ index d3fe656..08b1c79 100644
      {
        /* Mutex is currently available */
        if (type == LOCK_READ)
-@@ -208,7 +256,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+@@ -208,7 +313,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
      {
        pthread_t thread;
  
@@ -9441,7 +9510,7 @@ index d3fe656..08b1c79 100644
  
        thread = mutex->waiting;
  
-@@ -232,7 +284,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+@@ -232,7 +341,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
        if (write != NULL)
          {
            /* A writer was found, so give it a chance to run */
@@ -9453,7 +9522,7 @@ index d3fe656..08b1c79 100644
          }
        else
          {
-@@ -241,16 +297,43 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+@@ -241,16 +354,47 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
  
            while (thread)
              {
@@ -9473,7 +9542,11 @@ index d3fe656..08b1c79 100644
    __pthread_enable_ints ();
  
 -  if (mutex->waiting != NULL && yield)
-+  if (waiters && yield)
++  /* 2026 (P177, the OpenJDK port): not while the caller holds switching off
++     itself, as a signal handler does: the yield, which is only for
++     fairness, was then the fatal "pthread_yield called with context
++     switching disabled".  The waiter runs once the hold is let go of.  */
++  if (waiters && yield && SWITCHING_HELD () == 0)
      pthread_yield ();
  
    return 0;
@@ -9499,7 +9572,7 @@ index d3fe656..08b1c79 100644
 +}
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mutex.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mutex.c
-index b83909d..b02e3f3 100644
+index b83909d..4132a3a 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/mutex.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mutex.c
 @@ -3,8 +3,47 @@
@@ -9550,8 +9623,31 @@ index b83909d..b02e3f3 100644
  /* Initialise a mutex object with the specified attributes */
  int
  pthread_mutex_init (pthread_mutex_t *mutex, const pthread_mutexattr_t *attr)
-@@ -57,6 +96,13 @@ pthread_mutex_trylock (pthread_mutex_t *mutex)
-   if (mutex == NULL || mutex->type != LOCK_MUTEX)
+@@ -39,12 +78,15 @@ pthread_mutex_destroy (pthread_mutex_t *mutex)
+   if (mutex == NULL)
+     return EINVAL;
+ 
+-  if (mutex->type != LOCK_MUTEX)
++  if (mutex->type != LOCK_MUTEX
++      && !__pthread_lock_from_zeros (mutex, LOCK_MUTEX))	/* (P176) */
+     return EINVAL;
+ 
+   if (mutex->count != 0 || mutex->waiting != NULL)
+     return EBUSY;
+ 
++  /* (P176) So that it's never all zeros: see __pthread_lock_from_zeros.  */
++  mutex->attr.type = PTHREAD_MUTEX_DEFAULT;
+   mutex->type = LOCK_INVALID;
+ 
+   return 0;
+@@ -54,9 +96,18 @@ pthread_mutex_destroy (pthread_mutex_t *mutex)
+ int
+ pthread_mutex_trylock (pthread_mutex_t *mutex)
+ {
+-  if (mutex == NULL || mutex->type != LOCK_MUTEX)
++  if (mutex == NULL
++      || (mutex->type != LOCK_MUTEX
++	  && !__pthread_lock_from_zeros (mutex, LOCK_MUTEX)))	/* (P176) */
      return EINVAL;
  
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
@@ -9564,8 +9660,14 @@ index b83909d..b02e3f3 100644
    return __pthread_lock_lock (mutex, LOCK_MUTEX, 1);
  }
  
-@@ -67,12 +113,106 @@ pthread_mutex_lock (pthread_mutex_t *mutex)
-   if (mutex == NULL || mutex->type != LOCK_MUTEX)
+@@ -64,15 +115,111 @@ pthread_mutex_trylock (pthread_mutex_t *mutex)
+ int
+ pthread_mutex_lock (pthread_mutex_t *mutex)
+ {
+-  if (mutex == NULL || mutex->type != LOCK_MUTEX)
++  if (mutex == NULL
++      || (mutex->type != LOCK_MUTEX
++	  && !__pthread_lock_from_zeros (mutex, LOCK_MUTEX)))	/* (P176) */
      return EINVAL;
  
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
@@ -13182,10 +13284,25 @@ index 9457494..9614f8f 100644
    /* Free the RMA block that was allocated in __pthread_prog_init */
    int regs[10];
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/rwlock.c b/gcc4/recipe/files/gcc/libunixlib/pthread/rwlock.c
-index ab003c6..cd5c68e 100644
+index ab003c6..201e35f 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/rwlock.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/rwlock.c
-@@ -12,9 +12,10 @@ pthread_rwlock_init (pthread_rwlock_t *rwlock, const pthread_rwlockattr_t *attr)
+@@ -5,6 +5,14 @@
+ #include <errno.h>
+ #include <pthread.h>
+ 
++/* 2026 (P176): an all-zero lock is made ready, as in pthread/mutex.c.  */
++static inline int
++rwlock_valid (pthread_rwlock_t *rwlock)
++{
++  return rwlock->type == LOCK_READ || rwlock->type == LOCK_WRITE
++	 || __pthread_lock_from_zeros (rwlock, LOCK_READ);
++}
++
+ /* Initialise a rwlock object with the specified attributes */
+ int
+ pthread_rwlock_init (pthread_rwlock_t *rwlock, const pthread_rwlockattr_t *attr)
+@@ -12,9 +20,10 @@ pthread_rwlock_init (pthread_rwlock_t *rwlock, const pthread_rwlockattr_t *attr)
    if (rwlock == NULL)
      return EINVAL;
  
@@ -13199,6 +13316,58 @@ index ab003c6..cd5c68e 100644
  
    rwlock->count = 0;
    rwlock->owner = NULL;
+@@ -43,12 +52,14 @@ pthread_rwlock_destroy (pthread_rwlock_t *rwlock)
+   if (rwlock == NULL)
+     return EINVAL;
+ 
+-  if (rwlock->type != LOCK_READ && rwlock->type != LOCK_WRITE)
++  if (!rwlock_valid (rwlock))
+     return EINVAL;
+ 
+   if (rwlock->count != 0 || rwlock->waiting != NULL)
+     return EBUSY;
+ 
++  /* (P176) So that it's never all zeros: see __pthread_lock_from_zeros.  */
++  rwlock->attr.type = PTHREAD_MUTEX_DEFAULT;
+   rwlock->type = LOCK_INVALID;
+ 
+   return 0;
+@@ -58,7 +69,7 @@ pthread_rwlock_destroy (pthread_rwlock_t *rwlock)
+ int
+ pthread_rwlock_rdlock (pthread_rwlock_t *rwlock)
+ {
+-  if (rwlock == NULL || (rwlock->type != LOCK_WRITE && rwlock->type != LOCK_READ))
++  if (rwlock == NULL || !rwlock_valid (rwlock))
+     return EINVAL;
+ 
+   return __pthread_lock_lock (rwlock, LOCK_READ, 0);
+@@ -68,7 +79,7 @@ pthread_rwlock_rdlock (pthread_rwlock_t *rwlock)
+ int
+ pthread_rwlock_wrlock (pthread_rwlock_t *rwlock)
+ {
+-  if (rwlock == NULL || (rwlock->type != LOCK_WRITE && rwlock->type != LOCK_READ))
++  if (rwlock == NULL || !rwlock_valid (rwlock))
+     return EINVAL;
+ 
+   return __pthread_lock_lock (rwlock, LOCK_WRITE, 0);
+@@ -78,7 +89,7 @@ pthread_rwlock_wrlock (pthread_rwlock_t *rwlock)
+ int
+ pthread_rwlock_tryrdlock (pthread_rwlock_t *rwlock)
+ {
+-  if (rwlock == NULL || (rwlock->type != LOCK_WRITE && rwlock->type != LOCK_READ))
++  if (rwlock == NULL || !rwlock_valid (rwlock))
+     return EINVAL;
+ 
+   return __pthread_lock_lock (rwlock, LOCK_READ, 1);
+@@ -88,7 +99,7 @@ pthread_rwlock_tryrdlock (pthread_rwlock_t *rwlock)
+ int
+ pthread_rwlock_trywrlock (pthread_rwlock_t *rwlock)
+ {
+-  if (rwlock == NULL || (rwlock->type != LOCK_WRITE && rwlock->type != LOCK_READ))
++  if (rwlock == NULL || !rwlock_valid (rwlock))
+     return EINVAL;
+ 
+   return __pthread_lock_lock (rwlock, LOCK_WRITE, 1);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/schedparam.c b/gcc4/recipe/files/gcc/libunixlib/pthread/schedparam.c
 index f6fa1f3..7495d1d 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/schedparam.c
