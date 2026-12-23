@@ -89,6 +89,8 @@
                udf and a jump into the page, 10,000 times each: the
                handler's arm_pc/si_addr are right and moving arm_pc
                carries on, flags kept; signal () still resets.
+     lockfair  (P174) core 0 gets the big lock within 200 ms while a
+               thread on another core calls pread without a pause.
      faultone  (P168) as faultresume, with a second thread running and
                some handlers longer than a tick.
      faultthreads (P168, P170) two threads fault at once, a third runs.
@@ -1907,6 +1909,101 @@ lseekread_mode (void)
 	  lr_reads_stack, (long) res);
   printf ("%s\n", res ? "FAIL" : "PASS");
   return res != NULL;
+}
+
+/* (P174, from Multicore) lockfair: a thread on another core calls pread
+   (4 KB, then 64 KB) again and again, while core 0 asks for the big lock
+   every millisecond or so (pread of 1 byte).  Core 0's longest wait for a
+   call must be under 200 ms (a task window takes up to about 90 itself).  Before, it could wait until the reads
+   stopped.  The reads stop by themselves after 3 s, or the seconds given
+   as an argument (to kill the thread meanwhile with *MWCKill: core 0 must
+   carry on).  */
+static volatile int lf_stop;
+static volatile long lf_reads;
+static int lf_fd, lf_size;
+static long long lf_ns = 2500000000LL;
+
+static void *
+lf_worker (void *arg)
+{
+  static char buf[65536];
+  long long t0 = now_ns ();
+  unsigned pos = 0;
+  long bad = 0;
+  while (!lf_stop && now_ns () - t0 < lf_ns + 500000000LL)
+    {
+      if (pread (lf_fd, buf, lf_size, pos) != lf_size)
+	bad++;
+      pos = (pos + lf_size) & (LR_SZ - 65536 - 1);
+      lf_reads++;
+    }
+  return (void *) bad;
+}
+
+static int
+lockfair_mode (void)
+{
+  static const int sizes[2] = { 4096, 65536 };
+  int bad = 0;
+  FILE *f = fopen (lr_name, "wb");
+  if (f == NULL)
+    {
+      printf ("WRONG: can't make %s\nFAIL\n", lr_name);
+      return 1;
+    }
+  for (unsigned i = 0; i < LR_SZ; i++)
+    fputc (lr_byte (i), f);
+  fclose (f);
+  lf_fd = open (lr_name, O_RDONLY);
+  for (int k = 0; k < 2; k++)
+    {
+      lf_size = sizes[k];
+      lf_stop = 0;
+      lf_reads = 0;
+      pthread_t t;
+      void *res = (void *) 1;
+      if (make (&t, lf_worker, NULL) != 0)
+	{
+	  printf ("WRONG: no thread\n");
+	  bad++;
+	  break;
+	}
+      long calls = 0, over = 0;
+      long long t0 = now_ns (), longest = 0, sum = 0, a, b = t0;
+      while (b - t0 < lf_ns)
+	{
+	  char c;
+	  a = now_ns ();
+	  if (pread (lf_fd, &c, 1, 5) != 1 || (unsigned char) c != lr_byte (5))
+	    bad++;
+	  b = now_ns ();
+	  calls++;
+	  sum += b - a;
+	  if (b - a > longest)
+	    longest = b - a;
+	  if (b - a > 20000000LL)
+	    over++;
+	  while (now_ns () - b < 1000000LL)
+	    ;
+	}
+      long reads = lf_reads;
+      lf_stop = 1;
+      pthread_join (t, &res);
+      printf ("lockfair: %d KB reads on another core: %ld in %lld ms; core 0:"
+	      " %ld calls, %lld us each, longest %lld us, %ld over 20 ms\n",
+	      lf_size >> 10, reads, lf_ns / 1000000, calls, sum / calls / 1000, longest / 1000,
+	      over);
+      if (res != NULL)
+	printf ("WRONG: %ld bad reads\n", (long) res), bad++;
+      if (longest > 200000000LL)
+	printf ("WRONG: core 0 was kept waiting\n"), bad++;
+      if (reads < 20)
+	printf ("WRONG: the worker hardly read\n"), bad++;
+    }
+  close (lf_fd);
+  remove (lr_name);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad != 0;
 }
 
 /* 2026: register integrity on core 0 while workers send SWIs (riscos-mesa,
@@ -6495,6 +6592,12 @@ main (int argc, char **argv)
     return faultresume_mode ();
   if (strcmp (mode, "faultthreads") == 0)
     return faultthreads_mode (0, 0);
+  if (strcmp (mode, "lockfair") == 0)
+    {
+      if (argc > 2 && atoi (argv[2]) > 0 && atoi (argv[2]) <= 60)
+	lf_ns = atoi (argv[2]) * 1000000000LL;
+      return lockfair_mode ();
+    }
   if (strcmp (mode, "faultone") == 0)
     return faultthreads_mode (0, 1);
   if (strcmp (mode, "faultthreadsmwc") == 0)

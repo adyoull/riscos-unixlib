@@ -549,6 +549,16 @@ owner_dead (unsigned int owner)
   return gone || state == 4 || state == 5;
 }
 
+/* 2026 (P174, from Multicore, 23 Dec): core 0 has tried for the lock and
+   not got it.  A thread on another core that calls pread again and again
+   asks for each SWI with the lock held, and core 0 runs it in a callback
+   from its own wait: by the time core 0 was back from that callback, the
+   thread had let go of the lock and taken it again.  Core 0 waited as long
+   as the reads went on (157 s on a Pi 4; the desktop stopped).  An aux
+   thread about to take the lock afresh now lets core 0 have it first
+   (bkl_give_way).  */
+static volatile unsigned int bkl_c0_wants;
+
 /* Take the lock for core 0 (if it hasn't got it), at semaphore DEPTH.  */
 static void
 bkl_lock_core0 (int depth)
@@ -563,6 +573,8 @@ bkl_lock_core0 (int depth)
 				       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
 	{
 	  bkl.c0_depth = depth;
+	  if (spins > 1)
+	    bkl_c0_wants = 0;
 	  if (spins > 1 && ls_state == 2)	/* (P155) held now */
 	    {
 	      ls_c0_contended++;
@@ -580,9 +592,13 @@ bkl_lock_core0 (int depth)
 					  __ATOMIC_RELAXED))
 	{
 	  bkl.c0_depth = depth;
+	  bkl_c0_wants = 0;
 	  ls_cur = -1;		/* (P155) the dead thread's hold isn't timed */
 	  return;
 	}
+      /* (P174) Said again if a thread gave up giving way.  */
+      if (bkl_c0_wants == 0)
+	bkl_c0_wants = 1;
       if ((spins & 63) == 0)
 	{
 	  unsigned int was = start;
@@ -610,6 +626,27 @@ bkl_core0_sem_falls (int newsem)
    on the big lock.  */
 #define BKL_AUX_SPINS 4000
 
+/* (P174) Core 0 is waiting for the lock: leave it free until core 0 has
+   had it.  For 2 ms at most, and then not again until core 0 asks again:
+   core 0's program may have been paged out while it waited (a task
+   window's), and mustn't hold these threads up.  A yield loop, not a
+   sleep: core 0 needs only the end of a callback, microseconds.  */
+static void __attribute__ ((noinline))
+bkl_give_way (void)
+{
+  uint64_t t0 = read_counter ();
+  uint64_t limit = __ul_mwc.freq / 500;
+  while (bkl_c0_wants != 0)
+    {
+      if (read_counter () - t0 > limit)
+	{
+	  bkl_c0_wants = 0;
+	  return;
+	}
+      __asm__ volatile ("yield" ::: "memory");
+    }
+}
+
 /* Takes the lock for SELF; returns how many times it slept for it
    (P42), or -1 if SELF already held it.  */
 static int
@@ -634,6 +671,8 @@ bkl_lock_aux (pthread_t self)
   for (;;)
     {
       unsigned int expected = 0;
+      if (bkl_c0_wants != 0)	/* (P174) */
+	bkl_give_way ();
       if (__atomic_compare_exchange_n (&bkl.owner, &expected, me, 0,
 				       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
 	{
@@ -2426,6 +2465,7 @@ __ul_mwc_task_exit (void)
   ls_cur = -1;			/* (P155) */
   bkl.count = 0;
   bkl.owner = 0;
+  bkl_c0_wants = 0;
 }
 
 /* Around vfork: park the aux threads (none holding the lock), and resume
