@@ -250,6 +250,18 @@ monotonic_now (unsigned int *sec_out, unsigned int *nsec_out)
 	    adj = lo - ns, ns = lo;
 	  else if (ns > hi)
 	    adj = ns - hi, ns = hi;
+	  /* 2026 (P175, found with Multicore's report of 23 Dec): the OS's
+	     time may be ahead only because time passed between the two
+	     reads: a callback that ran a worker thread's file read, or
+	     another task.  Any 2 ms there turned the fast clock off for
+	     good, and each later read took the big lock and three SWIs.
+	     The counter now says how long it was.  */
+	  uint64_t c0_after;
+	  if (adj > C0_LIMIT && ns == lo && __ul_mwc_core0_counter (&c0_after)
+	      && c0_after > c0_anchor_cnt
+	      && c0_anchor_ns + __ul_mwc_ticks_ns (c0_after - c0_anchor_cnt)
+		 + C0_LIMIT >= lo)
+	    adj = 0;
 	  if (adj > C0_LIMIT)
 	    {
 	      /* The counter and the OS's tick disagree by more than the
