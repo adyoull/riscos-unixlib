@@ -4158,7 +4158,7 @@ New test `FaultPair`.
 
 **Change.**
 - Core 0 notes that it wants the lock when its first try fails. A worker about to take the lock afresh leaves it free until core 0 has had it, for 2 ms at most, and then not again until core 0 asks again. So a program that was paged out while it waited can't hold its workers up.
-- With MWC 1.19 or later, core 0 calls `MWC_Core0Wait` while it waits, with a word that never matches, so it returns at once. It tells MWC not to pause. MWC 1.18 ends a pause only at the next tick, and core 0 then waited longer (32 ms a call on the Pi 4, against 15), so it isn't used there. **Not yet run with 1.19.**
+- With MWC 1.19 or later, core 0 calls `MWC_Core0Wait` while it waits, with a word that never matches, so it returns at once. It tells MWC not to pause. MWC 1.18 ends a pause only at the next tick, and core 0 then waited longer (32 ms a call on the Pi 4, against 15), so it isn't used there. Multicore ran rc2 with a 1.19 test build on the Pi 4 and the ARMX6: `lockfair` passes (longest 36 ms and 18 ms), and `pread` is faster than with 5.0.3.16.
 
 New test: `mwcruntest lockfair`. (`LockFair`).
 
@@ -4170,7 +4170,7 @@ New test: `mwcruntest lockfair`. (`LockFair`).
 | 16 KB | 1,815 ms | 45 ms |
 | 64 KB | up to 1,696 ms (Multicore's runs) | 27 ms |
 
-`lockfair`: core 0's average wait for a call fell from 158-323 ms to about 15 ms, and its longest from 1,389 ms to 49 ms. The worker's speed is about the same. RB gives the same results as before. On the ARMX6, which never showed the stall, `lockfair`, `regcheck`, `mutexes` and `mallocs0` pass.
+`lockfair`: core 0's average wait for a call fell from 158-323 ms to about 15 ms, and its longest from 1,389 ms to 49 ms. The worker reads more slowly in `iofair` (single runs, rc1 to rc2): 4 KB 4.75 to 4.73 MB/s, 16 KB 10.45 to 7.59, 64 KB 17.52 to 12.51. RB gives the same results as before. On the ARMX6, which never showed the stall, `lockfair`, `regcheck`, `mutexes` and `mallocs0` pass.
 
 **Not changed:** `pread` and `pwrite` still hold the big lock during the SWI, so other workers' `malloc` calls can wait for a read.
 
