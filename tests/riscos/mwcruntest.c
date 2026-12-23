@@ -2899,7 +2899,8 @@ mutexes_mode (void)
    the join land in the gap every time, with or without MWC.  */
 static volatile int ft_stop;
 static unsigned int ft_start;
-static volatile int jg_gap, jg_gaps;
+static volatile int jg_gap, jg_gaps, jg_at;
+static pthread_t jg_t, jg_main;
 
 void
 __gcc_alloca_thread_free_all (void)
@@ -2915,12 +2916,27 @@ static void
 jg_check_time (const char *what)
 {
   unsigned int t;
+  static unsigned int last;
   _swix (OS_ReadMonotonicTime, _OUT(0), &t);
+  /* Something else had the machine, not this program: start again.  */
+  if (last != 0 && t - last > 50)
+    {
+      printf ("(%s: this program had no turn for %u cs)\n", what, t - last);
+      _swix (OS_ReadMonotonicTime, _OUT(0), &t);
+      ft_start = t;
+    }
+  last = t;
   if (t - ft_start < 500)
     return;
-  char m[120];
-  int n = snprintf (m, sizeof m, "WRONG: %s: the joiner was never woken\n"
-		    "FAIL\n", what);
+  char m[240];
+  /* (Words of UnixLib's own thread record: next, state, ret ...; the
+     states are in incl-local/pthread.h.)  */
+  const volatile unsigned int *a = (void *) jg_t, *b = (void *) jg_main;
+  int n = snprintf (m, sizeof m, "WRONG: %s: the joiner was never woken"
+		    " (join %d; thread %x: %x %x %x; joiner %x: %x %x %x)\n"
+		    "FAIL\n", what, jg_at, (unsigned) a, a ? a[69] : 0,
+		    a ? a[70] : 0, a ? a[71] : 0, (unsigned) b, b ? b[69] : 0,
+		    b ? b[70] : 0, b ? b[71] : 0);
   write (1, m, n);
   /* Not OS_Exit from here: on another core it's passed to core 0 and ends
      whichever program that is running (it was RDPServer, 23 Dec).  */
@@ -2956,6 +2972,7 @@ joingap_mode (void)
   pthread_t w, t;
   setvbuf (stdout, NULL, _IONBF, 0);
   _swix (OS_ReadMonotonicTime, _OUT(0), &ft_start);
+  jg_main = pthread_self ();
   pthread_create (&w, &c0, jg_watch, "joingap");
   jg_gap = 1;
   for (int i = 1; i <= 200; i++)
@@ -2978,6 +2995,8 @@ joingap_mode (void)
 	{
 	  void *r = NULL;
 	  pthread_create (&t, &c0, jg_end, (void *) (i + 1));
+	  jg_t = t;
+	  jg_at = k * 10000 + i;
 	  for (int y = 0; y < i % 6; y++)
 	    sched_yield ();
 	  bad += pthread_join (t, &r) != 0 || r != (void *) (i + 1);

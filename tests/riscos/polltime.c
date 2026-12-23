@@ -210,7 +210,11 @@ main (int argc, char **argv)
       eventfd_t v;
       stage = 0;
       for (int i = 0; i < 3; i++)
-	pthread_create (&w[i], &aux_attr, one_of_three, NULL);
+	if (pthread_create (&w[i], &aux_attr, one_of_three, NULL) != 0)
+	  {
+	    printf ("WRONG: round %d: pthread_create failed\nFAIL\n", k);
+	    return 1;
+	  }
       while (stage < 3)
 	usleep (1000);
       usleep (7000);

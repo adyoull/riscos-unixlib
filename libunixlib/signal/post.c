@@ -851,6 +851,11 @@ __signal_restart (struct sigcontext *ctx, int release, int executing)
   __signal_resume (r, release, executing);
 }
 
+/* 2026 (P180, from Multicore): how many signals have been given to a
+   handler, for sigsuspend: __u->sleeping alone can't tell it of one that
+   came before it was set.  Only changed with the hold taken.  */
+volatile unsigned int __ul_signals_handled;
+
 static void
 post_signal (struct unixlib_sigstate *ss, int signo)
 {
@@ -1097,6 +1102,7 @@ death:
       }
 
     case handle:
+      __ul_signals_handled++;	/* (P180) */
       /* Call a handler for this signal.  */
       {
 #ifdef DEBUG

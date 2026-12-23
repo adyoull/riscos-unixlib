@@ -275,6 +275,8 @@ JoinGap     (5.0.3.17, P178) The same fault, made to happen every time,
 PollTime    (5.0.3.18, P179, from Strada) With MWC: poll and select on a
             worker core keep time, and an eventfd's or a pipe's write
             ends the wait at once.
+SigSusp     (5.0.3.18, P180, found by Multicore) sigsuspend isn't left
+            waiting by a signal that came just before the wait.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport

@@ -16,6 +16,8 @@
 #  include <sys/debug.h>
 #endif
 
+extern volatile unsigned int __ul_signals_handled;	/* post.c */
+
 /* Change the set of blocked signals to SET,
    wait until a signal arrives, and restore the set of blocked signals.  */
 int
@@ -28,6 +30,7 @@ sigsuspend (const sigset_t * set)
   if (set == NULL)
     return __set_errno (EINVAL);
 
+  const unsigned int handled = __ul_signals_handled;
   if (sigprocmask (SIG_SETMASK, set, &oset) < 0)
     return -1;
 
@@ -42,7 +45,13 @@ sigsuspend (const sigset_t * set)
 #ifdef DEBUG
   debug_printf ("-- sigsuspend: Process suspended. Waiting for a signal.\r\n");
 #endif
-  while (__u->sleeping)
+  /* 2026 (P180, from Multicore): or until one has been handled since before
+     the mask changed.  sigprocmask gives a pending signal to its handler
+     there and then, before 'sleeping' is set, and the wait then never
+     ended: usleep, outside the desktop, when its alarm was already due.
+     'sleeping' is also one flag for the whole program: another thread's
+     sigsuspend could set it again before this one saw it cleared.  */
+  while (__u->sleeping && __ul_signals_handled == handled)
     pthread_yield ();
 #ifdef DEBUG
   debug_printf ("-- sigsuspend: Signal received. Process continuing\r\n");

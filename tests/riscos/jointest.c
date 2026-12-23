@@ -177,7 +177,10 @@ main (int argc, char **argv)
   int secs = argc > 1 ? atoi (argv[1]) : 60;
   pthread_attr_t aux;
   pthread_t f, s, w, c[16];
+  /* A copy: the next getenv, which time () makes, frees what this one gave
+     (Multicore: it ran without MWC, and still said PASS).  */
   const char *lvl = getenv ("MWC$Level");
+  lvl = lvl ? strdup (lvl) : NULL;
   int on_aux = 0;
   time_t start = time (NULL), last = start;
   unsigned long loops = 0;
