@@ -1,0 +1,8 @@
+| pthread_join of a thread that is ending at the same moment, with
+| threads on MWC's worker cores: it could hang for ever. Load MWC first.
+| Runs for 60 s; must print PASS. Without the fix in pthread/exit.c it
+| printed FAIL in about 2 runs of 5 on a Pi 4.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Run <UST$Dir>.jointest 60 4

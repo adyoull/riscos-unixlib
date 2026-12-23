@@ -265,6 +265,10 @@ ZeroLock    (5.0.3.17, P176) With MWC: mutexes and rwlocks of all zeros
             work, first used by four cores at once.
 HandlerLock (5.0.3.17, P177) a SIGSEGV handler takes, and lets go of, a
             mutex that other threads are queued for.
+JoinEnd     pthread_join of a thread that is ending at the same moment,
+            with threads on MWC's worker cores (load MWC first). Runs for
+            60 s; must print PASS. It could hang: FAIL after 10 s with no
+            progress.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport
