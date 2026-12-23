@@ -1,0 +1,8 @@
+| (5.0.3.17, P174) A thread on another core reads a file without a pause
+| while this core asks for the same lock. It needs MWC, and a writable
+| current directory. Must print PASS: this core never waits over 200 ms.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Dir <UST$Dir>
+Run <UST$Dir>.mwcruntest lockfair

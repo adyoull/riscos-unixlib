@@ -259,6 +259,8 @@ FaultThr    (5.0.3.16, P168, P170) SIGSEGV handlers that carry on, while
 FaultPair   (5.0.3.17, P172) Two programs taking faults at the same time.
             Run it from the desktop; both task windows must print PASS
             twice. (FaultPairB is the half it starts twice.)
+LockFair    (5.0.3.17, P174) With MWC: this core gets UnixLib's lock while
+            a thread on another core reads a file without a pause.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport

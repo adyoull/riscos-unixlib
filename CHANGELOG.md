@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.17-rc2 (2026-12-23, pre-release, tag v5.0.3.17-rc2)
+
+- **P174:** a thread on another core that calls `pread` without a pause no longer keeps core 0 from UnixLib's lock, which could stop the desktop until the reads ended. From Multicore; MWC 1.19 needs this.
+- **P175:** core 0's fast clock (with MWC) no longer turns itself off for good after one slow moment. After that, each clock read took UnixLib's lock and two or three SWIs. In every version since 5.0.3.14.
+- **New test:** `LockFair`.
+
+**Tested:** on the Pi 4 with MWC 1.18, core 0's longest wait fell from 2,870 ms to 45 ms, and RB gives the same results as before. The thread tests pass on the ARMX6, except `clocktest`'s check against RISC OS's own clock, which fails there with rc1 too. Not yet run with MWC 1.19. The shared library passes the symbol check.
+
 ## 5.0.3.17-rc1 (2026-12-22, pre-release, tag v5.0.3.17-rc1)
 
 - **P172:** two programs that fault at almost the same moment no longer get each other's registers. It matters most to programs that carry on after a fault (Java, Strada's unaligned-access repair). Crash reports were affected too. Every earlier version has this fault. Found and fixed by Strada.

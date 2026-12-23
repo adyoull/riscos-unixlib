@@ -4150,6 +4150,36 @@ New test `FaultPair`.
 
 **Not confirmed:** the fault is too rare to show that this cures it, and at least one other stray fault is still seen there under emulation, in 5.0.3.16 as well.
 
+### P174. Core 0 could wait for the big lock for ever (`pthread/mwcrun.c`) - commits `d3d5682`, `4f14b29`, `6d2b27f`
+
+**Problem.** From Multicore (23 Dec). A thread on another core that calls `pread` again and again kept core 0 from UnixLib's big lock for as long as it read: 157 s on a Pi 4, with the desktop stopped. There were two causes:
+- **The worker always won.** It asks for each SWI with the lock held, and core 0 runs that SWI in a callback from its own wait. By the time core 0 was back, the worker had let go of the lock and taken it again.
+- **Core 0 waited through MWC's pauses.** MWC serves SWIs for about 4 ms in each 10 and then pauses, to leave core 0 to the program. The lock's owner could be waiting in such a pause.
+
+**Change.**
+- Core 0 notes that it wants the lock when its first try fails. A worker about to take the lock afresh leaves it free until core 0 has had it, for 2 ms at most, and then not again until core 0 asks again. So a program that was paged out while it waited can't hold its workers up.
+- With MWC 1.19 or later, core 0 calls `MWC_Core0Wait` while it waits, with a word that never matches, so it returns at once. It tells MWC not to pause. MWC 1.18 ends a pause only at the next tick, and core 0 then waited longer (32 ms a call on the Pi 4, against 15), so it isn't used there. **Not yet run with 1.19.**
+
+New test: `mwcruntest lockfair`. (`LockFair`).
+
+**Verification (Pi 4, MWC 1.18).** Multicore's `iofair.c`: a worker calls `pread` while core 0 polls, 2.5 s a line. P175 is in the second column too.
+
+| Read size | Core 0's longest wait, 5.0.3.17-rc1 | This version |
+|---|---|---|
+| 4 KB | 2,870 ms | 37 ms |
+| 16 KB | 1,815 ms | 45 ms |
+| 64 KB | up to 1,696 ms (Multicore's runs) | 27 ms |
+
+`lockfair`: core 0's average wait for a call fell from 158-323 ms to about 15 ms, and its longest from 1,389 ms to 49 ms. The worker's speed is about the same. RB gives the same results as before. On the ARMX6, which never showed the stall, `lockfair`, `regcheck`, `mutexes` and `mallocs0` pass.
+
+**Not changed:** `pread` and `pwrite` still hold the big lock during the SWI, so other workers' `malloc` calls can wait for a read.
+
+### P175. One slow moment turned core 0's fast clock off for good (`time/clk_gettime.c`) - commit `96f77b3`
+
+**Problem.** Found with P174. Since P120 (5.0.3.14), a core-0 read near a centisecond compares MWC's counter with OS_ReadMonotonicTime, and stops using the counter for good if they differ by more than 2 ms. The two are read one after the other. If a callback ran a worker's file read in between, or another task ran, the difference was only the time that passed. After that, every clock read on core 0 took the big lock and two or three SWIs.
+
+**Change.** When the OS's time is ahead, the counter is read again. The clocks disagree only if the time that passed can't explain the difference.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
