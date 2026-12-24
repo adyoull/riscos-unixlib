@@ -47,10 +47,12 @@ __pthread_lock_acquire (pthread_mutex_t *mutex, const enum __pthread_locktype ty
 #endif
 }
 
-/* Block till a mutex is available */
+/* Block till a mutex is available, for CALLER (its address, for
+   __pthread_lock_fatal's message) */
 /* Ints should already be disabled on entry to this function */
 static void
-__pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type)
+__pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type,
+		      const void *caller)
 {
   pthread_t list = mutex->waiting;
   int wait;
@@ -100,12 +102,7 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
 	 and the yield below is fatal.  Say what it is.  */
       if (__ul_global.pthread_system_running && __pthread_held () > 1
 	  && __ul_mwc_thread () == NULL)
-	__pthread_fatal_error (__ul_global.executing_signalhandler
-			       ? "A signal handler waited for a lock that"
-				 " another thread holds; no other thread can"
-				 " run until the handler returns"
-			       : "A lock that another thread holds was waited"
-				 " for with context switching disabled");
+	__pthread_lock_fatal (mutex, caller);
 #endif
       __pthread_enable_ints ();
       /* Yield until the mutex becomes available */
@@ -190,6 +187,10 @@ __pthread_lock_from_zeros (pthread_mutex_t *lock,
 int
 __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type, const int trylock)
 {
+  /* (pthread_mutex_lock and the rest jump here last, so this is the
+     program's own call.)  */
+  const void *const caller = __builtin_return_address (0);
+
   __pthread_disable_ints ();
 
 #ifdef PTHREAD_DEBUG
@@ -235,7 +236,7 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
                   __pthread_enable_ints ();
                   return EBUSY;
                 }
-              __pthread_lock_block (mutex, type);
+              __pthread_lock_block (mutex, type, caller);
             }
           else
             {
@@ -277,7 +278,7 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
         }
 
      /* Block till it becomes available */
-      __pthread_lock_block (mutex, type);
+      __pthread_lock_block (mutex, type, caller);
     }
 
   __pthread_enable_ints ();

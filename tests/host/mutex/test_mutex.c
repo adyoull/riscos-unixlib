@@ -87,6 +87,7 @@ __pthread_wake (pthread_t t)
 
 void pthread_yield (void) { sched_yield (); }
 void __pthread_fatal_error (const char *m) { fprintf (stderr, "FATAL %s\n", m); abort (); }
+void __pthread_lock_fatal (const pthread_mutex_t *m, const void *c) { (void) m; (void) c; __pthread_fatal_error ("lock"); abort (); }
 int __ul_mwc_owner_gone (pthread_t t) { (void) t; return 0; }
 
 #ifndef THREADS

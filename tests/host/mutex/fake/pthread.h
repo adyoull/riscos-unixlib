@@ -37,6 +37,8 @@ extern _Thread_local pthread_t fake_self;
 #define __pthread_running_thread fake_self
 extern void pthread_yield (void);
 extern void __pthread_fatal_error (const char *);
+extern void __pthread_lock_fatal (const pthread_mutex_t *, const void *)
+     __attribute__ ((__noreturn__));
 extern void __pthread_disable_ints (void);
 extern void __pthread_enable_ints (void);
 extern int __pthread_lock_lock (pthread_mutex_t *, const enum __pthread_locktype, const int);

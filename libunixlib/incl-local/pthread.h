@@ -369,6 +369,11 @@ extern void __pthread_prog_fini (void);
 
 /* Called if a non recoverable error is detected */
 extern void __pthread_fatal_error (const char *msg);
+/* 2026 (P181): the same for a wait for a lock that can't end.  CALLER asked
+   for it.  */
+extern void __pthread_lock_fatal (const pthread_mutex_t *mutex,
+				  const void *caller)
+     __attribute__ ((__noreturn__));
 
 /* Initialise a new node, allocating it if node is NULL */
 extern pthread_t __pthread_new_node (pthread_t node);
