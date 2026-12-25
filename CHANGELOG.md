@@ -5,6 +5,14 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.19-rc1 (2026-12-25, pre-release, tag v5.0.3.19-rc1)
+
+- **P183:** a program could stop the desktop for good if RISC OS called its callback handler while its memory wasn't mapped in, for instance as it started another task with `Wimp_StartTask`. The callback is now turned away, and everything goes on. Found by Strada on the ARMX6. In every version so far.
+- **New test:** `CBGuard`.
+- Built with riscos-crossdev 1.20's toolchain (5.0.3.18 and before: an older copy, which gives the same code).
+
+**Tested** on the Pi 4 and the ARMX6 with MWC 1.21: the new test, the regression sets RA and RB, and the thread, fault, lock and join tests pass. The case that stopped Strada hasn't been run again yet. The shared library passes the symbol check.
+
 ## 5.0.3.18 (2026-12-25, tag v5.0.3.18)
 
 The same library code as 5.0.3.18-rc1. libtool `-version-info` 23:3:18 (no new functions; the shared library is still `libunixlib.so.5`).

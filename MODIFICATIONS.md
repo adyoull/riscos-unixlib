@@ -4277,6 +4277,21 @@ RB, `workerfault`, `handlerlock`, `faultthreadsmwc`, `mutexes` and `jointest` pa
 
 **Tests only:** `joingap`'s "the joiner was never woken" (the failure under P180) was a fault in the test. Its watchdog compared times unsigned, so a start time newer than its own reading looked like a long wait. The states it printed show that nothing was waiting. With that put right, 60 runs of 60 pass on each machine.
 
+### P183. A callback while the program isn't mapped in stopped the desktop (`pthread/_context.s`, `pthread/pthinit.c`, `sys/_syslib.s`) - commit `8519e86`
+**Found by Strada** (ARMX6, twice, 25 Dec 2026). As Strada started its other tasks with `Wimp_StartTask`, RISC OS called `__h_cback` with Strada's slot not mapped in. The handler read the program's data and aborted. The handlers were still Strada's, so every later callback did the same, and the machine had to be switched off.
+
+Strada's code is in a dynamic area, so its handler was at least there. A program in its slot would have lost the handler as well.
+
+**Change.** RISC OS now calls a short guard, copied into the program's RMA block, which is always mapped. It asks `OS_ValidateAddress` whether the word `__ul_global.pthread_callevery_rma` is there, and checks that it holds this block's address. If so it goes on to `__h_cback` as before. If not, it goes straight on with the registers RISC OS saved: a thread switch comes at the next tick, and a signal's flag waits in the block for the next callback.
+
+- **Which handlers are installed isn't enough to tell** (the ticker's test, and Strada's suggestion): here they were the program's own.
+- The RMA block grows from 640 to 800 bytes, at its end. UnixLib claims and frees it itself; SharedUnixLibrary is unchanged, and the PThreadTicker module doesn't look at the new part.
+- **Not covered:** the error, escape, event and exit handlers. None has been seen to need it.
+
+New test: `mwcruntest cbguard` (`CBGuard`), which plays "not there" by giving the guard another word to look at; and `tests/emu/ticker_test.py` runs the guard's machine code, for RISC OS on Linux too.
+
+**Verification.** Pi 4 and ARMX6 (MWC 1.21): `cbguard`: 50 callbacks a second turned away, the running thread's registers unharmed, and switching goes on after. RA, RB, the thread, fault, lock and join tests pass on both. **Strada's own case hasn't been run with it.**
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
