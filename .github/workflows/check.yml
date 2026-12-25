@@ -1,3 +1,7 @@
+# The quick checks: the host tests and the patch checks, without a library
+# build (riscos-build.yml does everything). In the riscos-crossdev image
+# named in .riscos-deps, so the compiler is the kit's and doesn't change
+# when GitHub moves ubuntu-latest: that broke this job on 25 Dec 2026.
 name: check
 
 on:
@@ -5,11 +9,27 @@ on:
   pull_request:
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  pin:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.pin.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - id: pin
+        run: |
+          v=$(awk '$1 == "riscos-crossdev" || $1 == "adyoull/riscos-crossdev" {sub(/^v/, "", $2); print $2}' .riscos-deps)
+          [ -n "$v" ] || { echo ".riscos-deps has no riscos-crossdev line" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: pin
+    runs-on: ubuntu-24.04
+    container: ghcr.io/adyoull/riscos-crossdev:${{ needs.pin.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0   # the patch checks need the whole history
       - name: Host tests and patch checks
-        run: make check
+        run: |
+          git config --global --add safe.directory "$PWD"
+          make check

@@ -111,8 +111,10 @@ _swix (int swi, unsigned mask, ...)
       if (in[0] != 18 || !have_mod
 	  || strcmp ((const char *) (long) in[1], "PThreadTicker") != 0)
 	return &err;
-      *out[3] = MOD;
-      *out[4] = WS;
+      /* Addresses: a whole pointer each, not only its low half (that left
+	 rubbish above it with GCC 15, on GitHub's Ubuntu 26.04).  */
+      *(const void **) out[3] = (const void *) (long) MOD;
+      *(const void **) out[4] = (const void *) (long) WS;
       return NULL;
     case Filter_RegisterPreFilter:
       return fail_pre ? &err : NULL;
@@ -133,7 +135,8 @@ _swix (int swi, unsigned mask, ...)
 	return NULL;
       }
     case OS_GetEnv:
-      *out[0] = (int) (long) "SDFS::ePic.$.Apps.Games.!Warzone2100.tickprog -early";
+      *(const char **) out[0]
+	= "SDFS::ePic.$.Apps.Games.!Warzone2100.tickprog -early";
       return NULL;
     case OS_Find:
       if (in[0] == 0)

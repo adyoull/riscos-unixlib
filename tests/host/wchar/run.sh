@@ -13,5 +13,5 @@ sed -n '/^\/\* Numeric conversions: narrow/,/^WCSTOF (wcstold/p' \
   printf '#define wcstol ul_wcstol\n#define wcstoul ul_wcstoul\n#define wcstoll ul_wcstoll\n#define wcstoull ul_wcstoull\n'
   printf '#define wcstod ul_wcstod\n#define wcstof ul_wcstof\n#define wcstold ul_wcstold\n'
   cat out/fmt.c out/num.c; } > out/fmt_host.c
-gcc -O1 -g -Wall -Wno-format-security out/fmt_host.c test_wchar.c -o out/test_wchar
+gcc -std=gnu17 -O1 -g -Wall -Wno-format-security out/fmt_host.c test_wchar.c -o out/test_wchar
 ./out/test_wchar

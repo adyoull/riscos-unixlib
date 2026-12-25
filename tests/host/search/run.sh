@@ -20,11 +20,11 @@ objs=
 for v in old new ul; do
   X=; [ $v = old ] || X="$UL"
   for f in out/$v/*.c; do
-    gcc $CF $(REN ${v}_) $X -include string.h -c $f -o ${f%.c}.o
+    gcc -std=gnu17 $CF $(REN ${v}_) $X -include ../fake/noc23.h -include string.h -c $f -o ${f%.c}.o
     # strchrnul.c #undefs its own name, so rename the symbol instead.
     objcopy --redefine-sym __strchrnul=${v}___strchrnul ${f%.c}.o
     objs="$objs ${f%.c}.o"
   done
 done
-gcc -O1 -funsigned-char -o out/test_search test_search.c $objs
+gcc -std=gnu17 -O1 -funsigned-char -o out/test_search test_search.c $objs
 ./out/test_search

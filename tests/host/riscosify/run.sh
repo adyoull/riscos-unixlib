@@ -4,6 +4,6 @@
 cd "$(dirname "$0")"
 mkdir -p out
 L=../../../libunixlib
-gcc -O1 -g -w -Ifake -include fake/shim.h -std=gnu99 -c $L/common/riscosify.c -o out/riscosify.o
-gcc -O1 -g -w -Ifake -include fake/shim.h -std=gnu99 test_riscosify.c out/riscosify.o -o out/test_riscosify
+gcc -std=gnu17 -O1 -g -w -Ifake -include fake/shim.h -std=gnu99 -c $L/common/riscosify.c -o out/riscosify.o
+gcc -std=gnu17 -O1 -g -w -Ifake -include fake/shim.h -std=gnu99 test_riscosify.c out/riscosify.o -o out/test_riscosify
 ./out/test_riscosify

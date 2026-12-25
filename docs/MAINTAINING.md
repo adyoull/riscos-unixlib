@@ -131,8 +131,12 @@ Following riscos-crossdev's CI chain (its `docs/CI.md`):
 - `.github/workflows/riscos-build.yml` runs `ci/build.sh` in that image on
   every push and pull request: `make sources`, `lib`, `check` and
   `riscos-tests` from a clean checkout. It keeps `libunixlib.a` and
-  `UnixLibTests.zip` as downloads on the run's page. `check.yml` still runs
-  `make check` alone, without a cross compiler.
+  `UnixLibTests.zip` as downloads on the run's page. `check.yml` runs
+  `make check` alone, with no library build, in the same image.
+- **Before a push, run what GitHub runs:** `GCCSDK_ENV=<the kit> make check`
+  after a library build, with Python's `unicorn` module installed. No line
+  may say SKIP: without the kit's path the emulator tests are skipped, and
+  two of them had been out of date for some releases.
 - `.github/workflows/riscos-deps-update.yml` checks every day for a newer
   riscos-crossdev release and, when there is one, opens a pull request
   that moves the pin and says whether `ci/build.sh` passed with it. Nothing

@@ -10,14 +10,14 @@ for f in strtol strtoul strtoll strtoull; do
 done
 M=
 echo 'int main(void){return 0;}' > out/m32.c
-gcc -m32 out/m32.c -o out/m32 2>/dev/null && M=-m32
+gcc -std=gnu17 -m32 out/m32.c -o out/m32 2>/dev/null && M=-m32
 objs=
 for v in old new; do
   for f in out/$v/*.c; do
     b=$(basename $f .c)
-    gcc $M -O2 -funsigned-char -fno-builtin -D$b=${v}_$b -include ctype.h -include limits.h -include errno.h -include stdlib.h -c $f -o ${f%.c}.o
+    gcc -std=gnu17 $M -O2 -funsigned-char -fno-builtin -D$b=${v}_$b -include ctype.h -include limits.h -include errno.h -include stdlib.h -c $f -o ${f%.c}.o
     objs="$objs ${f%.c}.o"
   done
 done
-gcc $M -O1 -o out/test_strto test_strto.c $objs
+gcc -std=gnu17 $M -O1 -o out/test_strto test_strto.c $objs
 ./out/test_strto

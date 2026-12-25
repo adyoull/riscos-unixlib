@@ -4,6 +4,7 @@
    examples in riscosify.c's own comments, plus (2026) names starting with
    a run of slashes, which mean one "/" (riscos-gtk: Claws Mail made
    "///RAM::RamDisc0.$/Textfile.txt" from a file:/// URI).  */
+extern void __sdirinit (void);
 #include <pwd.h>
 #include <stdio.h>
 #include <string.h>

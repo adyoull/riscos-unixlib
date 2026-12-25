@@ -13,6 +13,6 @@ S=../../../libunixlib/stdio/scanf.c
   sed -n '1,/^int vsscanf/p' $S | sed '$d' \
     | sed 's/^#define peekc(stream).*/#define peekc(stream) host_peekc (stream)/'
 } > out/scanf_host.c
-gcc -O1 -g -w -Ifake -include stdio.h out/scanf_host.c -c -o out/scanf.o
-gcc -O1 -g -Wall test_scanf.c out/scanf.o -o out/test_scanf
+gcc -std=gnu17 -O1 -g -w -Ifake -include stdio.h out/scanf_host.c -c -o out/scanf.o
+gcc -std=gnu17 -O1 -g -Wall test_scanf.c out/scanf.o -o out/test_scanf
 ./out/test_scanf

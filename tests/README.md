@@ -5,9 +5,10 @@
 Runs everything that doesn't need RISC OS or the cross compiler: the host
 tests below, a check that `patches/` matches the git history, a dry run of
 both patches against unchanged GCCSDK UnixLib, and a syntax check of the
-scripts. GitHub Actions runs it on every push, but without the cross
-compiler or the `unicorn` module, so there the emulator and ABI checks
-say SKIP; they run on a machine that has them.
+scripts. The emulator and ABI checks need a library build, the cross
+compiler (`GCCSDK_ENV`) and Python's `unicorn` module, and say SKIP without
+them. GitHub runs them all in `riscos-build.yml`, and the rest alone in
+`check.yml`.
 
 ## `host/`: UnixLib code on a PC with a fake RISC OS
 

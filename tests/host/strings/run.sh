@@ -15,9 +15,9 @@ REN() { echo "-Dstrcmp=$1strcmp -Dstrncmp=$1strncmp -Dmemcmp=$1memcmp -Dstrchr=$
 objs=
 for v in old new; do
   for f in out/$v/*.c; do
-    gcc $CF $(REN ${v}_) -include string.h -include strings.h -include ctype.h -c $f -o ${f%.c}.o
+    gcc -std=gnu17 $CF $(REN ${v}_) -include ../fake/noc23.h -include string.h -include strings.h -include ctype.h -c $f -o ${f%.c}.o
     objs="$objs ${f%.c}.o"
   done
 done
-gcc -O1 -funsigned-char -o out/test_strings test_strings.c $objs
+gcc -std=gnu17 -O1 -funsigned-char -o out/test_strings test_strings.c $objs
 ./out/test_strings
