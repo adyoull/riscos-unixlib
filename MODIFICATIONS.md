@@ -4248,6 +4248,35 @@ New test: `sigsustest` (`SigSusp`).
 
 **Tests only:** `jointest` copies `MWC$Level` before it uses it (from Multicore: it could run without MWC and still print PASS). `joingap` no longer takes a time when the desktop gave it no turn for a hang. It failed once on the Pi 4 for a reason that wasn't found, and then passed over 100 runs.
 
+### P181. Which lock a signal handler waited for (`pthread/error.c`, `pthread/lock.c`) - commit `983ef91`
+Asked for by the OpenJDK port. A signal handler that waits for a lock another core-0 thread holds ends the program (P177). The message now gives the lock's address, the threads that hold and want it, the caller, and what look like return addresses on the handler's stack. Nothing changes until the program ends.
+
+OpenJDK's case was HotSpot's event log. It is now off by default in the port, and its test passes 50 runs of 50.
+
+### P182. A fault on another core could go unreported (`pthread/mwcrun.c`) - commit `314595a`
+**Found by riscos-ffmpeg** (Reel, Pi 4, once): a thread on another core faulted as it started, nothing was said, and the main thread waited for it for ever with the desktop stopped.
+
+MWC tells a program of a fault by writing the thread's handle to a word. Core 0 cleared the word and then looked for the thread. It could look too early, and then never looked again:
+- **MWC writes the word first,** and only later makes the thread's state 5 ("faulted"). In between, the thread looked healthy.
+- **`mwc_handle` is stored after `MWC_ThreadCreate` returns,** so a thread that faulted at once had none yet, and was skipped.
+
+**Change.** If the word names a thread that hasn't been marked yet, or no thread that is known while one is being made, the word is put back and core 0 looks again. If the thread has gone, it isn't.
+
+An asynchronous external abort (FSR status 10110) is also said to come from an earlier access, perhaps another program's. That is what Reel's was.
+
+New test: `mwcruntest startfault` (`StartFlt`).
+
+**Verification (MWC 1.20).** Threads that fault on their first instruction, never reported:
+
+| | 5.0.3.17 | Now |
+|---|---|---|
+| Pi 4 | 1 of 4,600 | 0 of 11,200 |
+| ARMX6 | 3 of 4,600 | 0 of 11,200 |
+
+RB, `workerfault`, `handlerlock`, `faultthreadsmwc`, `mutexes` and `jointest` pass on both.
+
+**Tests only:** `joingap`'s "the joiner was never woken" (the failure under P180) was a fault in the test. Its watchdog compared times unsigned, so a start time newer than its own reading looked like a long wait. The states it printed show that nothing was waiting. With that put right, 60 runs of 60 pass on each machine.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

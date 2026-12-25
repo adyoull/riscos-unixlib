@@ -764,7 +764,7 @@ index d27945a..dc9707a 100644
        if (link_count >= SYMLINK_MAX_LINKS)
  	{
 diff --git a/gcc4/recipe/files/gcc/libunixlib/configure.ac b/gcc4/recipe/files/gcc/libunixlib/configure.ac
-index 53fe31c..84576a3 100644
+index 53fe31c..01003b0 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/configure.ac
 +++ b/gcc4/recipe/files/gcc/libunixlib/configure.ac
 @@ -5,7 +5,7 @@ dnl Process this file with autoconf to produce a configure script
@@ -772,7 +772,7 @@ index 53fe31c..84576a3 100644
  
  AC_PREREQ(2.64)
 -AC_INIT([RISC OS UnixLib C Runtime Library], 5.0, [http://gccsdk.riscos.info/], [libunixlib])
-+AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.17, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
++AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.18, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
  AC_CONFIG_SRCDIR([assert/assert.c])
  AC_CONFIG_HEADER(config.h)
  
@@ -801,12 +801,12 @@ index a16a82f..af58de6 100644
  crt1_data:
  	.word	_init			@ #0
 diff --git a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
-index 7775d56..6ecd1c9 100644
+index 7775d56..eee80df 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 +++ b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 @@ -1,4 +1,4 @@
 -                                UnixLib 5.0
-+                               UnixLib 5.0.3.17
++                               UnixLib 5.0.3.18
                                  ~~~~~~~~~~~
  
  This document provides a VERY short introduction to UnixLib, and only covers
@@ -2691,7 +2691,7 @@ index 0000000..3aec8d6
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
-index eed3e61..82cc3c9 100644
+index eed3e61..3005ae8 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/pthread.h
 @@ -99,8 +99,19 @@ struct __pthread_thread
@@ -2912,7 +2912,19 @@ index eed3e61..82cc3c9 100644
  /* Called once early in program initialisation */
  extern void __pthread_prog_init (void);
  
-@@ -198,6 +376,30 @@ extern pthread_t __pthread_new_node (pthread_t node);
+@@ -191,6 +369,11 @@ extern void __pthread_prog_fini (void);
+ 
+ /* Called if a non recoverable error is detected */
+ extern void __pthread_fatal_error (const char *msg);
++/* 2026 (P181): the same for a wait for a lock that can't end.  CALLER asked
++   for it.  */
++extern void __pthread_lock_fatal (const pthread_mutex_t *mutex,
++				  const void *caller)
++     __attribute__ ((__noreturn__));
+ 
+ /* Initialise a new node, allocating it if node is NULL */
+ extern pthread_t __pthread_new_node (pthread_t node);
+@@ -198,6 +381,30 @@ extern pthread_t __pthread_new_node (pthread_t node);
  /* Common routines used by mutex/rwlock/cond functions */
  extern int __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype, const int trylock);
  extern int __pthread_lock_unlock (pthread_mutex_t *mutex, const int yield);
@@ -2943,7 +2955,7 @@ index eed3e61..82cc3c9 100644
  
  /* Call all cleanup handlers registered for the current thread */
  extern void __pthread_cleanup_callhandlers (void);
-@@ -215,6 +417,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
+@@ -215,6 +422,14 @@ extern stack_t __pthread_new_stack (pthread_t node);
  
  /* Main scheduling code */
  extern void __pthread_context_switch (void);
@@ -8987,6 +8999,91 @@ index 7eb548c..d1eef0d 100644
    /* If the thread has already terminated then free any remaining storage */
    /* It will have already have been removed from the list of running threads */
    if (thread->state == STATE_UNALLOCED)
+diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/error.c b/gcc4/recipe/files/gcc/libunixlib/pthread/error.c
+index 0ed1010..bb0bee1 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/pthread/error.c
++++ b/gcc4/recipe/files/gcc/libunixlib/pthread/error.c
+@@ -5,6 +5,8 @@
+ #include <stdlib.h>
+ 
+ #include <internal/os.h>
++#include <internal/unix.h>
++#include <internal/sigstate.h>
+ 
+ /* Called whenever there is an error that would not be sensible to continue
+    running after. */
+@@ -17,3 +19,71 @@ __pthread_fatal_error (const char *msg)
+   __os_nl ();
+   abort ();
+ }
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++/* A text and an address, without __os_prhex's spaces.  */
++static void
++print_address (const char *text, unsigned int value)
++{
++  char hex[10];
++  int n = sizeof hex;
++
++  hex[--n] = '\0';
++  do
++    hex[--n] = "0123456789abcdef"[value & 15];
++  while ((value >>= 4) != 0);
++  hex[--n] = '&';
++  __os_print (text);
++  __os_print (hex + n);
++}
++
++/* 2026 (P181, asked for by the OpenJDK port): the end of a program that
++   waits for a lock with switching held off, saying which lock, who has it
++   and who asked: the caller's address, and in a signal handler what look
++   like return addresses (they follow a BL or BLX) on its stack, nearest
++   first.  Some of those may be left from earlier calls.  The lines are short
++   enough to be read in a new TaskWindow.  */
++void
++__pthread_lock_fatal (const pthread_mutex_t *mutex, const void *caller)
++{
++  const struct ul_global *gbl = &__ul_global;
++  const int handler = gbl->executing_signalhandler != 0;
++
++  print_address ("\r\npthreads: lock ", (unsigned int) (long) mutex);
++  print_address (" is held by ", (unsigned int) (long) mutex->owner);
++  print_address ("\r\nwanted by ",
++		 (unsigned int) (long) __pthread_running_thread);
++  print_address (", from ", (unsigned int) (long) caller);
++  if (handler)
++    {
++      const unsigned int *sp = __builtin_frame_address (0);
++      const unsigned int *top = gbl->signalhandler_sp;
++      int found = 0;
++
++      __os_print ("\r\nCalls on the handler's stack:");
++      if (sp < top && top - sp < 0x10000)
++	for (; sp < top && found < 24; sp++)
++	  {
++	    const unsigned int ret = *sp;
++	    if ((ret & 3) != 0 || ret < 0x8000 + 4
++		|| !__valid_address ((void *) (unsigned long) (ret - 4),
++				 (void *) (unsigned long) ret))
++	      continue;
++	    const unsigned int insn = *(const unsigned int *)
++	      (unsigned long) (ret - 4);
++	    if ((insn >> 28) == 15 || ((insn & 0x0F000000) != 0x0B000000
++				       && (insn & 0x0FFFFFF0) != 0x012FFF30))
++	      continue;
++	    print_address (found % 4 == 0 ? "\r\n  " : " ", ret);
++	    found++;
++	  }
++    }
++  __pthread_fatal_error (handler
++			 ? "A signal handler waited for a lock that\r\n"
++			   "another thread holds; no other thread can\r\n"
++			   "run until the handler returns"
++			 : "A lock that another thread holds was waited\r\n"
++			   "for with context switching disabled");
++  abort ();
++}
++#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/exit.c b/gcc4/recipe/files/gcc/libunixlib/pthread/exit.c
 index 868bf3b..9824853 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/exit.c
@@ -9433,7 +9530,7 @@ index 54bb6bf..a707ec9 100644
 +  __pthread_enable_ints ();
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c b/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
-index d3fe656..0c29372 100644
+index d3fe656..a741b73 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/lock.c
 @@ -9,6 +9,31 @@
@@ -9468,7 +9565,22 @@ index d3fe656..0c29372 100644
  
  /* Mark a mutex/rwlock as owned by the current thread */
  static void
-@@ -49,15 +74,49 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
+@@ -22,10 +47,12 @@ __pthread_lock_acquire (pthread_mutex_t *mutex, const enum __pthread_locktype ty
+ #endif
+ }
+ 
+-/* Block till a mutex is available */
++/* Block till a mutex is available, for CALLER (its address, for
++   __pthread_lock_fatal's message) */
+ /* Ints should already be disabled on entry to this function */
+ static void
+-__pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type)
++__pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type,
++		      const void *caller)
+ {
+   pthread_t list = mutex->waiting;
+   int wait;
+@@ -49,15 +76,44 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
      {
        __pthread_running_thread->state = STATE_MUTEX_WAIT;
  
@@ -9498,12 +9610,7 @@ index d3fe656..0c29372 100644
 +	 and the yield below is fatal.  Say what it is.  */
 +      if (__ul_global.pthread_system_running && __pthread_held () > 1
 +	  && __ul_mwc_thread () == NULL)
-+	__pthread_fatal_error (__ul_global.executing_signalhandler
-+			       ? "A signal handler waited for a lock that"
-+				 " another thread holds; no other thread can"
-+				 " run until the handler returns"
-+			       : "A lock that another thread holds was waited"
-+				 " for with context switching disabled");
++	__pthread_lock_fatal (mutex, caller);
  #endif
        __pthread_enable_ints ();
        /* Yield until the mutex becomes available */
@@ -9519,7 +9626,7 @@ index d3fe656..0c29372 100644
          wait = 0; /* Lock is now available for us */
        else
          {
-@@ -95,6 +154,38 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
+@@ -95,17 +151,67 @@ __pthread_lock_block (pthread_mutex_t *mutex, const enum __pthread_locktype type
    __pthread_running_thread->nextwait = NULL;
  }
  
@@ -9558,7 +9665,14 @@ index d3fe656..0c29372 100644
  /* Main routine for locking a mutex/rwlock */
  int
  __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type, const int trylock)
-@@ -105,7 +196,21 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
+ {
++  /* (pthread_mutex_lock and the rest jump here last, so this is the
++     program's own call.)  */
++  const void *const caller = __builtin_return_address (0);
++
+   __pthread_disable_ints ();
+ 
+ #ifdef PTHREAD_DEBUG
    debug_printf ("-- __pthread_lock_lock: %p type %d for %p\n", mutex, type, __pthread_running_thread);
  #endif
  
@@ -9581,7 +9695,25 @@ index d3fe656..0c29372 100644
      {
        /* Mutex is currently available */
        if (type == LOCK_READ)
-@@ -208,7 +313,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+@@ -130,7 +236,7 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
+                   __pthread_enable_ints ();
+                   return EBUSY;
+                 }
+-              __pthread_lock_block (mutex, type);
++              __pthread_lock_block (mutex, type, caller);
+             }
+           else
+             {
+@@ -172,7 +278,7 @@ __pthread_lock_lock (pthread_mutex_t *mutex, const enum __pthread_locktype type,
+         }
+ 
+      /* Block till it becomes available */
+-      __pthread_lock_block (mutex, type);
++      __pthread_lock_block (mutex, type, caller);
+     }
+ 
+   __pthread_enable_ints ();
+@@ -208,7 +314,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
      {
        pthread_t thread;
  
@@ -9593,7 +9725,7 @@ index d3fe656..0c29372 100644
  
        thread = mutex->waiting;
  
-@@ -232,7 +341,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+@@ -232,7 +342,11 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
        if (write != NULL)
          {
            /* A writer was found, so give it a chance to run */
@@ -9605,7 +9737,7 @@ index d3fe656..0c29372 100644
          }
        else
          {
-@@ -241,16 +354,47 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
+@@ -241,16 +355,47 @@ __pthread_lock_unlock (pthread_mutex_t *mutex, int yield)
  
            while (thread)
              {
@@ -10103,10 +10235,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..331ec67
+index 0000000..b80db81
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2820 @@
+@@ -0,0 +1,2846 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -12348,11 +12480,22 @@ index 0000000..331ec67
 +  unsigned int sig_pc = 0, sig_far = 0;
 +  char buf[160];
 +
-+  fault_word = 0;
++  /* 2026 (P182, from riscos-ffmpeg): the word may be here before the rest.
++     MWC writes it first, and only then makes the thread's state 5; and a
++     thread that faults as it starts may do so before __ul_mwc_start_thread
++     has stored its handle.  Such a fault was forgotten: nothing was said,
++     and a program that waited for the thread stopped the desktop.  EARLY:
++     put the word back, and look again.  */
++  const int word = __atomic_exchange_n (&fault_word, 0, __ATOMIC_SEQ_CST);
++  int early = 0, met = 0;
 +  __pthread_disable_ints ();
 +  for (pthread_t t = aux_list; t; t = t->mwc_next)
 +    {
-+      int state, kind, fsr, far, pc;
++      int state = 0, kind, fsr, far, pc;
++      if (t->mwc_handle == 0)
++	early = 1;		/* perhaps this one: unless WORD is met */
++      if (t->mwc_handle != 0 && t->mwc_handle == word)
++	met = 1;
 +      if (t->mwc_handle == 0 || t->mwc_exited == 2)
 +	continue;
 +      if (__atomic_load_n (&t->mwc_fault_rec, __ATOMIC_ACQUIRE))
@@ -12363,9 +12506,14 @@ index 0000000..331ec67
 +	  far = t->mwc_fault_far, pc = t->mwc_fault_pc;
 +	}
 +      else if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0) | _OUTR(2,5),
-+		      t->mwc_handle, &state, &kind, &fsr, &far, &pc) != NULL
-+	       || state != 5)
++		      t->mwc_handle, &state, &kind, &fsr, &far, &pc) != NULL)
 +	continue;
++      else if (state != 5)
++	{
++	  if (t->mwc_handle == word && !MWC_ENDED (state))
++	    met = 2;		/* it will be 5 soon */
++	  continue;
++	}
 +      t->mwc_exited = 2;	/* reported once */
 +      if (t->joined != NULL && !t->joined->mwc_aux)
 +	__pthread_wake (t->joined);	/* (P19: a blocked core-0 joiner) */
@@ -12376,6 +12524,10 @@ index 0000000..331ec67
 +		" (address &%08X, FSR &%X)\r\n",
 +		(void *) t, t->name, fault_name (kind), pc, far, fsr);
 +      __os_print (buf);
++      /* (P182) FSR's status 10110: an asynchronous external abort.  */
++      if (kind == 4 && (fsr & 0x40F) == 0x406)
++	__os_print ("(from an earlier access, perhaps another program's:"
++		    " not that instruction)\r\n");
 +      trace ("fault: pc, address", pc, far);
 +      trace ("fault: kind, FSR", kind, fsr);
 +      trace ("fault: thread", (unsigned int) t, 0);
@@ -12386,6 +12538,12 @@ index 0000000..331ec67
 +	}
 +    }
 +  __pthread_enable_ints ();
++  if (word != 0 && (met == 2 || (met == 0 && early)))
++    {
++      int none = 0;		/* (not over a newer one) */
++      (void) __atomic_compare_exchange_n (&fault_word, &none, word, 0,
++					  __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
++    }
 +  /* 2026 (P91, the OpenJDK port): with that thread's fault pc and
 +     address as the handler's arm_pc and si_addr (raise () gave core 0's
 +     own interrupted registers).  */

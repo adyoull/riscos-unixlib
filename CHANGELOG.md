@@ -5,6 +5,15 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.18-rc1 (2026-12-25, pre-release, tag v5.0.3.18-rc1)
+
+- **P182:** a fault in a thread on another core could go unreported, about once in 1,000 or more, and a program waiting for that thread then stopped the desktop. It's now always reported, and ends the program as it should. Found by riscos-ffmpeg. In every version that uses MWC.
+  - A fault left behind by an earlier access is now described as one, as the thread named may not be to blame.
+- **P181:** when a signal handler waits for a lock that can't be let go of, the message says which lock and who asked for it. Asked for by OpenJDK.
+- **New test:** `StartFlt`. `JoinGap` no longer fails now and then for no reason: that was the test, not `pthread_join`.
+
+**Tested** on the Pi 4 and the ARMX6 with MWC 1.20: the new test, the fault, mutex and join tests and RB pass. The shared library passes the symbol check.
+
 ## 5.0.3.17 (2026-12-23, tag v5.0.3.17)
 
 5.0.3.17-rc4 with two more fixes (P179, P180). libtool `-version-info` 23:2:18 (no new functions; the shared library is still `libunixlib.so.5`).
@@ -30,7 +39,7 @@ How to release: docs/MAINTAINING.md.
 
 **Tested:**
 - **Pi 4 and ARMX6, MWC 1.18:** the regression sets RA and RB, all the new tests except `FaultPair`, and a minute of `JoinEnd` pass on both. RB gives the same results as before. `FaultPair` passed on the Pi 4 with rc1.
-- **MWC 1.19:** Multicore ran rc4's join tests on both machines, and they pass. The two newest fixes haven't been run with it.
+- **MWC 1.19:** Multicore ran rc4's join tests on both machines, and they pass. It has since run this release's `poll`, `sigsuspend` and join tests, and they pass too.
 - **Strada** has used rc3 since 0.0.0.330, and its own version of P179 since 0.0.0.332.
 - **Shared library:** passes the check against GCCSDK's symbols. Not run on RISC OS.
 - **Java (OpenJDK)** hasn't been run since rc2, when one stack-overflow run in nine ended with the error that P177 is about.
