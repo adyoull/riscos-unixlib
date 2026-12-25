@@ -5,6 +5,22 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.18 (2026-12-25, tag v5.0.3.18)
+
+The same library code as 5.0.3.18-rc1. libtool `-version-info` 23:3:18 (no new functions; the shared library is still `libunixlib.so.5`).
+
+**Please use this in place of 5.0.3.17 if your program uses other cores (MWC).**
+
+- **A fault in a thread on another core is always reported** (P182). About once in 2,000 in our test it wasn't, and a program that waited for that thread then stopped the desktop. It now ends with a message. Found by riscos-ffmpeg. In every earlier version that uses MWC.
+- **A fault left behind by an earlier access is described as one** (P182): the thread named may not be to blame.
+- **A signal handler that waits for a lock it can't get** (P181): the message that ends the program now says which lock, and who asked for it. Asked for by OpenJDK.
+- **New test:** `StartFlt`. `JoinGap` no longer fails now and then for no reason: that was the test, not `pthread_join`.
+
+**Tested (rc1's code):**
+- **Pi 4 and ARMX6, MWC 1.20:** 11,200 threads that fault as they start, on each, and every one was reported. The fault, mutex and join tests pass, and RB gives the same results as before.
+- **MWC 1.21** isn't out yet, and this hasn't been run with it here.
+- **Shared library:** passes the check against GCCSDK's symbols. Not run on RISC OS.
+
 ## 5.0.3.18-rc1 (2026-12-25, pre-release, tag v5.0.3.18-rc1)
 
 - **P182:** a fault in a thread on another core could go unreported, about once in 1,000 or more, and a program waiting for that thread then stopped the desktop. It's now always reported, and ends the program as it should. Found by riscos-ffmpeg. In every version that uses MWC.
