@@ -5,13 +5,24 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.19-rc2 (2026-12-25, pre-release, tag v5.0.3.19-rc2)
+
+- **P184:** a program that repaired a memory fault and then joined the desktop could lose all its memory there, and the desktop died with it. It happened when the program's code is outside its slot, as Strada's is. Found by Strada on the ARMX6; the cause was found by Multicore. In every version so far.
+- **5.0.3.19-rc1 didn't cure this**, as its notes hoped. Its own fix (P183) stays.
+- **New test:** `starttest`.
+
+**Tested** on the Pi 4 and the ARMX6 with MWC 1.21:
+- **The new test:** a started task keeps its memory in all seven cases, on both. 5.0.3.18 stopped the whole Pi 4 in the case like Strada's.
+- **The regression sets RA and RB, and the thread, fault, lock and join tests** pass, but for one clock check on the ARMX6, which 5.0.3.18 fails in the same way there.
+- **Not run yet:** Strada itself. The shared library passes the symbol check only.
+
 ## 5.0.3.19-rc1 (2026-12-25, pre-release, tag v5.0.3.19-rc1)
 
 - **P183:** a program could stop the desktop for good if RISC OS called its callback handler while its memory wasn't mapped in, for instance as it started another task with `Wimp_StartTask`. The callback is now turned away, and everything goes on. Found by Strada on the ARMX6. In every version so far.
 - **New test:** `CBGuard`.
 - Built with riscos-crossdev 1.20's toolchain (5.0.3.18 and before: an older copy, which gives the same code).
 
-**Tested** on the Pi 4 and the ARMX6 with MWC 1.21: the new test, the regression sets RA and RB, and the thread, fault, lock and join tests pass. The case that stopped Strada hasn't been run again yet. The shared library passes the symbol check.
+**Tested** on the Pi 4 and the ARMX6 with MWC 1.21: the new test, the regression sets RA and RB, and the thread, fault, lock and join tests pass. It didn't cure the case that stopped Strada: see rc2. The shared library passes the symbol check.
 
 ## 5.0.3.18 (2026-12-25, tag v5.0.3.18)
 

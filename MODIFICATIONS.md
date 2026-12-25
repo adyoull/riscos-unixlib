@@ -4290,7 +4290,18 @@ Strada's code is in a dynamic area, so its handler was at least there. A program
 
 New test: `mwcruntest cbguard` (`CBGuard`), which plays "not there" by giving the guard another word to look at; and `tests/emu/ticker_test.py` runs the guard's machine code, for RISC OS on Linux too.
 
-**Verification.** Pi 4 and ARMX6 (MWC 1.21): `cbguard`: 50 callbacks a second turned away, the running thread's registers unharmed, and switching goes on after. RA, RB, the thread, fault, lock and join tests pass on both. **Strada's own case hasn't been run with it.**
+**Verification.** Pi 4 and ARMX6 (MWC 1.21): `cbguard`: 50 callbacks a second turned away, the running thread's registers unharmed, and switching goes on after. RA, RB, the thread, fault, lock and join tests pass on both. **It didn't cure Strada's case,** which it was written for: the program's memory had gone for good (P184).
+
+### P184. An error left its handler as RISC OS's currently active object (`signal/_signal.s`) - commit `7a82c2b`
+**Found by Strada** (ARMX6, 25 Dec 2026); **cause found by Multicore**. A child of `Wimp_StartTask` repaired a fault and then called `Wimp_Initialise`, which came back without an error and without the child's slot. The next store aborted and the desktop died.
+
+A fault that reaches the program as a RISC OS error (a data abort, not an undefined instruction, which has a handler of its own) makes the error handler's address the currently active object (`OS_ChangeEnvironment` 15). A program that carried on afterwards never put it back. If that address is outside the slot, as with Strada's code in a dynamic area, `Wimp_Initialise` takes application space for unused.
+
+**Change.** `__h_error` puts back the active object the program was started with (`__calling_environment`), as soon as it is in SVC mode with thread switching off. That covers a repaired fault, a handler that moves the pc or leaves by `siglongjmp`, and any other error. One SWI for each error. EABI only, not in the SharedCLibrary build.
+
+New test: `starttest`. `starttest safe` needs no desktop: 5.0.3.18 leaves the active object at the error handler after a repaired LDRD or PROT_NONE load; now it is &8000 again.
+
+**Verification.** Pi 4 and ARMX6 (MWC 1.21): `starttest` cases 0 to 6 keep their slot. 5.0.3.18 with case 6 stopped the Pi 4 altogether. RA, RB, the thread, fault, lock and join tests pass on both, but for one clock check on the ARMX6 that 5.0.3.18 fails the same way there; `faultone` 20 times on the ARMX6. **Strada itself hasn't been run with it.**
 
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 

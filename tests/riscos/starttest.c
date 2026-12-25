@@ -18,13 +18,14 @@
    case 2 and of case 3; 6: case 2 with the error handler outside the slot
    (in the RMA, going on to UnixLib's), as Strada has it.  Case 7, only if
    asked for: no fault, but the active object set outside the slot, which
-   UnixLib can't put right: it shows what RISC OS does.  The child's SIGILL or SIGSEGV handler steps over
-   the instruction.
+   UnixLib can't put right: it shows what RISC OS does (not run yet).  The
+   child's SIGILL or SIGSEGV handler steps over the instruction.
 
    From Wimp_Initialise on, the child runs code in the RMA with an error
    handler that is there too: if the slot has gone, that says so in the
    report block (RMA), puts the caller's handlers back and ends the task.
-   So the desktop should live either way.  */
+   THAT ISN'T ENOUGH: case 6 with 5.0.3.18 stopped a Pi 4 altogether.  Run a
+   library without P184 only where you can switch the machine off.  */
 
 #include <signal.h>
 #include <ucontext.h>
