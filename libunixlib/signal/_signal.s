@@ -452,6 +452,25 @@ __h_error:
 	TEQ	a1, #0
 	BLNE	__pthread_disable_ints
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ 2026 (P184, from Strada; cause found by Multicore): RISC OS made
+	@ this handler's address the currently active object as it came
+	@ here (OS_ChangeEnvironment 15).  If the program carries on after
+	@ the error (a repaired fault, a siglongjmp) nothing put it back.
+	@ With this code outside the program's slot (in a dynamic area),
+	@ Wimp_Initialise then took the slot for unused and gave it back,
+	@ with no error: the program had no memory, and the desktop died.
+	@ So put back what it was as the program started.
+	LDR	a2, .L6cao		@ =__calling_environment
+ PICEQ "LDR	a2, [v6, a2]"
+	LDR	a2, [a2, #15*3*4]
+	TEQ	a2, #0			@ (0 would only read it)
+	MOVNE	a1, #15
+	MOVNE	a3, #0
+	MOVNE	a4, #0
+	SWINE	XOS_ChangeEnvironment
+#endif
+
 	@ 2026 (P173): on RISC OS on Linux only, IRQs off until USR mode:
 	@ pv_setup_stack uses the signal handler stack in SVC mode for a
 	@ moment: an interrupt there ran module code on it, and ShareFS,
@@ -648,6 +667,10 @@ non_fp_exception:
 #ifndef __SOFTFP__
 .L18:
 	WORD	__ul_fp_registers
+#endif
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+.L6cao:
+	WORD	__calling_environment	@ 2026 (P184)
 #endif
 	DECLARE_FUNCTION __h_error
 
