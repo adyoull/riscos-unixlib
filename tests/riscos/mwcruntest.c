@@ -113,6 +113,8 @@
      workerfault (P90, P91) uname on an aux thread; a udf and a PROT_NONE
                load on aux threads: core 0's handler gets their pc, address
                and si_code (the threads end; moving arm_pc does nothing).
+     cbguard   (P183) a callback that comes while the program isn't mapped in
+               is turned away, and nothing else changes.
      startfault (P182) threads that fault on their first instruction on
                another core: core 0 must report every one.
      workerresume (P92) with MWC level 14 and UnixLib$MWCFaults 1 (opt-in):
@@ -5467,6 +5469,104 @@ ft_counter (void *arg)
   return NULL;
 }
 
+/* cbguard (P183, from Strada): RISC OS calls the guard in the program's RMA
+   block for a callback, and the guard goes on to UnixLib's handler only if
+   the program is there.  "Not there" is played here by giving the guard a
+   word that isn't: switching between core-0 threads must stop, with no harm
+   to the thread that runs, and go on again after.  (Offsets in UnixLib's own
+   block, struct __pthread_callevery_block.)  */
+#define CG_GLOBAL 161
+#define CG_SKIPPED 164
+#define CG_CODE 165
+
+/* Every register busy, for CS centiseconds: the times round, and 0 in *BAD
+   if each gave the same.  */
+static unsigned int
+cg_work (int cs, int *bad)
+{
+  unsigned int t0, t, rounds = 0, first = 0;
+  double dfirst = 0;
+  _swix (OS_ReadMonotonicTime, _OUT(0), &t0);
+  do
+    {
+      unsigned int a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8;
+      double x = 1.25, y = 0.5;
+      for (int i = 0; i < 20000; i++)
+	{
+	  a += b ^ (h << 3), b += c * 5, c ^= d + i, d += e >> 2;
+	  e += f * 3, f ^= g, g += h + a, h = (h << 7 | h >> 25) + b;
+	  x = x * 1.0000001 + y, y = y * 0.999999 + 0.25;
+	}
+      unsigned int r = a ^ b ^ c ^ d ^ e ^ f ^ g ^ h;
+      if (rounds++ == 0)
+	first = r, dfirst = x + y;
+      else if (r != first || x + y != dfirst)
+	++*bad;
+      _swix (OS_ReadMonotonicTime, _OUT(0), &t);
+    }
+  while (t - t0 < (unsigned int) cs);
+  return rounds;
+}
+
+static int
+cbguard_mode (void)
+{
+  int bad = 0;
+  unsigned int handler = 0, *blk = NULL;
+  _swix (OS_ChangeEnvironment, _INR(0,3) | _OUTR(1,2), 7, 0, 0, 0, &handler,
+	 &blk);
+  int in_place = blk != NULL && handler == (unsigned int) (blk + CG_CODE);
+  printf ("cbguard: the callback handler is &%X, the block &%X: %s\n", handler,
+	  (unsigned int) blk, in_place ? "the guard" : "WRONG: not the guard");
+  if (!in_place)
+    {
+      printf ("FAIL\n");
+      return 1;
+    }
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  pthread_t c;
+  static volatile unsigned int spins;
+  static unsigned int other = 0x1234;
+  pthread_create (&c, &c0, ft_counter, (void *) &spins);
+  const unsigned int word = blk[CG_GLOBAL];
+  /* An address that isn't there: the first of these RISC OS says so of.  */
+  unsigned int nowhere = 0;
+  for (unsigned int a = 0x7FFFF000; a > 0x10000000 && !nowhere; a -= 0x1000000)
+    {
+      int flags;
+      _swix (0x3A /* OS_ValidateAddress */, _INR(0,1) | _OUT(_FLAGS), a, a + 4,
+	     &flags);
+      if (flags & _C)
+	nowhere = a;
+    }
+  static const char *const what[] = { "there", "not there", "another program's",
+				      "there again" };
+  for (int k = 0; k < 4; k++)
+    {
+      if (k == 1)
+	blk[CG_GLOBAL] = nowhere;
+      else if (k == 2)
+	blk[CG_GLOBAL] = (unsigned int) &other;
+      unsigned int s0 = spins, g0 = blk[CG_SKIPPED];
+      int wrong = 0;
+      unsigned int n = cg_work (100, &wrong);
+      unsigned int s = spins - s0, g = blk[CG_SKIPPED] - g0;
+      blk[CG_GLOBAL] = word;
+      int here = k == 0 || k == 3;
+      int ok = !wrong && (here ? s > 0 && g == 0 : s == 0 && g >= 10);
+      printf ("cbguard: %s: the other thread counted %u, %u callbacks turned"
+	      " away, %u sums, %d wrong%s\n", what[k], s, g, n, wrong,
+	      ok ? "" : ": WRONG");
+      bad += !ok;
+    }
+  ft_stop = 1;
+  pthread_join (c, NULL);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 static int
 faultthreads_mode (int aux, int one)
 {
@@ -7027,6 +7127,8 @@ main (int argc, char **argv)
     return faultnest_mode (0);
   if (strcmp (mode, "faultnestmax") == 0)
     return faultnest_mode (1);
+  if (strcmp (mode, "cbguard") == 0)
+    return cbguard_mode ();
   if (strcmp (mode, "startfault") == 0)
     return startfault_mode (argc > 2 ? atoi (argv[2]) : 300);
   if (strcmp (mode, "workerfault") == 0)

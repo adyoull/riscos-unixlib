@@ -22,7 +22,8 @@ import tempfile
 from unicorn import Uc, UcError, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_INTR
 from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
                                UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5,
-                               UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12, UC_ARM_REG_SP,
+                               UC_ARM_REG_R6, UC_ARM_REG_R7, UC_ARM_REG_R8,
+                               UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12, UC_ARM_REG_SP,
                                UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR)
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -35,13 +36,17 @@ STARTED, WORKSEM, CBSEM = 88, 92, 96
 UPCALL_ADDR, UPCALL_R12 = 76, 80
 TICKS, FOREIGN, F_HANDLER, F_R12, PRE, POST = 120, 124, 128, 132, 136, 140
 POLLING, PENDING, POST_SW = 152, 156, 160
-TICKER_CODE, BLOCK_SIZE = 164, 640
+TICKER_CODE, BLOCK_SIZE = 164, 800
+# The callback guard (P183)
+G_READY, G_GLOBAL, G_HANDLER, G_PVOPS, G_SKIPPED, G_CODE = (
+    640, 644, 648, 652, 656, 660)
 
 VFLAG, CFLAG, ZFLAG = 1 << 28, 1 << 29, 1 << 30
 X = 0x20000
 OS_CallEvery, OS_RemoveTickerEvent, OS_SetCallBack = 0x3C, 0x3D, 0x1B
 OS_ChangeEnvironment, OS_Module, OS_Exit = 0x40, 0x1E, 0x11
 OS_IntOn, OS_IntOff = 0x13, 0x14
+OS_ValidateAddress = 0x3A
 IFLAG = 1 << 7
 
 RET = 0xFFF0          # "return address": emulation stops there
@@ -88,6 +93,7 @@ class Machine:
         self.mu.mem_write(RET, b"\xfe\xff\xff\xea")      # B .
         self.swis = []
         self.upcall = (0, 0)
+        self.valid = True           # what OS_ValidateAddress says
         self.alloc = RAM + 0x8000
         self.mu.hook_add(UC_HOOK_INTR, self.swi)
 
@@ -115,6 +121,8 @@ class Machine:
         elif num == OS_Exit:
             self.exited = True
             mu.emu_stop()
+        elif num == OS_ValidateAddress:
+            cpsr = cpsr & ~CFLAG if self.valid else cpsr | CFLAG
         elif num == OS_IntOff:
             cpsr |= IFLAG
         elif num == OS_IntOn:
@@ -385,6 +393,73 @@ def test_copy(build):
                   base + offs[2], base + offs[3], block)
 
 
+def test_guard(build):
+    """P183: the guard in front of the callback handler, entered in SVC mode
+    with ip = the block, whose first 17 words are the registers to go on
+    with."""
+    obj = os.path.join(build, "_context.o")
+    syms = symbols(obj)
+    code = text(obj)
+    lo, hi = syms["__ul_cback_guard"], syms["__ul_cback_guard_end"]
+    check(hi - lo <= 140, "the guard fits in 140 bytes (%d)" % (hi - lo))
+    HANDLER, PV, PVLOAD, GO_ON, WORD = 0x30000, 0x32000, 0x31000, 0x33000, 0x34000
+    REGS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+            UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+            UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
+            UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR)
+    for mode, mname in ((0x13, "SVC"), (0x12, "IRQ")):
+        for case in ("there", "not there", "another program", "not there, pvops"):
+            m = Machine()
+            mu = m.mu
+            block = new_block(m, RAM + 0x5004, 0x1234560)
+            mu.mem_write(block + G_CODE, code[lo:hi])
+            for at in (HANDLER, PVLOAD, GO_ON):
+                mu.mem_write(at, b"\xfe\xff\xff\xea")
+            for i in range(15):
+                m.w(block + 4 * i, 0xABC0000 + i * 4)
+            m.w(block + 60, GO_ON)
+            m.w(block + 64, 0xA0000010)
+            m.w(block + G_GLOBAL, WORD)
+            m.w(block + G_HANDLER, HANDLER)
+            m.w(WORD, block + 4 if case == "another program" else block)
+            m.w(PV + 96, PVLOAD)
+            m.w(block + G_PVOPS, PV if "pvops" in case else 0)
+            m.valid = not case.startswith("not there")
+            # each mode's own sp; then the mode RISC OS calls it in
+            for md in (0x13, 0x12):
+                mu.reg_write(UC_ARM_REG_CPSR, IFLAG | md)
+                mu.reg_write(UC_ARM_REG_SP, STACK - (md & 1) * 0x1000)
+            mu.reg_write(UC_ARM_REG_CPSR, IFLAG | mode)
+            sp = mu.reg_read(UC_ARM_REG_SP)
+            mu.reg_write(UC_ARM_REG_R12, block)
+            end = (HANDLER if case == "there" else
+                   PVLOAD if "pvops" in case else GO_ON)
+            mu.emu_start(block + G_CODE, end, count=200)
+            what = "guard, %s, %s mode: " % (case, mname)
+            check(mu.reg_read(UC_ARM_REG_PC) == end, what + "goes to the right place")
+            check(m.called(OS_ValidateAddress)
+                  and m.called(OS_ValidateAddress)[0][:2] == [WORD, WORD + 4],
+                  what + "asks for the word")
+            cpsr = mu.reg_read(UC_ARM_REG_CPSR)
+            check(m.r(block + G_SKIPPED) == (0 if case == "there" else 1),
+                  what + "counts")
+            if case == "there":
+                check(mu.reg_read(UC_ARM_REG_R12) == block and cpsr & 0x1F == mode
+                      and mu.reg_read(UC_ARM_REG_SP) == sp and cpsr & IFLAG,
+                      what + "the handler gets ip, sp, mode and IRQs as RISC OS gave them")
+            elif "pvops" in case:
+                check(mu.reg_read(UC_ARM_REG_R1) == block
+                      and mu.reg_read(UC_ARM_REG_R2) == sp
+                      and mu.reg_read(UC_ARM_REG_R3) == 0xA0000010
+                      and mu.reg_read(UC_ARM_REG_R12) == PV,
+                      what + "PV_LOADUSRREGS gets the block, sp and CPSR")
+            else:
+                check([mu.reg_read(x) for x in REGS]
+                      == [0xABC0000 + i * 4 for i in range(15)],
+                      what + "every register as in the block")
+                check(cpsr & 0xF00000FF == 0xA0000010, what + "USR mode, its flags")
+
+
 def main():
     for f in ("pthticker", "pthticker.o", "_context.o"):
         if not os.path.exists(os.path.join(BUILD, f)):
@@ -393,6 +468,7 @@ def main():
     try:
         test_module(BUILD)
         test_copy(BUILD)
+        test_guard(BUILD)
     except UcError as e:
         print("FAIL: emulator:", e)
         return 1

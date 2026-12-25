@@ -418,6 +418,16 @@ PTHREAD_CALLEVERY_RMA_PENDING:			.skip 4
 PTHREAD_CALLEVERY_RMA_POST_SWITCHES:		.skip 4
 	@ A copy of the ticker routines (see _context.s)
 PTHREAD_CALLEVERY_RMA_TICKER_CODE:		.skip 476
+	@ 2026 (P183): the guard in front of the callback handler (see
+	@ __ul_cback_guard, _context.s): non-zero once it's in place; the
+	@ address of __ul_global.pthread_callevery_rma; __h_cback;
+	@ __ul_global.pvops; callbacks turned away; its code
+PTHREAD_CALLEVERY_RMA_GUARD_READY:		.skip 4
+PTHREAD_CALLEVERY_RMA_GUARD_GLOBAL:		.skip 4
+PTHREAD_CALLEVERY_RMA_GUARD_HANDLER:		.skip 4
+PTHREAD_CALLEVERY_RMA_GUARD_PVOPS:		.skip 4
+PTHREAD_CALLEVERY_RMA_GUARD_SKIPPED:		.skip 4
+PTHREAD_CALLEVERY_RMA_GUARD_CODE:		.skip 140
 PTHREAD_CALLEVERY_STRUCT_SIZE:
 
 	.text

@@ -334,6 +334,16 @@ struct __pthread_callevery_block
      here: the ticker can fire while another task is paged in, when the
      application's own copy isn't there.  */
   unsigned ticker_code[119];
+  /* 2026 (P183): the guard in front of the callback handler
+     (__ul_cback_guard in _context.s).  At the end: only UnixLib claims and
+     frees this block, and the PThreadTicker module looks no further than
+     post_switches.  */
+  unsigned guard_ready;		/* It's in place.  */
+  void *guard_global;		/* &__ul_global.pthread_callevery_rma.  */
+  const void *guard_handler;	/* __h_cback.  */
+  const void *guard_pvops;	/* __ul_global.pvops.  */
+  volatile unsigned guard_skipped;	/* Callbacks turned away.  */
+  unsigned guard_code[35];
 };
 
 /* pthread/ticker.c (2026).  */

@@ -1099,6 +1099,14 @@ t06:
  PICEQ "LDREQ	a4, [ip, a4]"
 	TEQ	v1, #7		@ CallBack handler ?
 	LDREQ	a4, [v3, #GBL_PTH_CALLEVERY_RMA] @ callback regs are the first thing in the block
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ 2026 (P183): through the guard in the block, once it's there.
+	BNE	1f
+	LDR	lr, [a4, #PTHREAD_CALLEVERY_RMA_GUARD_READY]
+	TEQ	lr, #0
+	ADDNE	a2, a4, #PTHREAD_CALLEVERY_RMA_GUARD_CODE
+1:
+#endif
 	SWI	XOS_ChangeEnvironment
 	ADD	v1, v1, #1
 	CMP	v1, #16

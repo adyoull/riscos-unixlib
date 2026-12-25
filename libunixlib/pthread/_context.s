@@ -68,6 +68,64 @@ __pthread_ticker_offsets:
 	.word	ul_ticker_prefilter - ul_ticker_handler
 	.word	ul_ticker_postfilter - ul_ticker_handler
 
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+	@ 2026 (P183, from Strada): RISC OS can call the callback handler
+	@ while the program's memory isn't mapped in: a tick asks for a
+	@ callback as Wimp_StartTask takes the slot out, say, and the
+	@ handlers are still the program's.  __h_cback then read the
+	@ program's data, or wasn't there itself, and the abort left the
+	@ same handler in place for the next callback: the desktop was dead.
+	@
+	@ So this is what RISC OS calls: a copy in the RMA block, which is
+	@ always there.  Entered as __h_cback, with ip = the block, whose
+	@ start has the registers to go on with.  If the program isn't
+	@ there, go on with them at once: a thread switch comes with the
+	@ next tick, and a signal's flag stays in the block for the next
+	@ callback.
+	@
+	@ Whose handlers are installed says nothing here (they are the
+	@ program's), so the memory itself is asked for, and must have this
+	@ block's address where the program keeps it: another program's
+	@ would not.  Only ip-relative data, no literals, no branches out.
+	.global	__ul_cback_guard
+	.global	__ul_cback_guard_end
+__ul_cback_guard:
+	LDR	a1, [ip, #PTHREAD_CALLEVERY_RMA_GUARD_GLOBAL]
+	ADD	a2, a1, #4
+	SWI	XOS_ValidateAddress	@ C set: not (all) there
+	BVS	1f
+	BCS	1f
+	LDR	a1, [ip, #PTHREAD_CALLEVERY_RMA_GUARD_GLOBAL]
+	LDR	a1, [a1]
+	TEQ	a1, ip
+	LDREQ	pc, [ip, #PTHREAD_CALLEVERY_RMA_GUARD_HANDLER]
+1:
+	LDR	a1, [ip, #PTHREAD_CALLEVERY_RMA_GUARD_SKIPPED]
+	ADD	a1, a1, #1
+	STR	a1, [ip, #PTHREAD_CALLEVERY_RMA_GUARD_SKIPPED]
+	LDR	a1, [ip, #PTHREAD_CALLEVERY_RMA_GUARD_PVOPS]
+	TEQ	a1, #0
+	BNE	2f
+	MOV	lr, ip
+	LDR	a1, [lr, #16*4]
+	MSR	SPSR_cxsf, a1
+	LDMIA	lr, {r0-r14}^
+	MOV	a1, a1
+	LDR	lr, [lr, #15*4]
+	MOVS	pc, lr
+	@ RISC OS on Linux: through its HAL (pvops.s).
+2:
+	MOV	a2, ip
+	MOV	ip, a1
+	LDR	a4, [a2, #16*4]
+	MOV	a3, sp
+	LDR	pc, [ip, #PV_LOADUSRREGS]
+__ul_cback_guard_end:
+	.if	__ul_cback_guard_end - __ul_cback_guard > 140
+	.error	"The callback guard doesn't fit in PTHREAD_CALLEVERY_RMA_GUARD_CODE"
+	.endif
+#endif
+
 @ void __pthread_ticker_call (void *block, const void *routine)
 @ Call one of the copied routines with ip = the RMA block.
 	.global	__pthread_ticker_call

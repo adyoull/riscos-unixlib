@@ -98,9 +98,13 @@ copy without the module) and the likely causes are fixed; see
   module dropping blocks whose program has gone) would need a way to tell;
   not needed so far.
 - Paging outside `Wimp_Poll` (e.g. the program's own `Wimp_StartTask`) will
-  still make the ticker fire in other tasks. Harmless now; could be
-  avoided by stopping the ticker around `Wimp_StartTask`, but UnixLib
-  doesn't see that call.
+  still make the ticker fire in other tasks. It was not harmless: while the
+  slot is out but the program's handlers are still in, the tick asks for a
+  callback, and `__h_cback` ran without its program (Strada, ARMX6, 25 Dec
+  2026: the desktop died). Since P183 (5.0.3.19) the callback handler is a
+  guard in the RMA block that checks for the program first. **The other
+  handlers (error, escape, event, exit) have no such guard;** none has been
+  seen to need one.
 - The interval-timer handlers in `signal/_signal.s` (`__h_sigalrm_init` and
   friends) are also OS_CallEvery handlers in application space.
   `setitimer` refuses to run in a Wimp task (ENOSYS), which avoids the

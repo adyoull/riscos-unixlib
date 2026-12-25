@@ -89,11 +89,38 @@ _Static_assert (OFFSET (post_switches) == 160,
 		"post_switches: keep in step with asm_dec.s");
 _Static_assert (OFFSET (ticker_code) == 164,
 		"ticker_code: keep in step with asm_dec.s");
-_Static_assert (sizeof (struct __pthread_callevery_block) == 640,
+_Static_assert (OFFSET (guard_ready) == 640,
+		"guard_ready: keep in step with asm_dec.s");
+_Static_assert (OFFSET (guard_code) == 660,
+		"guard_code: keep in step with asm_dec.s");
+_Static_assert (sizeof (struct __pthread_callevery_block) == 800,
 		"__pthread_callevery_block: keep in step with asm_dec.s");
 #undef OFFSET
 
 static const char filter_name[] = "UnixLib pthread";
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+/* 2026 (P183, from Strada): put the guard (_context.s) in the RMA block and
+   make it the callback handler, in front of __h_cback.  __env_unixlib does
+   the same from now on, as guard_ready is set.  */
+static void
+guard_callbacks (void)
+{
+  extern const char __ul_cback_guard[], __ul_cback_guard_end[];
+  extern void __h_cback (void);
+  struct __pthread_callevery_block *b = __ul_global.pthread_callevery_rma;
+  char *code = (char *) b->guard_code;
+  size_t len = __ul_cback_guard_end - __ul_cback_guard;
+
+  b->guard_global = (void *) &__ul_global.pthread_callevery_rma;
+  b->guard_handler = (const void *) __h_cback;
+  b->guard_pvops = __ul_global.pvops;
+  memcpy (code, __ul_cback_guard, len);
+  _swix (OS_SynchroniseCodeAreas, _INR (0, 2), 1, code, code + len - 1);
+  b->guard_ready = 1;
+  _swix (OS_ChangeEnvironment, _INR (0, 3), 7, code, b, b);
+}
+#endif
 
 /* The block size sys/_syslib.s claimed from the RMA (see there).  */
 extern const unsigned int __pthread_callevery_block_size;
@@ -199,6 +226,9 @@ __pthread_prog_init (void)
   /* The ticker routines run from SharedUnixLibrary or the RMA block
      (pthread/ticker.c).  */
   __pthread_ticker_init ();
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  guard_callbacks ();
+#endif
 
   __pthread_thread_list = __pthread_running_thread;
   gbl->pthread_num_running_threads = 1;

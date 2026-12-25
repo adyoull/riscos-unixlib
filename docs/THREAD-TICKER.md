@@ -158,6 +158,9 @@ version **2**. UnixLib 5.0.3.1 uses the module only if it is version 2,
 else its own copy; earlier UnixLib uses only version 1, so it ignores
 0.03 and uses its copy (with the old behaviour).
 
+The block is 800 bytes since 5.0.3.19: the callback guard (P183) at
+640-799. The module doesn't look at that part.
+
 ## Ticks lost while held (fixed in 5.0.3.15-rc7, P161)
 
 **Seen:** `mwcruntest tickersolo` failed in 2 or 3 runs out of 10 on the Pi 4 (21 Dec 2026). A second core-0 thread sometimes got no turn for most of a second, and the main thread none back. The failures happened with and without `UnixLib$TickerSolo`.
