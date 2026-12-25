@@ -113,6 +113,8 @@
      workerfault (P90, P91) uname on an aux thread; a udf and a PROT_NONE
                load on aux threads: core 0's handler gets their pc, address
                and si_code (the threads end; moving arm_pc does nothing).
+     startfault (P182) threads that fault on their first instruction on
+               another core: core 0 must report every one.
      workerresume (P92) with MWC level 14 and UnixLib$MWCFaults 1 (opt-in):
                faultresume's faults (and a
                load from &FFFFFFFC) on an aux thread, 10,000 each, handled
@@ -2926,7 +2928,10 @@ jg_check_time (const char *what)
       ft_start = t;
     }
   last = t;
-  if (t - ft_start < 500)
+  /* (Signed: this thread may have been left out since it read T, and
+     ft_start be newer.  Unsigned, that was a hang that never happened:
+     Pi 4, 23 and 25 Dec 2026.)  */
+  if ((int) (t - ft_start) < 500)
     return;
   char m[240];
   /* (Words of UnixLib's own thread record: next, state, ret ...; the
@@ -5792,6 +5797,87 @@ wf_wait (int calls)
   return wf_calls >= calls;
 }
 
+/* startfault (P182, from riscos-ffmpeg): threads on other cores that fault
+   on their first instruction, while core 0 waits for each and has nothing
+   else to do.  Every one must be reported.  Core 0 used to forget one it
+   heard of too early.  The second round has two more threads there, which
+   keep MWC's scheduler busy.  */
+static sem_t sf_sem;
+static volatile int sf_stop;
+
+static void
+sf_handler (int sig, siginfo_t *si, void *ctx)
+{
+  (void) sig, (void) si, (void) ctx;
+  wf_calls++;
+  sem_post (&sf_sem);
+}
+
+static void *
+sf_yield (void *arg)
+{
+  (void) arg;
+  while (!sf_stop)
+    sched_yield ();
+  return NULL;
+}
+
+static int
+startfault_mode (int n)
+{
+  int bad = 0;
+  if (!mwc)
+    {
+      printf ("startfault: needs MWC\nPASS\n");
+      return 0;
+    }
+  struct sigaction sa;
+  memset (&sa, 0, sizeof sa);
+  sa.sa_sigaction = sf_handler;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction (SIGILL, &sa, NULL);
+  sem_init (&sf_sem, 0, 0);
+  pthread_attr_t det = aux_attr;
+  pthread_attr_setdetachstate (&det, PTHREAD_CREATE_DETACHED);
+  for (int round = 0; round < 2; round++)
+    {
+      pthread_t y[2], t;
+      int lost = 0;
+      sf_stop = 0;
+      for (int i = 0; round && i < 2; i++)
+	make (&y[i], sf_yield, NULL);
+      wf_calls = 0;
+      for (int i = 0; i < n; i++)
+	{
+	  struct timespec ts;
+	  if (pthread_create (&t, &det, (void *(*) (void *)) fr_udf_insn,
+			      NULL) != 0)
+	    {
+	      printf ("WRONG: pthread_create failed at %d\n", i), bad++;
+	      break;
+	    }
+	  clock_gettime (CLOCK_REALTIME, &ts);
+	  ts.tv_sec++;
+	  while (sem_timedwait (&sf_sem, &ts) != 0)
+	    if (errno != EINTR)
+	      {
+		lost++;
+		break;
+	      }
+	}
+      sf_stop = 1;
+      for (int i = 0; round && i < 2; i++)
+	pthread_join (y[i], NULL);
+      printf ("startfault: %s: %d threads faulted as they started, %d never"
+	      " reported\n", round ? "workers busy" : "workers idle", n, lost);
+      if (lost)
+	bad++;
+    }
+  signal (SIGILL, SIG_DFL);
+  printf ("%s\n", bad ? "FAIL" : "PASS");
+  return bad;
+}
+
 static int
 workerfault_mode (void)
 {
@@ -6941,6 +7027,8 @@ main (int argc, char **argv)
     return faultnest_mode (0);
   if (strcmp (mode, "faultnestmax") == 0)
     return faultnest_mode (1);
+  if (strcmp (mode, "startfault") == 0)
+    return startfault_mode (argc > 2 ? atoi (argv[2]) : 300);
   if (strcmp (mode, "workerfault") == 0)
     return workerfault_mode ();
   if (strcmp (mode, "statvfs") == 0)

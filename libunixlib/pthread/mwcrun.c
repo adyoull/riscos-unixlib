@@ -2239,11 +2239,22 @@ handle_faults (void)
   unsigned int sig_pc = 0, sig_far = 0;
   char buf[160];
 
-  fault_word = 0;
+  /* 2026 (P182, from riscos-ffmpeg): the word may be here before the rest.
+     MWC writes it first, and only then makes the thread's state 5; and a
+     thread that faults as it starts may do so before __ul_mwc_start_thread
+     has stored its handle.  Such a fault was forgotten: nothing was said,
+     and a program that waited for the thread stopped the desktop.  EARLY:
+     put the word back, and look again.  */
+  const int word = __atomic_exchange_n (&fault_word, 0, __ATOMIC_SEQ_CST);
+  int early = 0, met = 0;
   __pthread_disable_ints ();
   for (pthread_t t = aux_list; t; t = t->mwc_next)
     {
-      int state, kind, fsr, far, pc;
+      int state = 0, kind, fsr, far, pc;
+      if (t->mwc_handle == 0)
+	early = 1;		/* perhaps this one: unless WORD is met */
+      if (t->mwc_handle != 0 && t->mwc_handle == word)
+	met = 1;
       if (t->mwc_handle == 0 || t->mwc_exited == 2)
 	continue;
       if (__atomic_load_n (&t->mwc_fault_rec, __ATOMIC_ACQUIRE))
@@ -2254,9 +2265,14 @@ handle_faults (void)
 	  far = t->mwc_fault_far, pc = t->mwc_fault_pc;
 	}
       else if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0) | _OUTR(2,5),
-		      t->mwc_handle, &state, &kind, &fsr, &far, &pc) != NULL
-	       || state != 5)
+		      t->mwc_handle, &state, &kind, &fsr, &far, &pc) != NULL)
 	continue;
+      else if (state != 5)
+	{
+	  if (t->mwc_handle == word && !MWC_ENDED (state))
+	    met = 2;		/* it will be 5 soon */
+	  continue;
+	}
       t->mwc_exited = 2;	/* reported once */
       if (t->joined != NULL && !t->joined->mwc_aux)
 	__pthread_wake (t->joined);	/* (P19: a blocked core-0 joiner) */
@@ -2267,6 +2283,10 @@ handle_faults (void)
 		" (address &%08X, FSR &%X)\r\n",
 		(void *) t, t->name, fault_name (kind), pc, far, fsr);
       __os_print (buf);
+      /* (P182) FSR's status 10110: an asynchronous external abort.  */
+      if (kind == 4 && (fsr & 0x40F) == 0x406)
+	__os_print ("(from an earlier access, perhaps another program's:"
+		    " not that instruction)\r\n");
       trace ("fault: pc, address", pc, far);
       trace ("fault: kind, FSR", kind, fsr);
       trace ("fault: thread", (unsigned int) t, 0);
@@ -2277,6 +2297,12 @@ handle_faults (void)
 	}
     }
   __pthread_enable_ints ();
+  if (word != 0 && (met == 2 || (met == 0 && early)))
+    {
+      int none = 0;		/* (not over a newer one) */
+      (void) __atomic_compare_exchange_n (&fault_word, &none, word, 0,
+					  __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    }
   /* 2026 (P91, the OpenJDK port): with that thread's fault pc and
      address as the handler's arm_pc and si_addr (raise () gave core 0's
      own interrupted registers).  */

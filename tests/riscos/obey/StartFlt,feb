@@ -1,0 +1,6 @@
+| (5.0.3.18, P182) Threads on other cores that fault on their first
+| instruction: every one must be reported. Prints a line for each. PASS.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Run <UST$Dir>.mwcruntest startfault
