@@ -2645,6 +2645,17 @@ __ul_mwc_parked (void)
   return rt.parked;
 }
 
+/* MWC's worker cores; 0 if MWC isn't loaded or can't be used (P187).  */
+int
+__ul_mwc_workers (void)
+{
+  if (!__atomic_load_n (&__ul_mwc.asked, __ATOMIC_ACQUIRE))
+    __ul_mwc_detect ("MWC_Info");
+  if (!__ul_mwc.present || __ul_mwc.version < 2 || rt.failed)
+    return 0;
+  return (int) __ul_mwc.workers;
+}
+
 /* sysconf (_SC_NPROCESSORS_ONLN) with UnixLib$MWC=1 and MWC usable: the
    worker cores plus this one.  0 otherwise.  */
 int
@@ -2652,11 +2663,8 @@ __ul_mwc_processors (void)
 {
   if (!__ul_mwc_read_env () && !__ul_mwc_program_default)
     return 0;
-  if (!__atomic_load_n (&__ul_mwc.asked, __ATOMIC_ACQUIRE))
-    __ul_mwc_detect ("MWC_Info");
-  if (!__ul_mwc.present || __ul_mwc.version < 2 || rt.failed)
-    return 0;
-  return (int) __ul_mwc.workers + 1;
+  int workers = __ul_mwc_workers ();
+  return workers > 0 ? workers + 1 : 0;
 }
 
 #endif

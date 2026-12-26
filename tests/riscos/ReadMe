@@ -287,7 +287,8 @@ EndEarly    (5.0.3.19, P185, from Multicore) With MWC: joins of threads
             that end by themselves without pthread_exit, or are killed.
             It hung before. Must say PASS and then end, in 15 seconds.
 GetEnv      (5.0.3.19, P186, from Strada) getenv keeps a thread's last 8
-            values of RISC OS variables. Must print PASS.
+            values of RISC OS variables; and (P187, from QEMU)
+            pthread_mwc_workers_np counts MWC's cores. Must print PASS.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport

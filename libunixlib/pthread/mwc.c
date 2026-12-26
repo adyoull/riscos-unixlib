@@ -225,6 +225,21 @@ pthread_mwc_default_np (int on)
 #endif
 }
 
+/* 2026 (P187, asked for by the QEMU port): how many other cores a thread
+   can ask for.  Only asks: nothing is set, and no thread is made.  */
+int
+pthread_mwc_workers_np (void)
+{
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  int saved = errno;
+  int n = __ul_mwc_workers ();
+  errno = saved;
+  return n;
+#else
+  return 0;
+#endif
+}
+
 int
 pthread_attr_getmwc_np (const pthread_attr_t *attr, int *on)
 {

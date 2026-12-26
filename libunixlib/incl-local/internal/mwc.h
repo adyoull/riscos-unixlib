@@ -225,6 +225,7 @@ extern unsigned int __ul_exit_munmaps, __ul_exit_munmap_bytes;
 
 /* sysconf (_SC_NPROCESSORS_ONLN) with UnixLib$MWC=1: workers + 1, or 0.  */
 extern int __ul_mwc_processors (void);
+extern int __ul_mwc_workers (void);
 
 #endif
 

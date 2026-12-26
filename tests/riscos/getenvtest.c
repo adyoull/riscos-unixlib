@@ -9,6 +9,8 @@
 #include <unistd.h>
 
 extern int pthread_attr_setmwc_np (pthread_attr_t *, int);
+extern int pthread_mwc_default_np (int);
+extern int pthread_mwc_workers_np (void);
 static volatile int failures;
 
 static void *
@@ -46,6 +48,24 @@ main (void)
       snprintf (name, sizeof name, "UnixLibTest$V%d", i);
       snprintf (value, sizeof value, "value %d", i * 1111);
       _swix (OS_SetVarVal, _INR(0,4), name, value, strlen (value), 0, 4);
+    }
+  /* (P187, asked for by QEMU) The workers can be counted without asking
+     for them: sysconf's answer stays as it was, until the default is
+     set.  UnixLib$MWC and UnixLib$Processors change it: not set here.  */
+  if (getenv ("UnixLib$MWC") == NULL && getenv ("UnixLib$Processors") == NULL)
+    {
+      long s0 = sysconf (_SC_NPROCESSORS_ONLN);
+      int w = pthread_mwc_workers_np ();
+      long s1 = sysconf (_SC_NPROCESSORS_ONLN);
+      pthread_mwc_default_np (1);
+      long s2 = sysconf (_SC_NPROCESSORS_ONLN);
+      pthread_mwc_default_np (0);
+      unsigned int present = _swix (OS_SWINumberFromString, _IN(1),
+				    "MWC_Info") == NULL;
+      int ok = s0 == 1 && s1 == 1 && s2 == w + 1 && (w > 0) == present;
+      printf ("getenvtest: %d worker cores; sysconf says %ld, %ld, and %ld"
+	      " with the default set: %s\n", w, s0, s1, s2, ok ? "ok" : "WRONG");
+      failures += !ok;
     }
   reads (NULL);
   printf ("getenvtest: before threads: %d wrong\n", failures);

@@ -442,10 +442,16 @@ extern int pthread_getattr_np (pthread_t thread_id,
    - the system variable UnixLib$MWC set to 1 does the same for every
      program started while it's set (read once, at the first
      pthread_create or sysconf (_SC_NPROCESSORS_ONLN)).
-   All are ignored when MWC (0.02 or later) isn't loaded.  */
+   All are ignored when MWC (0.02 or later) isn't loaded.
+   sysconf (_SC_NPROCESSORS_ONLN) counts MWC's worker cores only after one
+   of those two requests: a program that uses only the attribute is told 1
+   (or UnixLib$Processors), and can call pthread_mwc_workers_np.  */
 extern int pthread_attr_setmwc_np (pthread_attr_t *attr, int on);
 extern int pthread_attr_getmwc_np (const pthread_attr_t *attr, int *on);
 extern int pthread_mwc_default_np (int on);
+/* (5.0.3.19) The worker cores a thread can ask for with
+   pthread_attr_setmwc_np, 3 on a Pi 4; 0 without MWC.  Changes nothing.  */
+extern int pthread_mwc_workers_np (void);
 
 #endif /* __USE_GNU */
 
