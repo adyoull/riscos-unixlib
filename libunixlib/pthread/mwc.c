@@ -114,7 +114,19 @@ __ul_commit_stack (void *handle)
    touch, and running out of memory is an error, so pthread_create can
    give EAGAIN), and the lowest page is made PROT_NONE as the guard (a
    stack overflow faults there, as with an ordinary stack).  The block's
-   contents are left as they come: a stack needs no zeroing.  */
+   contents are left as they come: a stack needs no zeroing.
+
+   2026: from UnixLib's own mmap area (sys/mman-pmp.c) first, which goes
+   when the program exits.  ARMEABISupport's areas can't be removed once
+   made, and it makes a new one when the last thread's stack has gone, so
+   each time a program ran a set of threads on other cores and joined them,
+   an empty 100 MB "mmap#0" area was left behind; after about 20 there
+   wasn't the address space for another, until a restart.
+   ARMEABISupport still makes the stack if ours can't.  */
+extern void *__pmp_mmap_nozero (size_t len);
+extern int __pmp_munmap (void *addr, size_t len, int *result);
+extern int __pmp_mprotect (void *addr, size_t len, int prot, int *result);
+
 int
 __ul_mwc_new_stack (pthread_t thread)
 {
@@ -122,7 +134,20 @@ __ul_mwc_new_stack (pthread_t thread)
   if (thread->stack_size > (size_t) -1 - 0x2000)
     return 0;
   size_t len = ((thread->stack_size + 0xFFF) & ~(size_t) 0xFFF) + 0x1000;
-  void *p = NULL;
+  void *p = __pmp_mmap_nozero (len);
+  if (p != (void *) -1 && p != (void *) -2)
+    {
+      int r;
+      if (__pmp_mprotect (p, 0x1000, PROT_NONE, &r) && r == 0)
+	{
+	  thread->mmap_stack = p;
+	  thread->mmap_len = len;
+	  thread->own_stack = 2;	/* (reported as before: np.c) */
+	  return 1;
+	}
+      (void) __pmp_munmap (p, len, &r);
+    }
+  p = NULL;
 
   /* ARMEABISupport 1.08 leaves a phantom block in its allocator when MAP
      fails for want of memory, and that dynamic area can then never be

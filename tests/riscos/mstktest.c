@@ -36,6 +36,8 @@ extern struct __ul_mwc __ul_mwc;
 extern int __ul_mwc_detect (const char *info_name);
 extern int __ul_commit_stack (void *handle);
 
+extern int __pmp_mmap_holds (const void *addr, size_t len);
+
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c) && fails++ < 10) { printf ("WRONG: " __VA_ARGS__); putchar ('\n'); } } while (0)
 
@@ -144,12 +146,20 @@ main (void)
       volatile unsigned char sink = *(volatile unsigned char *) lo;
       (void) sink;
       CHECK (1, "the lowest usable stack page reads");
-      /* As ARMEABISupport records them: the stack read/write, the guard
-	 page no access.  */
-      int p_lo = page_prot (lo), p_guard = page_prot (lo - 4096);
-      printf ("protection as ARMEABISupport reports it: stack page %d, guard page %d\n", p_lo, p_guard);
-      CHECK ((p_lo & (PROT_READ | PROT_WRITE)) == (PROT_READ | PROT_WRITE) && p_guard == PROT_NONE,
-	     "stack read/write, guard page PROT_NONE (%d, %d)", p_lo, p_guard);
+      /* In UnixLib's own mmap area, guard page and all (the guard itself
+	 is tested by mwcruntest fault).  From ARMEABISupport, if ours
+	 couldn't: as it records them, the stack read/write, the guard page
+	 no access.  */
+      if (__pmp_mmap_holds (lo - 4096, 8192))
+	CHECK (page_prot (lo) == -1 && page_prot (lo - 4096) == -1,
+	       "the stack is in UnixLib's own area, not ARMEABISupport's");
+      else
+	{
+	  int p_lo = page_prot (lo), p_guard = page_prot (lo - 4096);
+	  printf ("protection as ARMEABISupport reports it: stack page %d, guard page %d\n", p_lo, p_guard);
+	  CHECK ((p_lo & (PROT_READ | PROT_WRITE)) == (PROT_READ | PROT_WRITE) && p_guard == PROT_NONE,
+		 "stack read/write, guard page PROT_NONE (%d, %d)", p_lo, p_guard);
+	}
       release = 1;
       CHECK (pthread_join (t, &r) == 0 && r == (void *) 3, "the thread ran on and joined");
       /* Its stack is given back once it has been joined (P17: it ran on
