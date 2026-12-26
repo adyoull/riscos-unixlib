@@ -283,6 +283,11 @@ StartFlt    (5.0.3.18, P182, from riscos-ffmpeg) With MWC: threads that
 CBGuard     (5.0.3.19, P183, from Strada) A callback that comes while the
             program isn't mapped in must be turned away (played by the
             test: nothing is really unmapped). 4 seconds; PASS.
+EndEarly    (5.0.3.19, P185, from Multicore) With MWC: joins of threads
+            that end by themselves without pthread_exit, or are killed.
+            It hung before. Must say PASS and then end, in 15 seconds.
+GetEnv      (5.0.3.19, P186, from Strada) getenv keeps a thread's last 8
+            values of RISC OS variables. Must print PASS.
 TouchRead   (5.0.3.13) Information only: for 40 fresh stack pages each,
             whether the LDRB, LDR or NEON load that first touches the
             page gets what a second read then finds. With ARMEABISupport
