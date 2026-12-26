@@ -252,8 +252,38 @@ __getenv_from_env (const char *name)
    thread making the key, which needs the lock, never finished (review
    of GTK's report, 20 Dec).  The hold is taken again here (it nests), so
    two threads can't both make it.  0 not yet, 1 made, -1 failed.  */
+/* 2026 (P186, asked for by Strada): the last GETENV_KEEP values stay valid,
+   not only the last one.  C allows the next call to change what the last
+   one gave, but ported programs read two variables and then use the
+   first: that was freed memory.  A variable that isn't set takes no
+   place.  */
+#define GETENV_KEEP 8
+struct getenv_ring
+{
+  unsigned int next;		/* the oldest: the next to go */
+  char *value[GETENV_KEEP];
+};
+
 static pthread_key_t getenv_key;
 static int getenv_key_ok;
+
+static void
+getenv_ring_free (void *ring)
+{
+  struct getenv_ring *r = ring;
+  for (int i = 0; i < GETENV_KEEP; i++)
+    free (r->value[i]);
+  free (r);
+}
+
+static void
+getenv_ring_add (struct getenv_ring *r, char *val)
+{
+  char *old = r->value[r->next];
+  r->value[r->next] = val;
+  r->next = (r->next + 1) % GETENV_KEEP;
+  free (old);
+}
 
 static void
 getenv_key_make (void)
@@ -264,7 +294,7 @@ getenv_key_make (void)
   if (getenv_key_ok == 0)
     {
       pthread_key_t k;
-      int ok = pthread_key_create (&k, free) == 0;
+      int ok = pthread_key_create (&k, getenv_ring_free) == 0;
       /* (review) If making it called getenv again (malloc's logging),
 	 that call made one: keep it, give this one back.  */
       if (getenv_key_ok != 0)
@@ -287,23 +317,40 @@ getenv (const char *name)
 {
   if (strchr (name, '$'))
     {
-      static char *buf = NULL;
+      /* (Kept as it is once threads exist: another may be using them.)  */
+      static struct getenv_ring before_threads;
       char *val = __getenv_from_os (name, NULL, 0, NULL);
 
+      if (val == NULL)
+	return NULL;
       if (!__ul_global.pthread_system_running)
 	{
-	  free (buf);
-	  buf = val;
+	  getenv_ring_add (&before_threads, val);
 	  return val;
 	}
       getenv_key_make ();
       if (getenv_key_ok > 0)
 	{
-	  char *old = pthread_getspecific (getenv_key);
-	  if (pthread_setspecific (getenv_key, val) == 0)
-	    free (old);
+	  struct getenv_ring *r = pthread_getspecific (getenv_key);
+	  if (r == NULL)
+	    {
+	      struct getenv_ring *made = calloc (1, sizeof (*made));
+	      /* (calloc's logging may have called getenv: then there is one.)  */
+	      r = pthread_getspecific (getenv_key);
+	      if (r != NULL)
+		free (made);
+	      else if (made != NULL)
+		{
+		  if (pthread_setspecific (getenv_key, made) == 0)
+		    r = made;
+		  else
+		    free (made);
+		}
+	    }
+	  if (r != NULL)
+	    getenv_ring_add (r, val);
 	}
-      /* (Without a key the value is never freed: a small leak, not a
+      /* (Without a key or a ring the value is never freed: a small leak, not a
 	 buffer another thread may still be reading.)  */
       return val;
     }

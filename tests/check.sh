@@ -50,6 +50,8 @@ echo "== host tests: semaphores (sem_wait blocks, sem_timedwait)"
 tests/host/sem/run.sh
 echo "== host tests: key destructors at thread exit (P135)"
 tests/host/keydest/run.sh
+echo "== host tests: getenv keeps a thread's last 8 values"
+tests/host/getenv/run.sh
 echo "== host tests: mutexes without the big lock (P74), on real threads"
 tests/host/mutex/run.sh
 

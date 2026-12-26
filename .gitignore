@@ -19,3 +19,4 @@ tests/host/strto/out/
 tests/host/search/out/
 /tests/host/malloc/out/
 tests/host/cvt/out/
+/tests/host/getenv/out/
