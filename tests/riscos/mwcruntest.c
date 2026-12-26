@@ -115,6 +115,10 @@
                and si_code (the threads end; moving arm_pc does nothing).
      cbguard   (P183) a callback that comes while the program isn't mapped in
                is turned away, and nothing else changes.
+     endearly  (P185) joins, here and on another core, of threads that end
+               without pthread_exit: a bare OS_Exit, MWC_Kill.  The last,
+               detached, must not keep the program from ending after the
+               main thread's pthread_exit.
      startfault (P182) threads that fault on their first instruction on
                another core: core 0 must report every one.
      workerresume (P92) with MWC level 14 and UnixLib$MWCFaults 1 (opt-in):
@@ -5922,6 +5926,145 @@ sf_yield (void *arg)
   return NULL;
 }
 
+/* endearly (P185, from Multicore).  A core-0 thread watches: 5.0.3.18
+   hung, and the desktop with it.  */
+static volatile int ee_started, ee_done, ee_step;
+static volatile unsigned int ee_last;
+
+static void *
+ee_watch (void *arg)
+{
+  (void) arg;
+  for (;;)
+    {
+      unsigned int t;
+      _swix (OS_ReadMonotonicTime, _OUT(0), &t);
+      if (ee_done)
+	return NULL;
+      /* (Signed: ee_last may have moved on since T was read.)  */
+      if ((int) (t - ee_last) > 300)
+	{
+	  char m[80];
+	  write (1, m, snprintf (m, sizeof m, "WRONG: stuck for 3 s at step"
+				 " %d\nFAIL\n", ee_step));
+	  _exit (1);
+	}
+      sched_yield ();
+    }
+}
+
+/* ARG microseconds, then a bare OS_Exit (0: spin, to be killed).  */
+static void *
+ee_end (void *arg)
+{
+  struct timespec a, b;
+  ee_started = 1;
+  clock_gettime (CLOCK_MONOTONIC, &a);
+  do
+    clock_gettime (CLOCK_MONOTONIC, &b);
+  while (arg == NULL || (b.tv_sec - a.tv_sec) * 1000000L
+	 + (b.tv_nsec - a.tv_nsec) / 1000 < (long) arg);
+  register int r0 __asm__ ("r0") = 0;
+  register int r1 __asm__ ("r1") = 0;
+  register int r2 __asm__ ("r2") = 0;
+  __asm__ volatile ("svc 0x11" : : "r" (r0), "r" (r1), "r" (r2) : "memory");
+  return (void *) 99;
+}
+
+static void *
+ee_joiner (void *arg)
+{
+  void *r = (void *) 99;
+  int e = pthread_join (*(pthread_t *) arg, &r);
+  return e ? (void *) 98 : r;
+}
+
+static void
+ee_kill_all (void)
+{
+  int num = 0;
+  _swix (0x39 /* OS_SWINumberFromString */, _IN(1) | _OUT(0), "MWC_Kill",
+	 &num);
+  _swix (num, _IN(0), 0);
+}
+
+static void *
+ee_killer (void *arg)
+{
+  (void) arg;
+  while (!ee_started)
+    sched_yield ();
+  usleep (20000);
+  ee_kill_all ();
+  return NULL;
+}
+
+static int
+endearly_mode (void)
+{
+  int bad = 0;
+  if (!mwc)
+    {
+      printf ("endearly: needs MWC\nPASS\n");
+      return 0;
+    }
+  pthread_attr_t c0;
+  pthread_attr_init (&c0);
+  pthread_attr_setmwc_np (&c0, 0);
+  pthread_t w, t, j, k;
+  void *r;
+  _swix (OS_ReadMonotonicTime, _OUT(0), &ee_last);
+  pthread_create (&w, &c0, ee_watch, NULL);
+  static const long us[] = { 1, 5, 20, 5000 };
+  for (int where = 0; where < 2; where++)
+    for (int i = 0; i < 400; i++)
+      {
+	ee_step = where * 1000 + i;
+	_swix (OS_ReadMonotonicTime, _OUT(0), &ee_last);
+	make (&t, ee_end, (void *) us[i & 3]);
+	r = (void *) 97;
+	if (where == 0)
+	  pthread_join (t, &r);
+	else
+	  {
+	    make (&j, ee_joiner, &t);
+	    pthread_join (j, &r);
+	  }
+	if (r != NULL && bad++ < 5)
+	  printf ("WRONG: joined from %s: result %p\n",
+		  where ? "another core" : "here", r);
+      }
+  printf ("endearly: 800 threads that ended by themselves joined\n");
+  for (int i = 0; i < 50; i++)
+    {
+      ee_step = 2000 + i;
+      _swix (OS_ReadMonotonicTime, _OUT(0), &ee_last);
+      ee_started = 0;
+      make (&t, ee_end, NULL);
+      pthread_create (&k, &c0, ee_killer, NULL);
+      r = (void *) 97;
+      pthread_join (t, &r);
+      pthread_join (k, NULL);
+      if (r != PTHREAD_CANCELED && bad++ < 5)
+	printf ("WRONG: killed: result %p\n", r);
+    }
+  printf ("endearly: 50 killed ones joined\n");
+  /* The end: the main thread goes first, a detached one ends itself.  */
+  ee_step = 3000;
+  _swix (OS_ReadMonotonicTime, _OUT(0), &ee_last);
+  pthread_attr_t det = aux_attr;
+  pthread_attr_setdetachstate (&det, PTHREAD_CREATE_DETACHED);
+  pthread_create (&t, &det, ee_end, (void *) 20000L);
+  printf ("%s if this program now ends\n", bad ? "FAIL" : "PASS");
+  fflush (stdout);
+  if (bad)
+    _exit (1);
+  /* (The watch ends only if it is stuck: detached and cancelled last.)  */
+  ee_done = 1;
+  pthread_join (w, NULL);
+  pthread_exit (NULL);
+}
+
 static int
 startfault_mode (int n)
 {
@@ -7129,6 +7272,8 @@ main (int argc, char **argv)
     return faultnest_mode (1);
   if (strcmp (mode, "cbguard") == 0)
     return cbguard_mode ();
+  if (strcmp (mode, "endearly") == 0)
+    return endearly_mode ();
   if (strcmp (mode, "startfault") == 0)
     return startfault_mode (argc > 2 ? atoi (argv[2]) : 300);
   if (strcmp (mode, "workerfault") == 0)
