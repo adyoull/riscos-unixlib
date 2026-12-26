@@ -15,7 +15,7 @@ changes, so every port links against the same library.
 
 AI (Anthropic's Claude) has been used as a coding assistant on this fork.
 
-**Version: UnixLib 5.0.3.19 (pre-release 5.0.3.19-rc2).** Base: UnixLib 5.0, `gcc4/recipe/files/gcc/libunixlib`
+**Version: UnixLib 5.0.3.19.** Base: UnixLib 5.0, `gcc4/recipe/files/gcc/libunixlib`
 from [jhamby/riscos-gccsdk](https://github.com/jhamby/riscos-gccsdk) at
 `64c6f81` (2023-08-11). The first commit is that copy, unchanged; every change
 after it is a separate commit.
@@ -150,7 +150,8 @@ module for RISC OS users (see its ReadMe).
   makes (rc9), or set `UnixLib$MWC` to 1 for every program started while
   it's set. With MWC 0.06 or later, the program's own core sleeps while
   its threads wait for these (rc10), and timed waits are accurate to
-  about a millisecond or better once such a thread exists (rc11). `pthread_attr_setmwc_np (&attr, 0)` keeps a thread on the
+  about a millisecond or better once such a thread exists (rc11). `pthread_mwc_workers_np ()` says how
+  many other cores there are (5.0.3.19). `pthread_attr_setmwc_np (&attr, 0)` keeps a thread on the
   program's own core whatever else asked (rc9): useful for threads that
   call many SWIs (sockets, sound). Give the program a fixed
   WimpSlot and reserve its heap up front, so its memory rarely changes

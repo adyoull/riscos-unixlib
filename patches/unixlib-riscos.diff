@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..835b584 100644
+index e887b17..ff873f7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -151,10 +151,12 @@ fenv_src = \
@@ -313,7 +313,7 @@ index e887b17..835b584 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 23:3:18 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 24:0:19 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
@@ -1637,10 +1637,10 @@ index 0000000..f9d077a
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..0739b75
+index 0000000..496d8a0
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,232 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
@@ -1868,6 +1868,7 @@ index 0000000..0739b75
 +
 +/* sysconf (_SC_NPROCESSORS_ONLN) with UnixLib$MWC=1: workers + 1, or 0.  */
 +extern int __ul_mwc_processors (void);
++extern int __ul_mwc_workers (void);
 +
 +#endif
 +
@@ -3857,7 +3858,7 @@ index 08110ea..acf665e 100644
  __END_DECLS
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/include/pthread.h b/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
-index 6879876..6eb8b03 100644
+index 6879876..2606758 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/include/pthread.h
 @@ -24,99 +24,14 @@
@@ -4008,7 +4009,7 @@ index 6879876..6eb8b03 100644
  /* Condition variables */
  
  /* Static default initialiser for a pthread_cond_t */
-@@ -490,6 +433,20 @@ extern int pthread_getname_np (pthread_t thread_id,
+@@ -490,6 +433,26 @@ extern int pthread_getname_np (pthread_t thread_id,
  extern int pthread_getattr_np (pthread_t thread_id,
  			       pthread_attr_t *attr);
  
@@ -4021,15 +4022,21 @@ index 6879876..6eb8b03 100644
 +   - the system variable UnixLib$MWC set to 1 does the same for every
 +     program started while it's set (read once, at the first
 +     pthread_create or sysconf (_SC_NPROCESSORS_ONLN)).
-+   All are ignored when MWC (0.02 or later) isn't loaded.  */
++   All are ignored when MWC (0.02 or later) isn't loaded.
++   sysconf (_SC_NPROCESSORS_ONLN) counts MWC's worker cores only after one
++   of those two requests: a program that uses only the attribute is told 1
++   (or UnixLib$Processors), and can call pthread_mwc_workers_np.  */
 +extern int pthread_attr_setmwc_np (pthread_attr_t *attr, int on);
 +extern int pthread_attr_getmwc_np (const pthread_attr_t *attr, int *on);
 +extern int pthread_mwc_default_np (int on);
++/* (5.0.3.19) The worker cores a thread can ask for with
++   pthread_attr_setmwc_np, 3 on a Pi 4; 0 without MWC.  Changes nothing.  */
++extern int pthread_mwc_workers_np (void);
 +
  #endif /* __USE_GNU */
  
  /*
-@@ -509,6 +466,11 @@ int
+@@ -509,6 +472,11 @@ int
  pthread_resume_thread(pthread_t thread);
  
  /* Return the registers for the given thread.  */
@@ -10066,10 +10073,10 @@ index b83909d..4132a3a 100644
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
 new file mode 100644
-index 0000000..78db798
+index 0000000..8ea50a7
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,254 @@
 +/* 2026 (P14): asking for threads on other cores (MWC).
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -10297,6 +10304,21 @@ index 0000000..78db798
 +#endif
 +}
 +
++/* 2026 (P187, asked for by the QEMU port): how many other cores a thread
++   can ask for.  Only asks: nothing is set, and no thread is made.  */
++int
++pthread_mwc_workers_np (void)
++{
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  int saved = errno;
++  int n = __ul_mwc_workers ();
++  errno = saved;
++  return n;
++#else
++  return 0;
++#endif
++}
++
 +int
 +pthread_attr_getmwc_np (const pthread_attr_t *attr, int *on)
 +{
@@ -10311,10 +10333,10 @@ index 0000000..78db798
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..b80db81
+index 0000000..681792e
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2846 @@
+@@ -0,0 +1,2906 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -12229,6 +12251,54 @@ index 0000000..b80db81
 +		   &state) != NULL;
 +}
 +
++/* 2026 (P185, from Multicore): aux thread T has ended (killed, or gone,
++   if KILLED) without going through pthread_exit: a bare OS_Exit, which
++   MWC makes the end of the thread, or MWC_Kill.  Do what pthread_exit
++   would have: count it out, and wake a core-0 thread joining it, which
++   waited for ever and stopped the desktop.  With the hold taken; not for
++   a fault (handle_faults).  */
++static void
++aux_ended_early (pthread_t t, int killed)
++{
++  if (t->mwc_exited)
++    return;
++  t->mwc_exited = 1;
++  t->ret = killed ? PTHREAD_CANCELED : NULL;
++  if (t->detachstate == PTHREAD_CREATE_DETACHED)
++    t->mwc_zombie = 1;
++  if (__ul_global.pthread_num_running_threads > 0)
++    __ul_global.pthread_num_running_threads--;
++  if (t->joined != NULL && !t->joined->mwc_aux
++      && t->joined->state == STATE_JOIN)
++    __pthread_wake (t->joined);
++}
++
++/* On core 0, from the idle thread: look for such threads, but only while
++   something here waits for one (a join, or the main thread after its
++   pthread_exit).  MWC is asked, rather than its state word read: the word
++   is gone after Wimp_CloseDown.  */
++static void
++find_ended_early (void)
++{
++  __pthread_disable_ints ();
++  for (pthread_t t = aux_list; t; t = t->mwc_next)
++    {
++      int state = 0;
++      if (t->mwc_exited || t->mwc_handle == 0
++	  || !(rt.main_waits
++	       || (t->joined != NULL && !t->joined->mwc_aux
++		   && t->joined->state == STATE_JOIN))
++	  || __atomic_load_n (&t->mwc_fault_rec, __ATOMIC_ACQUIRE))
++	continue;
++      if (_swix (MWC_SWI (MWC_ThreadInfo), _IN(0) | _OUT(0), t->mwc_handle,
++		 &state) != NULL)
++	aux_ended_early (t, 1);
++      else if (state == 3 || state == 4)
++	aux_ended_early (t, state == 4);
++    }
++  __pthread_enable_ints ();
++}
++
 +/* pthread_join for an aux thread TOJOIN, already checked and marked as
 +   joined by the caller.  */
 +int
@@ -12309,6 +12379,9 @@ index 0000000..b80db81
 +	handle_faults ();
 +      return 0;
 +    }
++  __pthread_disable_ints ();
++  aux_ended_early (tojoin, v == 4);	/* (P185) */
++  __pthread_enable_ints ();
 +  aux_free (tojoin);
 +  return 0;
 +}
@@ -12641,6 +12714,7 @@ index 0000000..b80db81
 +	if (s & (1u << sig))
 +	  raise (sig);
 +    }
++  find_ended_early ();		/* (P185) */
 +  __atomic_thread_fence (__ATOMIC_ACQUIRE);
 +  if (rt.exit_req)
 +    trace ("exit: asked for by an aux thread", rt.exit_req, rt.exit_status);
@@ -12910,6 +12984,17 @@ index 0000000..b80db81
 +  return rt.parked;
 +}
 +
++/* MWC's worker cores; 0 if MWC isn't loaded or can't be used (P187).  */
++int
++__ul_mwc_workers (void)
++{
++  if (!__atomic_load_n (&__ul_mwc.asked, __ATOMIC_ACQUIRE))
++    __ul_mwc_detect ("MWC_Info");
++  if (!__ul_mwc.present || __ul_mwc.version < 2 || rt.failed)
++    return 0;
++  return (int) __ul_mwc.workers;
++}
++
 +/* sysconf (_SC_NPROCESSORS_ONLN) with UnixLib$MWC=1 and MWC usable: the
 +   worker cores plus this one.  0 otherwise.  */
 +int
@@ -12917,11 +13002,8 @@ index 0000000..b80db81
 +{
 +  if (!__ul_mwc_read_env () && !__ul_mwc_program_default)
 +    return 0;
-+  if (!__atomic_load_n (&__ul_mwc.asked, __ATOMIC_ACQUIRE))
-+    __ul_mwc_detect ("MWC_Info");
-+  if (!__ul_mwc.present || __ul_mwc.version < 2 || rt.failed)
-+    return 0;
-+  return (int) __ul_mwc.workers + 1;
++  int workers = __ul_mwc_workers ();
++  return workers > 0 ? workers + 1 : 0;
 +}
 +
 +#endif
@@ -32744,7 +32826,7 @@ index 950254e..f708375 100644
  
    struct __unixlib_fd *file_desc = getfd (fd);
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c b/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c
-index 3da22d3..fe6c7ea 100644
+index 3da22d3..5890b94 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c
 @@ -46,6 +46,45 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
@@ -32793,7 +32875,7 @@ index 3da22d3..fe6c7ea 100644
    if (buf == NULL)
      {
        /* Find size of buffer required.  */
-@@ -193,17 +232,80 @@ __getenv_from_env (const char *name)
+@@ -193,17 +232,127 @@ __getenv_from_env (const char *name)
     name doesn't contain a $ then we look the value up in the program's
     private environment.
     Return found value or NULL.  */
@@ -32817,8 +32899,38 @@ index 3da22d3..fe6c7ea 100644
 +   thread making the key, which needs the lock, never finished (review
 +   of GTK's report, 20 Dec).  The hold is taken again here (it nests), so
 +   two threads can't both make it.  0 not yet, 1 made, -1 failed.  */
++/* 2026 (P186, asked for by Strada): the last GETENV_KEEP values stay valid,
++   not only the last one.  C allows the next call to change what the last
++   one gave, but ported programs read two variables and then use the
++   first: that was freed memory.  A variable that isn't set takes no
++   place.  */
++#define GETENV_KEEP 8
++struct getenv_ring
++{
++  unsigned int next;		/* the oldest: the next to go */
++  char *value[GETENV_KEEP];
++};
++
 +static pthread_key_t getenv_key;
 +static int getenv_key_ok;
++
++static void
++getenv_ring_free (void *ring)
++{
++  struct getenv_ring *r = ring;
++  for (int i = 0; i < GETENV_KEEP; i++)
++    free (r->value[i]);
++  free (r);
++}
++
++static void
++getenv_ring_add (struct getenv_ring *r, char *val)
++{
++  char *old = r->value[r->next];
++  r->value[r->next] = val;
++  r->next = (r->next + 1) % GETENV_KEEP;
++  free (old);
++}
 +
 +static void
 +getenv_key_make (void)
@@ -32829,7 +32941,7 @@ index 3da22d3..fe6c7ea 100644
 +  if (getenv_key_ok == 0)
 +    {
 +      pthread_key_t k;
-+      int ok = pthread_key_create (&k, free) == 0;
++      int ok = pthread_key_create (&k, getenv_ring_free) == 0;
 +      /* (review) If making it called getenv again (malloc's logging),
 +	 that call made one: keep it, give this one back.  */
 +      if (getenv_key_ok != 0)
@@ -32852,27 +32964,45 @@ index 3da22d3..fe6c7ea 100644
  {
    if (strchr (name, '$'))
      {
-       static char *buf = NULL;
-+      char *val = __getenv_from_os (name, NULL, 0, NULL);
- 
+-      static char *buf = NULL;
+-
 -      free (buf);
 -      buf = __getenv_from_os (name, NULL, 0, NULL);
--
++      /* (Kept as it is once threads exist: another may be using them.)  */
++      static struct getenv_ring before_threads;
++      char *val = __getenv_from_os (name, NULL, 0, NULL);
+ 
 -      return buf;
++      if (val == NULL)
++	return NULL;
 +      if (!__ul_global.pthread_system_running)
 +	{
-+	  free (buf);
-+	  buf = val;
++	  getenv_ring_add (&before_threads, val);
 +	  return val;
 +	}
 +      getenv_key_make ();
 +      if (getenv_key_ok > 0)
 +	{
-+	  char *old = pthread_getspecific (getenv_key);
-+	  if (pthread_setspecific (getenv_key, val) == 0)
-+	    free (old);
++	  struct getenv_ring *r = pthread_getspecific (getenv_key);
++	  if (r == NULL)
++	    {
++	      struct getenv_ring *made = calloc (1, sizeof (*made));
++	      /* (calloc's logging may have called getenv: then there is one.)  */
++	      r = pthread_getspecific (getenv_key);
++	      if (r != NULL)
++		free (made);
++	      else if (made != NULL)
++		{
++		  if (pthread_setspecific (getenv_key, made) == 0)
++		    r = made;
++		  else
++		    free (made);
++		}
++	    }
++	  if (r != NULL)
++	    getenv_ring_add (r, val);
 +	}
-+      /* (Without a key the value is never freed: a small leak, not a
++      /* (Without a key or a ring the value is never freed: a small leak, not a
 +	 buffer another thread may still be reading.)  */
 +      return val;
      }

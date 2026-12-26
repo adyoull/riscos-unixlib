@@ -4317,6 +4317,11 @@ New test: `mwcruntest endearly` (`EndEarly`).
 
 New tests: `tests/host/getenv` (AddressSanitizer: the old code used freed memory) and `getenvtest` (`GetEnv`).
 
+### P187. `pthread_mwc_workers_np` (`pthread/mwc.c`, `pthread/mwcrun.c`, `<pthread.h>`) - commit `70178ac`
+**Asked for by the QEMU port** (26 Dec 2026). `sysconf (_SC_NPROCESSORS_ONLN)` counts MWC's worker cores only if every new thread asks for one (`UnixLib$MWC` or `pthread_mwc_default_np (1)`): a program that starts "processors - 1" threads without asking would put them all on core 0. So a program that asks thread by thread, with `pthread_attr_setmwc_np`, was told 1 and couldn't find out more. QEMU thought it was on one core, and so did Folio.
+
+**Change.** `int pthread_mwc_workers_np (void)` gives the number of worker cores, 0 without MWC, and changes nothing. `sysconf` is as it was, and `<pthread.h>` now says so. New public symbol: libtool `-version-info` 24:0:19 (still `libunixlib.so.5`). Test: `getenvtest`.
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.

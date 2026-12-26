@@ -5,6 +5,27 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.19 (2026-12-26, tag v5.0.3.19)
+
+5.0.3.19-rc2 with three more changes (P185, P186, P187). libtool `-version-info` 24:0:19 (one new function; the shared library is still `libunixlib.so.5`).
+
+**Fixed since 5.0.3.18:**
+- **A program could lose all its memory as it joined the desktop, and the desktop died with it** (P184). It took a memory fault, repaired by the program, before `Wimp_Initialise`, in a program whose code is outside its slot. Found by Strada; the cause was found by Multicore. In every version so far.
+- **A callback that came while the program wasn't mapped in stopped the desktop** (P183). Found by Strada. In every version so far.
+- **`pthread_join` could wait for ever** (P185) for a thread on another core that ended without `pthread_exit` (a bare `OS_Exit`, or `MWC_Kill`), and the desktop stopped. Found by Multicore. In every version that uses MWC.
+
+**New:**
+- **`getenv` keeps each thread's last 8 values** of RISC OS variables (P186); before, the next call freed the last one. Asked for by Strada.
+- **`pthread_mwc_workers_np ()`** says how many other cores a thread can ask for, 0 without MWC (P187). `sysconf` counts them only for programs that ask for them all. Asked for by QEMU.
+- **New tests:** `CBGuard`, `EndEarly`, `GetEnv`, `starttest`.
+
+**Tested** on the Pi 4 and the ARMX6 with MWC 1.24 test 1:
+- **With P185 and P186:** the regression sets RA and RB, the thread, fault, lock and join tests, `EndEarly` (5.0.3.18 stuck every time) and `GetEnv` pass on both.
+- **The release's own code** (P187 as well): `GetEnv`, `EndEarly` and the join and thread tests pass on both.
+- **Strada ran 5.0.3.19-rc2** on both, and its crash is gone; it hasn't been run with the three later changes.
+- **Seen once, not explained:** a test program ended with "Illegal Instruction" on the ARMX6 at a read of the clock counter, which MWC answers there. 36,000 more joins didn't bring it back. Multicore has the details.
+- **Shared library:** passes the check against GCCSDK's symbols. Not run on RISC OS.
+
 ## 5.0.3.19-rc2 (2026-12-25, pre-release, tag v5.0.3.19-rc2)
 
 - **P184:** a program that repaired a memory fault and then joined the desktop could lose all its memory there, and the desktop died with it. It happened when the program's code is outside its slot, as Strada's is. Found by Strada on the ARMX6; the cause was found by Multicore. In every version so far.
