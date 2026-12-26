@@ -1,5 +1,5 @@
-| (5.0.3.19, P183) A callback that comes while the program is not mapped
-| in is turned away. Played by the test; four lines and PASS.
+| (5.0.3.19, P186) getenv keeps a thread's last 8 values of RISC OS
+| variables. Four lines and PASS.
 RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
 Set UST$Dir <Obey$Dir>
 WimpSlot -min 16000K

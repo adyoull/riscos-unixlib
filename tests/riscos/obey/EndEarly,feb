@@ -1,5 +1,5 @@
-| (5.0.3.19, P183) A callback that comes while the program is not mapped
-| in is turned away. Played by the test; four lines and PASS.
+| (5.0.3.19, P185) With MWC: joins of threads that end by themselves
+| without pthread_exit, or are killed. PASS, and then it must end.
 RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
 Set UST$Dir <Obey$Dir>
 WimpSlot -min 16000K
