@@ -286,6 +286,11 @@ CBGuard     (5.0.3.19, P183, from Strada) A callback that comes while the
 EndEarly    (5.0.3.19, P185, from Multicore) With MWC: joins of threads
             that end by themselves without pthread_exit, or are killed.
             It hung before. Must say PASS and then end, in 15 seconds.
+DirList     (5.0.3.20, P189, from fheroes2) Makes a directory of 300 files
+            on the drive the tests are on, lists it whole, and deletes it.
+            Of most interest on a FAT32 drive (Fat32FS): before, every
+            directory there was listed as empty. Must print PASS; please
+            send its lines, the OS_GBPB one above all.
 GetEnv      (5.0.3.19, P186, from Strada) getenv keeps a thread's last 8
             values of RISC OS variables; and (P187, from QEMU)
             pthread_mwc_workers_np counts MWC's cores. Must print PASS.

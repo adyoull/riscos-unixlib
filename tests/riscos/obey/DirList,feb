@@ -1,0 +1,7 @@
+| (5.0.3.20, P189) A directory of 300 files is listed whole, on the drive
+| these tests are on. Copy them to a FAT32 drive to try it there. PASS.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Dir <UST$Dir>
+Run <UST$Dir>.dirtest
