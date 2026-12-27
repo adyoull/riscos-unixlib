@@ -462,9 +462,7 @@ __ul_hold_released (void)
     return;
   /* User mode with IRQs on: not from a SWI handler, a callback or the
      signal set-up, which take the hold in SVC mode.  */
-  unsigned int cpsr;
-  __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
-  if ((cpsr & 0x9F) != 0x10)
+  if (!__ul_in_usr_mode ())
     return;
   /* (P170) Only now: a refused release leaves the tick to the next one, or
      to __signal_resume.  */

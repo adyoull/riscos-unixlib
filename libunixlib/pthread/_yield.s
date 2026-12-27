@@ -57,6 +57,12 @@ pthread_yield:
 	LDR	a2, [a3, #GBL_PVOPS]	@ RISC OS for Linux? (see pvops.s)
 
 	MRS	a3, CPSR	@ Get a USR mode, IRQs enabled CPSR
+	@ 2026 (P188): on RISC OS on Linux the mode and I, F bits read here
+	@ are UNKNOWN (internal/unix.h, __ul_in_usr_mode), and this is the
+	@ PSR the thread goes on with: make them what they are meant to be.
+	TEQ	a2, #0
+	BICNE	a3, a3, #0xFF
+	ORRNE	a3, a3, #0x10		@ USR32
 	@ Change to SVC mode, IRQs disabled to ensure the regs don't get
 	@ overwitten by a real callback
 	SWI	XOS_EnterOS

@@ -478,9 +478,7 @@ aux_self (void)
 static inline int
 in_usr_mode (void)
 {
-  unsigned int cpsr;
-  __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
-  return (cpsr & 0x9F) == 0x10;	/* USR with IRQs on (review) */
+  return __ul_in_usr_mode ();	/* USR with IRQs on (review) */
 }
 
 static inline volatile int *
