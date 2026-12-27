@@ -439,6 +439,8 @@ __ul_ctx_check_stop (void)
 	       : __ul_ctx_dbg[2] == 3
 	       ? "the callback register block was copied into the thread's"
 		 " save area wrongly"
+	       : __ul_ctx_dbg[2] == 4
+	       ? "a thread was switched out with a PSR no program has"
 	       : "a thread's save area changed between the switch and the"
 		 " restore");
       ctx_put (" (at ");
@@ -528,6 +530,26 @@ __pthread_context_switch (void)
 	  c->r[15] = (int) __ul_ctx_check_stop;
 	  c->spsr &= ~0x20;
 	  break;
+	}
+    }
+  /* 2026 (P190, asked for by Multicore): what the thread will go on with
+     must be a USR mode PSR with IRQs on and no J bit.  One test program
+     went on in SYS mode, in Thumb state with J set (ARMX6, 26 Dec), and
+     it isn't known who made that PSR: say so if it came like that.  */
+  if (ctx_check && __ul_ctx_dbg[2] == 0 && __ul_global.pvops == NULL)
+    {
+      struct __pthread_saved_context *c = __pthread_running_thread->saved_context;
+      if (c != NULL && ((unsigned int) c->spsr & 0x010000DF) != 0x10)
+	{
+	  for (int i = 0; i < 17; i++)
+	    __ul_ctx_dbg[7 + i] = (unsigned int) (i < 16 ? c->r[i] : c->spsr);
+	  __ul_ctx_dbg[3] = 16;
+	  __ul_ctx_dbg[4] = 0x10;
+	  __ul_ctx_dbg[5] = (unsigned int) c->spsr;
+	  __ul_ctx_dbg[6] = (unsigned int) c;
+	  __ul_ctx_dbg[2] = 4;
+	  c->r[15] = (int) __ul_ctx_check_stop;
+	  c->spsr = 0x10;
 	}
     }
   if (ctx_check && __pthread_running_thread->saved_context != NULL)
