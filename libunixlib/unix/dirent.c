@@ -54,11 +54,11 @@
    sessions : one in the main dir and another in the suffix dir.
    How we're going to give an 'off_t' result in telldir describing these
    two offsets in OS_GBPB ? Well, we are going to rely on unity monotonic
-   increase of the offsets and this up to GBPB_MAX_ENUM.  If these
-   conditions are not fullfilled, we stop the enumeration.
-   Another solution is to return table index numbers which, when presented
-   to seekdir, will get looked up in a table giving the two internal dir
-   offsets.  */
+   increase of the offsets and this up to GBPB_MAX_ENUM.
+   2026 (P189): what telldir gives are now counts of entries, which are
+   OS_GBPB's offsets too if those go up by one an entry (FileCore).  If
+   they don't (Fat32FS: a directory listed as empty), seekdir starts again
+   and passes over that many entries.  */
 #define GBPB_MAX_ENUM		0x00010000
 
 static DIR *dir_head = NULL;
@@ -121,6 +121,12 @@ newstream (const char *name, __off_t offset)
 
   /* Initialise the directory stream.  */
   stream->gbpb_off = stream->dd_off = offset;
+  /* (P189) OFFSET is a count of entries when it isn't the start.  */
+  if (offset != GBPB_START_ENUM && offset != GBPB_FAKE_CURRENTDIR)
+    {
+      stream->gbpb_off = GBPB_START_ENUM;
+      stream->skip = offset;
+    }
 #ifdef DEBUG
   debug_printf ("Stream 0x%p created : gbpb_off 0x%x and dd_off 0x%x\n",
 		stream, stream->gbpb_off, stream->dd_off);
@@ -380,6 +386,7 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
                   This is because OS_GBPB is allowed to do nothing due to
                   external constraints imposed by some filing systems
                   (PRM 2-70).  */
+              __os_gbpb_10 *first;
               do
                 {
                   regs[0] = 10;
@@ -410,18 +417,23 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
                       }
                   else
                     {
-                      /* Check if we have a monotonic unit increase OS_GBPB
-                        offset, if not, we don't do anything.  */
+                      /* 2026 (P189, from fheroes2): the next offset can be
+                         any value.  When it wasn't this one plus the
+                         number read, the directory ended here, and what
+                         had been read was lost: on Fat32FS every
+                         directory looked empty.  */
                       if (stream->gbpb_off + regs[3] != regs[4])
-                        {
-                          stream->gbpb_off = stream->dd_off = GBPB_END_ENUM;
-                          return 0;
-                        }
+                        stream->unit_offsets = -1;
+                      else if (regs[3] > 0 && stream->unit_offsets == 0)
+                        stream->unit_offsets = 1;
 
-                      /* We can't enum more than GBPB_MAX_ENUM-1 objects.  */
-                      if ((unsigned int)regs[4] >= GBPB_MAX_ENUM)
+                      /* We can't enum more than GBPB_MAX_ENUM-1 objects.
+                         (P189) NEXT: the count of entries after these.  */
+                      unsigned int next = stream->dd_off - stream->skip
+                                          + regs[3];
+                      if (next >= GBPB_MAX_ENUM)
                         {
-                          regs[3] -= (unsigned int)regs[4] - GBPB_MAX_ENUM;
+                          regs[3] -= next - GBPB_MAX_ENUM;
                           if (regs[3] <= 0)
                             {
                               stream->gbpb_off = stream->dd_off = GBPB_END_ENUM;
@@ -430,13 +442,34 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
 
                           regs[4] = (int)GBPB_END_ENUM;
                         }
+                      /* (P189) The same offset again, with entries: it
+                         would never end.  */
+                      else if (regs[3] > 0 && stream->gbpb_off == regs[4])
+                        regs[4] = (int)GBPB_END_ENUM;
                     }
 
                   stream->gbpb_off = regs[4];
+
+                  /* (P189) Pass over the entries before seekdir's.  */
+                  first = stream->dir_cache;
+                  while (stream->skip > 0 && regs[3] > 0)
+                    {
+                      first = (__os_gbpb_10 *)
+                        (((char *) first)
+                         + ((offsetof (__os_gbpb_10, obj_name)
+                             + strlen (first->obj_name) + 1 + 3) & -4));
+                      stream->skip--;
+                      regs[3]--;
+                    }
+                  if (regs[3] == 0 && stream->gbpb_off == GBPB_END_ENUM)
+                    {
+                      stream->dd_off = GBPB_END_ENUM;
+                      return 0;
+                    }
                 } while (regs[3] == 0);
 
               stream->do_read = regs[3];
-              stream->dir_cache_index = stream->dir_cache;
+              stream->dir_cache_index = first;
             } /* cache refill */
 
           /* Point 'filename' to the correct directory entry.  */
@@ -663,6 +696,17 @@ seekdir (DIR *stream, long int pos)
 
       stream->dd_suf_off = sufpos;
       stream->dd_off = stream->gbpb_off = pos;
+      stream->skip = 0;
+      /* (P189) POS is a count of entries: OS_GBPB's offset too if they are
+	 known to be the same, else start again and pass over that many.  */
+      if (pos != GBPB_FAKE_CURRENTDIR
+	  && pos != GBPB_FAKE_PARENTDIR
+	  && pos != (long int) GBPB_END_ENUM
+	  && pos > 0 && stream->unit_offsets != 1)
+	{
+	  stream->gbpb_off = GBPB_START_ENUM;
+	  stream->skip = pos;
+	}
       /* Force a re-cache of the directory entries.  */
       stream->do_read = 0;
     }
@@ -685,6 +729,7 @@ rewinddir (DIR *stream)
       stream->dd_off = stream->gbpb_off
 	      = (__get_riscosify_control () & __RISCOSIFY_NO_PROCESS)
 		? GBPB_START_ENUM : GBPB_FAKE_CURRENTDIR;
+      stream->skip = 0;
       /* Force a re-cache of the directory entries.  */
       stream->do_read = 0;
     }

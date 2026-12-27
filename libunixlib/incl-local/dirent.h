@@ -42,6 +42,12 @@ struct __dir_stream
   int fd; /* directory file descriptor.  */
 
   struct dirent dirent; /* last directory entry read using readdir */
+
+  /* 2026 (P189): entries still to pass over after a seekdir; and 1 once
+     OS_GBPB's offsets are seen to count the entries (FileCore), so that
+     seekdir can start there; -1 once they are seen not to (Fat32FS).  */
+  __off_t skip;
+  int unit_offsets;
 };
 
 /* Nonzero if stream is a valid stream.  */
