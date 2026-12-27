@@ -764,7 +764,7 @@ index d27945a..dc9707a 100644
        if (link_count >= SYMLINK_MAX_LINKS)
  	{
 diff --git a/gcc4/recipe/files/gcc/libunixlib/configure.ac b/gcc4/recipe/files/gcc/libunixlib/configure.ac
-index 53fe31c..9db0463 100644
+index 53fe31c..e6dc833 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/configure.ac
 +++ b/gcc4/recipe/files/gcc/libunixlib/configure.ac
 @@ -5,7 +5,7 @@ dnl Process this file with autoconf to produce a configure script
@@ -772,7 +772,7 @@ index 53fe31c..9db0463 100644
  
  AC_PREREQ(2.64)
 -AC_INIT([RISC OS UnixLib C Runtime Library], 5.0, [http://gccsdk.riscos.info/], [libunixlib])
-+AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.19, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
++AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.20, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
  AC_CONFIG_SRCDIR([assert/assert.c])
  AC_CONFIG_HEADER(config.h)
  
@@ -801,12 +801,12 @@ index a16a82f..af58de6 100644
  crt1_data:
  	.word	_init			@ #0
 diff --git a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
-index 7775d56..46d172a 100644
+index 7775d56..59d6d40 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 +++ b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 @@ -1,4 +1,4 @@
 -                                UnixLib 5.0
-+                               UnixLib 5.0.3.19
++                               UnixLib 5.0.3.20
                                  ~~~~~~~~~~~
  
  This document provides a VERY short introduction to UnixLib, and only covers
@@ -1270,6 +1270,23 @@ index 2813d02..5fe9487 100644
  
    if (result != NULL)
      *result = result_buf;
+diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/dirent.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/dirent.h
+index 7ee2fad..92307ee 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/incl-local/dirent.h
++++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/dirent.h
+@@ -42,6 +42,12 @@ struct __dir_stream
+   int fd; /* directory file descriptor.  */
+ 
+   struct dirent dirent; /* last directory entry read using readdir */
++
++  /* 2026 (P189): entries still to pass over after a seekdir; and 1 once
++     OS_GBPB's offsets are seen to count the entries (FileCore), so that
++     seekdir can start there; -1 once they are seen not to (Fat32FS).  */
++  __off_t skip;
++  int unit_offsets;
+ };
+ 
+ /* Nonzero if stream is a valid stream.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/asm_dec.s b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/asm_dec.s
 index 7f01c57..2d60686 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/asm_dec.s
@@ -2562,7 +2579,7 @@ index 0000000..fc1f0c9
 +\p\()_end:
 +.endm
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/unix.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/unix.h
-index 9f57871..fb89126 100644
+index 9f57871..695fb2c 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/unix.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/unix.h
 @@ -208,6 +208,9 @@ struct ul_global
@@ -2626,7 +2643,7 @@ index 9f57871..fb89126 100644
  extern void __munmap_all (void);	/* Deallocate all mappings.  */
  
  /* Stop the interval timers.  */
-@@ -427,10 +446,47 @@ extern void __unixinit (void);
+@@ -427,10 +446,66 @@ extern void __unixinit (void);
  extern void __free_process (struct __sul_process *process)
  	__nonnull ((1));
  
@@ -2672,6 +2689,25 @@ index 9f57871..fb89126 100644
 +  char path[1000];		/* the output file's name, or "" */
 +};
 +extern struct __ul_exec_redir *__ul_exec_redir;
++
++/* 2026 (P188, from the QEMU port; Chris Gransden, RISC OS on Linux on a
++   Windows Dev Kit 2023): whether the caller, on core 0, is in USR mode
++   with IRQs on.  On RISC OS on Linux everything runs in the processor's
++   own user mode, where the mode, I and F bits an MRS reads are UNKNOWN: a
++   Cortex-A72 (and QEMU) gives USR, a newer core may not.  Core 0 then took
++   the semaphore but not the big lock.  So its HAL is asked there
++   (PV_GETCPSR, internal/pvops.s).  */
++static __inline__ int
++__ul_in_usr_mode (void)
++{
++  unsigned int cpsr;
++  const char *pv = (const char *) __ul_global.pvops;
++  if (__builtin_expect (pv != NULL, 0))
++    cpsr = (*(unsigned int (*const *) (void)) (pv + 80)) ();
++  else
++    __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
++  return (cpsr & 0x9F) == 0x10;
++}
  
  __END_DECLS
  
@@ -7728,7 +7764,7 @@ index 0000000..8d24229
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/_yield.s b/gcc4/recipe/files/gcc/libunixlib/pthread/_yield.s
-index 864aa87..1543f7a 100644
+index 864aa87..937c6c7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/_yield.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/_yield.s
 @@ -25,6 +25,13 @@ pthread_yield:
@@ -7745,13 +7781,19 @@ index 864aa87..1543f7a 100644
  #endif
  	PIC_LOAD a4
  
-@@ -47,12 +54,13 @@ pthread_yield:
+@@ -47,12 +54,19 @@ pthread_yield:
  	BLNE	__pthread_fatal_error
  0:
  	MOV	a1, a2	@ callback regs are located at the start of the fast access RMA block
 +	LDR	a2, [a3, #GBL_PVOPS]	@ RISC OS for Linux? (see pvops.s)
  
  	MRS	a3, CPSR	@ Get a USR mode, IRQs enabled CPSR
++	@ 2026 (P188): on RISC OS on Linux the mode and I, F bits read here
++	@ are UNKNOWN (internal/unix.h, __ul_in_usr_mode), and this is the
++	@ PSR the thread goes on with: make them what they are meant to be.
++	TEQ	a2, #0
++	BICNE	a3, a3, #0xFF
++	ORRNE	a3, a3, #0x10		@ USR32
  	@ Change to SVC mode, IRQs disabled to ensure the regs don't get
  	@ overwitten by a real callback
  	SWI	XOS_EnterOS
@@ -7760,7 +7802,7 @@ index 864aa87..1543f7a 100644
  
  	@ Save regs to callback save area
  	ADD	a1, a1, #13*4
-@@ -63,7 +71,14 @@ pthread_yield:
+@@ -63,7 +77,14 @@ pthread_yield:
  	@ into two so that the banked registers are saved independently of the
  	@ others.
  	STMDB	a1, {r4-r12}
@@ -8168,7 +8210,7 @@ index dc80526..c19fecb 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..1856ede 100644
+index 4343190..d1d0562 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -2,7 +2,13 @@
@@ -8255,7 +8297,7 @@ index 4343190..1856ede 100644
  
    /* Free the node if it is detached.  If it is not detached, then we
       cannot do anything until another thread joins with it.  */
-@@ -74,8 +111,381 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -74,8 +111,383 @@ __pthread_cleanup_idle (pthread_t node)
  #endif
  }
  
@@ -8587,6 +8629,8 @@ index 4343190..1856ede 100644
 +	       : __ul_ctx_dbg[2] == 3
 +	       ? "the callback register block was copied into the thread's"
 +		 " save area wrongly"
++	       : __ul_ctx_dbg[2] == 4
++	       ? "a thread was switched out with a PSR no program has"
 +	       : "a thread's save area changed between the switch and the"
 +		 " restore");
 +      ctx_put (" (at ");
@@ -8637,7 +8681,7 @@ index 4343190..1856ede 100644
  void
  __pthread_context_switch (void)
  {
-@@ -89,8 +499,77 @@ __pthread_context_switch (void)
+@@ -89,8 +501,97 @@ __pthread_context_switch (void)
    __pthread_running_thread->thread_errno = errno;
  #endif
  
@@ -8670,6 +8714,26 @@ index 4343190..1856ede 100644
 +	  c->r[15] = (int) __ul_ctx_check_stop;
 +	  c->spsr &= ~0x20;
 +	  break;
++	}
++    }
++  /* 2026 (P190, asked for by Multicore): what the thread will go on with
++     must be a USR mode PSR with IRQs on and no J bit.  One test program
++     went on in SYS mode, in Thumb state with J set (ARMX6, 26 Dec), and
++     it isn't known who made that PSR: say so if it came like that.  */
++  if (ctx_check && __ul_ctx_dbg[2] == 0 && __ul_global.pvops == NULL)
++    {
++      struct __pthread_saved_context *c = __pthread_running_thread->saved_context;
++      if (c != NULL && ((unsigned int) c->spsr & 0x010000DF) != 0x10)
++	{
++	  for (int i = 0; i < 17; i++)
++	    __ul_ctx_dbg[7 + i] = (unsigned int) (i < 16 ? c->r[i] : c->spsr);
++	  __ul_ctx_dbg[3] = 16;
++	  __ul_ctx_dbg[4] = 0x10;
++	  __ul_ctx_dbg[5] = (unsigned int) c->spsr;
++	  __ul_ctx_dbg[6] = (unsigned int) c;
++	  __ul_ctx_dbg[2] = 4;
++	  c->r[15] = (int) __ul_ctx_check_stop;
++	  c->spsr = 0x10;
 +	}
 +    }
 +  if (ctx_check && __pthread_running_thread->saved_context != NULL)
@@ -8715,7 +8779,7 @@ index 4343190..1856ede 100644
    /* Loop around the list looking for a thread that is running.  */
    int iter = 0;
    do
-@@ -113,7 +592,9 @@ __pthread_context_switch (void)
+@@ -113,7 +614,9 @@ __pthread_context_switch (void)
        next = __pthread_running_thread->next;
  
        /* Free up any idle threads that are found */
@@ -8726,7 +8790,7 @@ index 4343190..1856ede 100644
          {
            if (__pthread_thread_list->state == STATE_IDLE)
              {
-@@ -130,16 +611,34 @@ __pthread_context_switch (void)
+@@ -130,16 +633,34 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -8763,7 +8827,7 @@ index 4343190..1856ede 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +656,9 @@ __pthread_context_switch (void)
+@@ -157,6 +678,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -8773,7 +8837,7 @@ index 4343190..1856ede 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,13 +667,30 @@ __pthread_context_switch (void)
+@@ -165,13 +689,30 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -8805,7 +8869,7 @@ index 4343190..1856ede 100644
    if (__pthread_running_thread->cancelpending
        && __pthread_running_thread->cancelstate == PTHREAD_CANCEL_ENABLE
        && __pthread_running_thread->canceltype == PTHREAD_CANCEL_ASYNCHRONOUS)
-@@ -180,6 +699,13 @@ __pthread_context_switch (void)
+@@ -180,6 +721,13 @@ __pthread_context_switch (void)
        __pthread_running_thread->saved_context->r[15] = (int)pthread_testcancel;
      }
  
@@ -10333,10 +10397,10 @@ index 0000000..8ea50a7
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
 new file mode 100644
-index 0000000..681792e
+index 0000000..a8d7448
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwcrun.c
-@@ -0,0 +1,2906 @@
+@@ -0,0 +1,2904 @@
 +/* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -10817,9 +10881,7 @@ index 0000000..681792e
 +static inline int
 +in_usr_mode (void)
 +{
-+  unsigned int cpsr;
-+  __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
-+  return (cpsr & 0x9F) == 0x10;	/* USR with IRQs on (review) */
++  return __ul_in_usr_mode ();	/* USR with IRQs on (review) */
 +}
 +
 +static inline volatile int *
@@ -14622,10 +14684,10 @@ index fba1983..daa8ab7 100644
            && __pthread_running_thread->state == STATE_RUNNING)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c b/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c
 new file mode 100644
-index 0000000..3306045
+index 0000000..c29f544
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/ticker.c
-@@ -0,0 +1,572 @@
+@@ -0,0 +1,570 @@
 +/* Thread ticker: starting and stopping it, the Wimp filters, statistics.
 +   Copyright (c) 2026 UnixLib Developers.
 +
@@ -15090,9 +15152,7 @@ index 0000000..3306045
 +    return;
 +  /* User mode with IRQs on: not from a SWI handler, a callback or the
 +     signal set-up, which take the hold in SVC mode.  */
-+  unsigned int cpsr;
-+  __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
-+  if ((cpsr & 0x9F) != 0x10)
++  if (!__ul_in_usr_mode ())
 +    return;
 +  /* (P170) Only now: a refused release leaves the tick to the next one, or
 +     to __signal_resume.  */
@@ -30427,7 +30487,7 @@ index de312db..2eae27f 100644
  __pipeselect (struct __unixlib_fd *file_desc, int fd,
  	      __fd_set * pread, __fd_set * pwrite, __fd_set * except)
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c b/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
-index 4b0e7fe..6b62b29 100644
+index 4b0e7fe..5f22a0c 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/dirent.c
 @@ -30,7 +30,10 @@
@@ -30442,7 +30502,37 @@ index 4b0e7fe..6b62b29 100644
  
  /* It is a common mistake to assume that the offsets returned from
     OS_GBPB is monotonic increasing with unity steps from the start
-@@ -133,6 +136,40 @@ newstream (const char *name, __off_t offset)
+@@ -51,11 +54,11 @@
+    sessions : one in the main dir and another in the suffix dir.
+    How we're going to give an 'off_t' result in telldir describing these
+    two offsets in OS_GBPB ? Well, we are going to rely on unity monotonic
+-   increase of the offsets and this up to GBPB_MAX_ENUM.  If these
+-   conditions are not fullfilled, we stop the enumeration.
+-   Another solution is to return table index numbers which, when presented
+-   to seekdir, will get looked up in a table giving the two internal dir
+-   offsets.  */
++   increase of the offsets and this up to GBPB_MAX_ENUM.
++   2026 (P189): what telldir gives are now counts of entries, which are
++   OS_GBPB's offsets too if those go up by one an entry (FileCore).  If
++   they don't (Fat32FS: a directory listed as empty), seekdir starts again
++   and passes over that many entries.  */
+ #define GBPB_MAX_ENUM		0x00010000
+ 
+ static DIR *dir_head = NULL;
+@@ -118,6 +121,12 @@ newstream (const char *name, __off_t offset)
+ 
+   /* Initialise the directory stream.  */
+   stream->gbpb_off = stream->dd_off = offset;
++  /* (P189) OFFSET is a count of entries when it isn't the start.  */
++  if (offset != GBPB_START_ENUM && offset != GBPB_FAKE_CURRENTDIR)
++    {
++      stream->gbpb_off = GBPB_START_ENUM;
++      stream->skip = offset;
++    }
+ #ifdef DEBUG
+   debug_printf ("Stream 0x%p created : gbpb_off 0x%x and dd_off 0x%x\n",
+ 		stream, stream->gbpb_off, stream->dd_off);
+@@ -133,6 +142,40 @@ newstream (const char *name, __off_t offset)
  }
  
  
@@ -30483,7 +30573,7 @@ index 4b0e7fe..6b62b29 100644
  /* Open 'name' as a directory stream. */
  DIR *
  opendir (const char *ux_name)
-@@ -187,7 +224,9 @@ opendir (const char *ux_name)
+@@ -187,7 +230,9 @@ opendir (const char *ux_name)
        debug_printf ("name 0x%p, leafname 0x%p\n", name, leafname);
        debug_printf ("name '%s', leafname '%s'\n", name, leafname);
  #endif
@@ -30494,7 +30584,85 @@ index 4b0e7fe..6b62b29 100644
  	{
  	  (void) __set_errno (ENOENT);
  	  return NULL;
-@@ -527,6 +566,9 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
+@@ -341,6 +386,7 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
+                   This is because OS_GBPB is allowed to do nothing due to
+                   external constraints imposed by some filing systems
+                   (PRM 2-70).  */
++              __os_gbpb_10 *first;
+               do
+                 {
+                   regs[0] = 10;
+@@ -371,18 +417,23 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
+                       }
+                   else
+                     {
+-                      /* Check if we have a monotonic unit increase OS_GBPB
+-                        offset, if not, we don't do anything.  */
++                      /* 2026 (P189, from fheroes2): the next offset can be
++                         any value.  When it wasn't this one plus the
++                         number read, the directory ended here, and what
++                         had been read was lost: on Fat32FS every
++                         directory looked empty.  */
+                       if (stream->gbpb_off + regs[3] != regs[4])
++                        stream->unit_offsets = -1;
++                      else if (regs[3] > 0 && stream->unit_offsets == 0)
++                        stream->unit_offsets = 1;
++
++                      /* We can't enum more than GBPB_MAX_ENUM-1 objects.
++                         (P189) NEXT: the count of entries after these.  */
++                      unsigned int next = stream->dd_off - stream->skip
++                                          + regs[3];
++                      if (next >= GBPB_MAX_ENUM)
+                         {
+-                          stream->gbpb_off = stream->dd_off = GBPB_END_ENUM;
+-                          return 0;
+-                        }
+-
+-                      /* We can't enum more than GBPB_MAX_ENUM-1 objects.  */
+-                      if ((unsigned int)regs[4] >= GBPB_MAX_ENUM)
+-                        {
+-                          regs[3] -= (unsigned int)regs[4] - GBPB_MAX_ENUM;
++                          regs[3] -= next - GBPB_MAX_ENUM;
+                           if (regs[3] <= 0)
+                             {
+                               stream->gbpb_off = stream->dd_off = GBPB_END_ENUM;
+@@ -391,13 +442,34 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
+ 
+                           regs[4] = (int)GBPB_END_ENUM;
+                         }
++                      /* (P189) The same offset again, with entries: it
++                         would never end.  */
++                      else if (regs[3] > 0 && stream->gbpb_off == regs[4])
++                        regs[4] = (int)GBPB_END_ENUM;
+                     }
+ 
+                   stream->gbpb_off = regs[4];
++
++                  /* (P189) Pass over the entries before seekdir's.  */
++                  first = stream->dir_cache;
++                  while (stream->skip > 0 && regs[3] > 0)
++                    {
++                      first = (__os_gbpb_10 *)
++                        (((char *) first)
++                         + ((offsetof (__os_gbpb_10, obj_name)
++                             + strlen (first->obj_name) + 1 + 3) & -4));
++                      stream->skip--;
++                      regs[3]--;
++                    }
++                  if (regs[3] == 0 && stream->gbpb_off == GBPB_END_ENUM)
++                    {
++                      stream->dd_off = GBPB_END_ENUM;
++                      return 0;
++                    }
+                 } while (regs[3] == 0);
+ 
+               stream->do_read = regs[3];
+-              stream->dir_cache_index = stream->dir_cache;
++              stream->dir_cache_index = first;
+             } /* cache refill */
+ 
+           /* Point 'filename' to the correct directory entry.  */
+@@ -527,6 +599,9 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
                char *str = stpcpy (name, stream->dd_name_can);
                *str++ = '.';
                strcpy(str, entry->d_name);
@@ -30504,6 +30672,32 @@ index 4b0e7fe..6b62b29 100644
  
                stream->suffix = newstream (name , stream->dd_suf_off);
                stream->dd_suf_off = GBPB_START_ENUM;
+@@ -621,6 +696,17 @@ seekdir (DIR *stream, long int pos)
+ 
+       stream->dd_suf_off = sufpos;
+       stream->dd_off = stream->gbpb_off = pos;
++      stream->skip = 0;
++      /* (P189) POS is a count of entries: OS_GBPB's offset too if they are
++	 known to be the same, else start again and pass over that many.  */
++      if (pos != GBPB_FAKE_CURRENTDIR
++	  && pos != GBPB_FAKE_PARENTDIR
++	  && pos != (long int) GBPB_END_ENUM
++	  && pos > 0 && stream->unit_offsets != 1)
++	{
++	  stream->gbpb_off = GBPB_START_ENUM;
++	  stream->skip = pos;
++	}
+       /* Force a re-cache of the directory entries.  */
+       stream->do_read = 0;
+     }
+@@ -643,6 +729,7 @@ rewinddir (DIR *stream)
+       stream->dd_off = stream->gbpb_off
+ 	      = (__get_riscosify_control () & __RISCOSIFY_NO_PROCESS)
+ 		? GBPB_START_ENUM : GBPB_FAKE_CURRENTDIR;
++      stream->skip = 0;
+       /* Force a re-cache of the directory entries.  */
+       stream->do_read = 0;
+     }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/dup2.c b/gcc4/recipe/files/gcc/libunixlib/unix/dup2.c
 index e7c9575..6001d80 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/dup2.c

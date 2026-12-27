@@ -4322,6 +4322,25 @@ New tests: `tests/host/getenv` (AddressSanitizer: the old code used freed memory
 
 **Change.** `int pthread_mwc_workers_np (void)` gives the number of worker cores, 0 without MWC, and changes nothing. `sysconf` is as it was, and `<pthread.h>` now says so. New public symbol: libtool `-version-info` 24:0:19 (still `libunixlib.so.5`). Test: `getenvtest`.
 
+### P188. RISC OS on Linux: core 0 could miss the big lock (`internal/unix.h`, `pthread/mwcrun.c`, `pthread/ticker.c`, `pthread/_yield.s`) - commit `9581106`
+**Found by the QEMU port** from Chris Gransden's log (Windows Dev Kit 2023, 27 Dec 2026); the fix for the first two places is QEMU's. Core 0 takes the big lock only in USR mode with IRQs on, which it read with an `MRS`. On RISC OS on Linux everything runs in the processor's own user mode, where those bits are UNKNOWN: a Cortex-A72 gives USR, a newer core may not. Core 0 then took the semaphore but not the lock, and a thread on another core could be in a `PTHREAD_UNSAFE` function at the same time. Both keep their return address in one word, so one returned to the other's caller.
+
+**Change.** `__ul_in_usr_mode` asks the port's HAL (`PV_GETCPSR`) when there is one; also in `__ul_hold_released`. `pthread_yield` had the same mistake: the PSR it saved for the thread to go on with had those bits as they were read. On RISC OS on Linux they are now set to USR with IRQs on. Nothing changes on native RISC OS.
+
+New test: `tests/emu/rolpsr_test.py` gives `MRS` other values, as an emulator otherwise can't show it: 5.0.3.19 fails, this passes. **Not run on RISC OS on Linux.**
+
+### P189. `readdir` listed nothing on Fat32FS (`unix/dirent.c`, `incl-local/dirent.h`) - commit `dc6705e`
+**Reported by André Timmermans** (fheroes2, and !DOSBox, on a FAT32 drive); **cause found by the fheroes2 port** (26 Dec 2026). `readdir` stopped, and threw away what it had read, when `OS_GBPB` 10's next offset wasn't the last one plus the number of entries. The PRMs promise only that 0 starts and -1 ends.
+
+**Change.** The offsets are followed whatever they are. `telldir` gives a count of entries. `seekdir` starts at that offset if the offsets are known to count entries (FileCore, as before), else starts again and passes over that many. The limit of 65,535 entries is as it was. An offset that comes back unchanged with entries ends the list.
+
+New tests: `tests/emu/dirent_test.py` (six ways of counting, suffix directories too: 5.0.3.19 fails all but FileCore's) and `dirtest` (`DirList`), to run on a FAT32 drive. **Not run on Fat32FS yet.**
+
+### P190. `UnixLib$CtxCheck`: a PSR no program has (`pthread/context.c`) - commit `1b0379c`
+**Asked for by Multicore** (26 Dec 2026), for a crash seen once: a core-0 thread went on in SYS mode, in Thumb state with the J bit set. With `UnixLib$CtxCheck` set, a thread switched out with a PSR that isn't USR mode with IRQs on, or has J set, is stopped with a report. Native RISC OS only.
+
+Also: `PThreadTicker`'s zip has folders that Linux and macOS can open (from riscos-crossdev).
+
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 
 **Problem.** Found by Rob Heaton (riscos-gcc16, his report 20, 2026-10); confirmed in our tree. With a DDEUtils prefix set for the task (`*Prefix <dir>`), `__get_dde_prefix ()` never returned: the program hung at start-up. StrongED, DDE make and UnixLib's own `chdir ()` set the prefix. The function is called at start-up (`__unixinit`), in vfork, `getcwd ()` and `chdir ()`.
