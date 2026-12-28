@@ -143,6 +143,7 @@ __ul_mwc_new_stack (pthread_t thread)
 	  thread->mmap_stack = p;
 	  thread->mmap_len = len;
 	  thread->own_stack = 2;	/* (reported as before: np.c) */
+	  thread->own_stack_guard = 0x1000;
 	  return 1;
 	}
       (void) __pmp_munmap (p, len, &r);
