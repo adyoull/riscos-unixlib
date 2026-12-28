@@ -5,6 +5,22 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.21 (2026-12-28, tag v5.0.3.21)
+
+The same library code as 5.0.3.21-rc1. libtool `-version-info` 24:2:19 (no new functions; the shared library is still `libunixlib.so.5`).
+
+- **Starting threads on other cores is much faster** (P191, by David Sharp, pull request 8): about 0.03 ms instead of 1.5 ms on a Pi 4, and about 0.11 ms instead of 14.5 ms on an ARMX6. Their stacks come from UnixLib's own memory area, which keeps the pages for the next thread. A program that has used such threads can keep up to 32 MB claimed until it exits.
+- **Empty 100 MB "mmap#0" areas** could be left behind by such programs until a restart (also P191). David Sharp saw this; it doesn't happen on our two test machines.
+- **Copyright lines** in the files changed or added here. No code changes.
+- **New test:** `StackArea`.
+
+**For ports that keep old objects:** 35 public headers have a new copyright line, `<stdio.h>`, `<stdlib.h>` and `<string.h>` among them, so `make` or `ninja` may rebuild everything. Only comments changed in them since 5.0.3.20.
+
+**Tested (rc1's code, RISC OS 5.31, MWC 1.27):**
+- **On the Pi 4 and the ARMX6:** the thread, fault and join tests and the regression sets RA and RB pass.
+- **In Strada 0.0.0.455, on both:** Wikipedia, BBC News, YouTube and Sky News. It uses no more memory than with 5.0.3.20-rc1, and gives it back when it quits. Its speed is the same, as it keeps its threads.
+- **Not run:** on RISC OS on Linux. The shared library passes the check against GCCSDK's symbols only.
+
 ## 5.0.3.21-rc1 (2026-12-28, pre-release, tag v5.0.3.21-rc1)
 
 - **Starting threads on other cores is much faster** (P191, by David Sharp, pull request 8): about 0.03 ms instead of 1.5 ms on a Pi 4, and 0.12 ms instead of 14.5 ms on an ARMX6. Their stacks come from UnixLib's own memory area, which keeps the pages for the next thread. A program that has used such threads keeps up to 32 MB claimed until it exits.

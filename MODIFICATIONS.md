@@ -4361,7 +4361,7 @@ The leak did **not** happen on these two machines: with 5.0.3.20 ARMEABISupport 
 
 **Cost.** Pages of finished stacks stay claimed until the program exits, up to the mmap area's page cache limit (32 MB by default): about 9.5 MB after eight threads with the default 1 MB stacks.
 
-**Test.** `StackArea` (`mwcstktest`, David Sharp's).
+**Test.** `StackArea` (`mwcstktest`, David Sharp's). Strada 0.0.0.455 (28 Dec 2026, both machines) uses no more free memory than with 5.0.3.20-rc1 and gives it back at exit.
 
 ### Copyright lines
 The files changed or added in this fork have "Copyright (c) 2026 Andrew Youll." after the copyright lines they had. Comments only: all 958 objects are identical without debug information.
