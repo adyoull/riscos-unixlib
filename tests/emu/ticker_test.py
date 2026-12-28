@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Andrew Youll.
 """Run the thread ticker routines in an ARM emulator (Unicorn).
 
 Checks the real machine code from a build, with the RISC OS SWIs faked:

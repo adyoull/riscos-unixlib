@@ -1,6 +1,7 @@
 /* Thread specific keys.
    Written by Alex Waugh.
-   Copyright (c) 2002-2010 UnixLib Developers.  */
+   Copyright (c) 2002-2010 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <stdlib.h>

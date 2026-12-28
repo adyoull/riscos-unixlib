@@ -1,5 +1,6 @@
 /* mkostemp ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P68): GNU and POSIX 2024: mkstemp with FLAGS (O_APPEND,
    O_CLOEXEC, O_SYNC ...) added to open's.  A file of its own, so a

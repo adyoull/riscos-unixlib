@@ -2,6 +2,7 @@
  * Search for an entry with a matching group name (re-entrant version).
  *
  * Copyright (c) 2002-2010 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <stddef.h>

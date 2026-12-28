@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim.  */
 #include <pthread.h>
 #define __UNIX_ENV_PREFIX "UnixEnv$"

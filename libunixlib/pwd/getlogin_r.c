@@ -1,5 +1,6 @@
 /* getlogin_r ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P68): POSIX: getlogin () into the caller's buffer.  Returns 0, or
    an error number (ERANGE if NAME is too small; ENXIO if there is no

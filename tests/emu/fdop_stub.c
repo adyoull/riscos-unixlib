@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Entry points for tests/emu/fdop_test.py: the real close(), read(),
    fcntl() etc. (linked from build/work/build/.libs/libunixlib.a) on fds
    that aren't UnixLib's, run in the Unicorn ARM emulator with

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Entry points for tests/emu/heap_test.py: the real malloc (stdlib/alloc.c)
    and heap sbrk (sys/brk.c) from build/work/build/.libs/libunixlib.a, run in
    the Unicorn ARM emulator with OS_DynamicArea and OS_ChangeDynamicArea

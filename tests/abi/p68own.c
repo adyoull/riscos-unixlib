@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* P65/P68: a program with its own copy of one of the new functions
    (gnulib's __fpending and mkostemp, built where they were missing) still
    links while using its neighbours from the library.  */

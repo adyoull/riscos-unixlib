@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* preempttest: threads switched only by the ticker (riscos-unixlib).
 
    Two threads spin without ever yielding, and the main thread busy-waits

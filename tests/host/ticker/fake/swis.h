@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* The shared fake swis.h plus the SWI numbers pthread/ticker.c uses.  */
 #include "../../fake/swis.h"
 #define OS_File                 0x08

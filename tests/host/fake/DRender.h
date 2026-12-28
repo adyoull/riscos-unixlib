@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Fake DigitalRenderer for host tests. */
 #include "kernel.h"
 #define DRState_Active 1

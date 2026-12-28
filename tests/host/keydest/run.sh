@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for pthread/keydest.c (P135): key destructors at thread exit,
 # as POSIX has them (from riscos-mesa, 17 Dec).
 cd "$(dirname "$0")"

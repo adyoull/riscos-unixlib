@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim: the parts of UnixLib's FILE that fread.c and fwrite.c
    use, so their direct read()/write() loops run on the PC.  */
 #ifndef FAKE_STDIO_H

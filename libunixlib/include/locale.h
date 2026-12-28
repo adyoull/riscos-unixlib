@@ -2,6 +2,7 @@
  * ANSI Standard 4.4: Localisation <locale.h>
  * Copyright (c) 1997-2005 Nick Burrett
  * Copyright (c) 2000-2010 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef	__LOCALE_H

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Entry points for tests/emu/dirent_test.py (P189).  Not a RISC OS
    program.  */
 #define __UL_RAW_RUNNING_THREAD 1

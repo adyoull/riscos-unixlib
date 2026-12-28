@@ -1,5 +1,6 @@
 /* sched_get_priority_min (), sched_get_priority_max ()
-   Copyright (c) 2026 UnixLib Developers.  */
+   Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <sched.h>

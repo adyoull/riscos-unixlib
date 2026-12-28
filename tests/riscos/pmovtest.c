@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* pmovtest: a reproducer for ARMEABISupport losing a program whose page at
    &8000 is replaced (riscos-unixlib, 2026-10-03).
 

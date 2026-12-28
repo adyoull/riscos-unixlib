@@ -1,5 +1,6 @@
 @ Global definitions used by all assembler files.
 @ Copyright (c) 2002-2016 UnixLib Developers.
+@ Copyright (c) 2026 Andrew Youll.
 
 @ Bits that control which bits are compiled into UnixLib. Note, this must be
 @ kept in sync with <sys/syslib.h>, <signal.h> and <errno.h>.

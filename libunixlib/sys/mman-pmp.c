@@ -1,5 +1,6 @@
 /* Anonymous memory mappings in UnixLib's own dynamic area.
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P54): from riscos-unixlib-web (W29, W34, W36, W37, W42, W47c;
    the web tree's file mappings, W33, and thread stacks, W30, stay

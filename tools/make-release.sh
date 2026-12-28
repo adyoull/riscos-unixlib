@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Build everything for a GitHub release from a clean tree at a tag:
 #   tools/make-release.sh vX.Y.Z[.W][-rcN]
 # Output: out/release/<tag>/ (libunixlib.a, patches, UnixLibTests.zip,

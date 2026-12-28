@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* fenvtest: fegetexceptflag and feupdateenv (2026, P123, the GNU Octave
    port's gap 28: HDF5 needs them), and /dev/dsp refusing a read-only open
    (gap 30).  Prints PASSED if all is well.  */

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 #ifndef FAKE_SWIS_H
 #define FAKE_SWIS_H
 #include "kernel.h"

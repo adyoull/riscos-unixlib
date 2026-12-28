@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Entry points for tests/emu/swi_test.py: calls into the real library code
    (linked from build/work/build/.libs/libunixlib.a), run in the Unicorn
    ARM emulator with the SWIs faked.  Not a RISC OS program.  */

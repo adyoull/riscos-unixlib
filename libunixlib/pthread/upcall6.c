@@ -1,5 +1,6 @@
 /* 2026 (P21): OS_UpCall 6 for GPU waits: let another thread run while
    one waits for the GPU.  Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    V3DRender 0.52 (with *V3DRender sleep on) makes OS_UpCall 6, r1 = a
    poll word in its RMA, when a GPU wait would block.  This handler,

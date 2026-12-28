@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* polltime: poll () and select () on a thread on a worker core (MWC) keep
    time, and a write to an eventfd or a pipe by another thread ends the wait
    at once (P179; found, fixed and first tested by Strada: a 10 ms wait took

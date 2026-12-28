@@ -1,5 +1,6 @@
 /* __unixlib_stat64 (), __unixlib_lstat64 ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026: struct stat64 with a 64-bit st_size.  RISC OS file sizes are
    unsigned 32-bit values (files up to 4GB-1 bytes); struct stat keeps them

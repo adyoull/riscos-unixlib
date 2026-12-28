@@ -1,5 +1,6 @@
 @ PThreadTicker: runs UnixLib's thread ticker routines from a module
 @ Copyright (c) 2026 UnixLib Developers
+@ Copyright (c) 2026 Andrew Youll.
 @
 @ 2026 (riscos-unixlib): UnixLib switches threads with an OS_CallEvery
 @ ticker, and a Wimp task stops it with Wimp filters while it is paged out.

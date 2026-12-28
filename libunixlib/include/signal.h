@@ -2,6 +2,7 @@
  * ANSI, POSIX and BSD signal handling.
  * Copyright (c) 1997-2005 Nick Burrett
  * Copyright (c) 2000-2011 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __SIGNAL_H

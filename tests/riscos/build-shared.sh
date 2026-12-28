@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Build RISC OS tests linked dynamically against this repo's libunixlib.so
 # (build/work-shared, from SHARED=yes build/build-unixlib.sh), for checking
 # the shared library on RISC OS: they load it through SOManager, as Iris

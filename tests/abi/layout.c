@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Sizes and offsets that compiled programs and libraries depend on.
    check.sh compiles this in several modes and compares the results with
    expected.txt (UnixLib 5.0.1, plus the 5.0.2 struct stat64).  */

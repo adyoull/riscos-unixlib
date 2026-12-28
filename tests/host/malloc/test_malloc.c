@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for stdlib/alloc.c (dlmalloc 2.7.2 with UnixLib's changes),
    for P53: the large bins' ring of sizes (fd_nextsize) and 128 bins.
    alloc.c is included, so its bins can be checked directly: after

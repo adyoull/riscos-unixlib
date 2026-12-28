@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim (P74): UnixLib's mutex type and the thread fields that
    pthread/lock.c and pthread/mutex.c use.  */
 #ifndef FAKE_PTHREAD_H

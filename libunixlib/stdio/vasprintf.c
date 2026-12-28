@@ -1,5 +1,6 @@
 /* vasprintf ()
-   Copyright (c) 2026 UnixLib Developers.  */
+   Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <stdarg.h>
 #include <stdio.h>

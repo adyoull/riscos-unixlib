@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* sigsustest: sigsuspend, and the sleeps that use it, aren't left waiting by
    a signal that comes just before the wait (P180, found by Multicore).
      - a signal already pending when sigsuspend lets it in: 200 times;

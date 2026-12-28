@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* rwtest: pthread_rwlock_init on memory that held another lock
    (riscos-unixlib P8, from riscos-unixlib-web W11).
 

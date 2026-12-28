@@ -1,5 +1,6 @@
 /* __errno_location () and the identity helper (2026, P13).
-   Copyright (c) 2026 UnixLib Developers.  */
+   Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <pthread.h>

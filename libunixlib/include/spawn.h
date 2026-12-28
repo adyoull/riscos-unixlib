@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /*
  * posix_spawn (POSIX.1-2008, Advanced Realtime).
  * 2026 (P96): new in riscos-unixlib, for the OpenJDK port

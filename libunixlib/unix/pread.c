@@ -1,5 +1,6 @@
 /* pread (), pwrite (), pread64 (), pwrite64 ()
-   Copyright (c) 2026 UnixLib Developers.  */
+   Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 /* 2026 (W41, riscos-unixlib-web): read or write at a given offset without
    moving the descriptor's file position, atomically with respect to the

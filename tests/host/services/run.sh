@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for the services database: netlib/ul_serv.c (the parser),
 # netlib/ul_readline.c and netlib/getserv_r.c, against a test services file.
 cd "$(dirname "$0")"

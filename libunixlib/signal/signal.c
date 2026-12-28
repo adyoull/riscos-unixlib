@@ -1,6 +1,7 @@
 /* signal (), siginterrupt ()
  * Written by Nick Burrett, 27 August 1996.
  * Copyright (c) 1996-2008 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <errno.h>

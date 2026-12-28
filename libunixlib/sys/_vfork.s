@@ -1,5 +1,6 @@
 @ vfork, fork
 @ Copyright (c) 2000-2012 UnixLib Developers
+@ Copyright (c) 2026 Andrew Youll.
 
 #include "internal/asm_dec.s"
 

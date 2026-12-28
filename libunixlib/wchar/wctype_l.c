@@ -1,6 +1,7 @@
 /* iswalnum_l(), iswalpha_l(), iswcntrl_l(), iswdigit_l(), iswgraph_l(), towlower_l(),
  * iswprint_l(), iswpunct_l(), iswspace_l(), towupper_l(), iswxdigit_l()
  * Copyright (c) 2010 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  * 2026: guard against wide characters outside the 8-bit ctype tables, as
  * the non-locale versions in wctype.c do.
  */

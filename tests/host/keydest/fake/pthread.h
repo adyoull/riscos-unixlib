@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim for pthread/key.c and pthread/keydest.c: just what they
    use, with the field names of UnixLib's own structures.  */
 #ifndef FAKE_PTHREAD_H

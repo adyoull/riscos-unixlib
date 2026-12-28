@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* mwcruntest: threads on the other cores (5.0.3.13, P17, gate 5).
    With MWC loaded, threads asked for MWC run on the worker cores ("aux"
    threads).  This checks what they do through UnixLib: they really run

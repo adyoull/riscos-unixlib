@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* lseektest: lseek past the end of a file (riscos-unixlib 5.0.3.9, from
    the Web Browser: SQLite reads 16 bytes at offset 24 of a new database,
    and on RISC OS the lseek made the file 24 zero bytes, so it was "not a

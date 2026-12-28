@@ -1,6 +1,7 @@
 @ Exception handling support
 @ This source is used by the call frame C++ exception handling code.
 @ Copyright (c) 2009-2011 UnixLib Developers
+@ Copyright (c) 2026 Andrew Youll.
 
 @ The SharedCLibrary versions of these routines may be called in either
 @ USR mode or, in the case of a module, SVC mode. In the latter case,

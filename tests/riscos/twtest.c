@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* twtest: timed waits and semaphores (riscos-unixlib P4, 5.0.3.11; Rob
    Heaton's riscos-gcc16 reports 11 and 24).
 

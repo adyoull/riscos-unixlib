@@ -1,5 +1,6 @@
 /* 2026 (P13): which thread is running, for threads that may run on
-   another core (MWC).  Copyright (c) 2026 UnixLib Developers.  */
+   another core (MWC).  Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #ifndef __INTERNAL_IDENTITY_H
 #define __INTERNAL_IDENTITY_H

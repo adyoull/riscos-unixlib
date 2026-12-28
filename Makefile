@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Youll.
 # riscos-unixlib: shortcuts for the scripts in build/, tests/ and tools/.
 # See docs/MAINTAINING.md.
 

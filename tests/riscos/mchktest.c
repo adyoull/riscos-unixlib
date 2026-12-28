@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* mchktest: UnixLib$MallocCheck (P159).
    mchktest ok      many mallocs, reallocs and frees on 4 threads (two
                     asked for other cores): must print PASS with the

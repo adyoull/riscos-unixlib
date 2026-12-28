@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* getenv keeps a thread's last 8 values of RISC OS variables (P186, asked
    for by Strada).  Before threads, on core 0's threads, and on other cores
    if MWC is loaded.  */

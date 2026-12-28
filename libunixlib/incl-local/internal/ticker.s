@@ -1,5 +1,6 @@
 @ Thread ticker routines, shared by the PThreadTicker module and UnixLib
 @ Copyright (c) 2026 UnixLib Developers
+@ Copyright (c) 2026 Andrew Youll.
 @
 @ TICKER_ROUTINES p assembles five routines, all called with ip (r12) =
 @ the program's pthread RMA block (struct __pthread_callevery_block,

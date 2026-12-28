@@ -1,5 +1,6 @@
 /* UnixLib global variable.
-   Copyright (c) 2011 UnixLib Developers.  */
+   Copyright (c) 2011 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <stddef.h>
 #include <internal/unix.h>

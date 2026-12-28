@@ -1,3 +1,4 @@
+dnl Copyright (c) 2026 Andrew Youll.
 dnl UnixLib RISC OS C Runtime Library
 dnl Derived from libgfortran and designed to fit into the GCC build
 dnl structure and be automatically built as it is.

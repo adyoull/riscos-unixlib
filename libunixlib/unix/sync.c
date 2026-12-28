@@ -1,5 +1,6 @@
 /* Synchronise unwritten data in buffers to disk.
-   Copyright (c) 2004-2011 UnixLib Developers.  */
+   Copyright (c) 2004-2011 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <unistd.h>

@@ -1,5 +1,6 @@
 /* __stat () : common stat operation.
-   Copyright (c) 2002-2013 UnixLib Developers.  */
+   Copyright (c) 2002-2013 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <sys/stat.h>
 

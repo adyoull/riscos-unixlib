@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* posix_spawn, posix_spawnp and their attribute and file-action calls.
    2026 (P96): new, for the OpenJDK port (ProcessBuilder).
 

@@ -1,5 +1,6 @@
 /* Get ARM CPU Architecture.
    Copyright (c) 2007-2011 UnixLib Developers
+   Copyright (c) 2026 Andrew Youll.
    Written by John Tytgat.  */
 
 #include "internal/asm_dec.s"

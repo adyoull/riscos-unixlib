@@ -1,5 +1,6 @@
 /* Internal UnixLib sys/stat.h
  * Copyright (c) 2008-2013 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __SYS_STAT_H

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* ftprobe: what the load that first touches a stack page gets.
    ARMEABISupport maps a thread's stack a page at a time and completes the
    access that touched the page itself.  On a Pi 4 (RISC OS 5.31,

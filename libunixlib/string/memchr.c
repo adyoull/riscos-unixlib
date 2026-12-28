@@ -1,5 +1,6 @@
 /* memchr ()
  * Copyright (c) 2000-2008 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  *
  * 2026 (C5): a word at a time once aligned (it was about 2 instructions
  * a byte).  Same results as before.

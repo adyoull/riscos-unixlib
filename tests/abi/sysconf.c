@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* <unistd.h>: every _SC_ name has a value of its own (2026, C2).
    _SC_PAGE_SIZE = _SC_PAGESIZE used to restart the numbering, so
    _SC_NPROCESSORS_ONLN equalled _SC_BC_DIM_MAX and sysconf gave 2048.

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* mwctest: asking for threads on other cores (5.0.3.13, P14).
    - UnixLib$MWC read by the first pthread_create, in the natural order.
      "env1": this program sets the variable to 1 just before, and puts

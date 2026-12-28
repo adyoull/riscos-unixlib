@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for pthread/keydest.c (P135): thread exit's key destructors
    as POSIX has them.  A destructor sees the thread's other keys' values
    (with a destructor or not, whatever the order they were set in); its

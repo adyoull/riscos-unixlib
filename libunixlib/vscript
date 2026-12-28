@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 VERSION {
     /* The following symbols are global in the library, but they
     shouldn't be visible outside it as they are not part of its

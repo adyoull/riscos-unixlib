@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* itimertest: interval timers (riscos-unixlib).
 
    1. setitimer (ITIMER_REAL) with a first expiry of 200 ms and an interval

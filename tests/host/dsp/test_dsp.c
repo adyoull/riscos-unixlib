@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host tests for UnixLib's /dev/dsp (sound/dsp.c) against a fake
    SharedSoundBuffer/StreamManager and a fake DigitalRenderer. */
 #include <stdio.h>

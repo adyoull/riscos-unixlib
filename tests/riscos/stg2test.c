@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Strada's stage 2 in small (2026-12-02): a Wimp task whose first thread
    is the pump (Wimp_PollIdle with MWC 0.09's forward word as its poll
    word), and whose busy thread runs on another core (MWC) and faults.

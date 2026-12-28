@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim, included first: the host's own pthread types get other
    names, so fake/pthread.h can define UnixLib's.  */
 #define pthread_t host_pthread_t

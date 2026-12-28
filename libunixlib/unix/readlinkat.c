@@ -1,5 +1,6 @@
 /* readlinkat ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P70): POSIX.1-2008; see unix/atpath.c for DIRFD.  One function
    to a file, so a program with its own copy of one (gnulib's) still

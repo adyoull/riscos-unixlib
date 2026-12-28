@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 // finitest: the program's .fini_array runs at exit (riscos-unixlib I1,
 // first 5.0.3.4-rc1, again 5.0.3.11; Rob Heaton's riscos-gcc16 report 22).
 //

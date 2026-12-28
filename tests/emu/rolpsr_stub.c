@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Entry points for tests/emu/rolpsr_test.py (P188).  Not a RISC OS
    program.  */
 #define __UL_RAW_RUNNING_THREAD 1

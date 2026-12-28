@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Just what pthread/ticker.c needs from UnixLib's internal <pthread.h>.
    The field names must match incl-local/pthread.h (the layout doesn't
    matter here; pthinit.c checks it against asm_dec.s).  */

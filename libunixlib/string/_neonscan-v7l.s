@@ -3,6 +3,7 @@
 @ processor has NEON (internal/neon.h); those keep their word-at-a-time
 @ code for short blocks and for processors without it.
 @ Copyright (c) 2026 UnixLib Developers.
+@ Copyright (c) 2026 Andrew Youll.
 @
 @ The callers load a byte of each page from ARM code before these read
 @ it: a NEON load that is the first touch of a stack page ARMEABISupport

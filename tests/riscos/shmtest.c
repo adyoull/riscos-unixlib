@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* shmtest: POSIX shared memory and ARMEABISupport's fds (riscos-unixlib
    Q1).  Works with ARMEABISupport 1.05 and 1.07+; says which it found.
    With 1.07+ it also tries a shared file (O_SHAREDFILE).  */

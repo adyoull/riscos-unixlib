@@ -1,5 +1,6 @@
 /* Internal UnixLib dirent.h
  * Copyright (c) 2000-2012 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __DIRENT_H

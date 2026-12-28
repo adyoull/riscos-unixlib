@@ -1,5 +1,6 @@
 /* strnicmp (), strncasecmp ()
  * Copyright (c) 2000-2011 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <string.h>

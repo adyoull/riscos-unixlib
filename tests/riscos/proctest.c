@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* proctest: sysconf's processor count (riscos-unixlib C2, C7).  The
    argument is the count expected: 1 normally, or what UnixLib$Processors
    says (1 to 64; anything else is ignored).  The Obey file Procs runs it

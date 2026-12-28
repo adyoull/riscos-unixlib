@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Check that a libunixlib.a, or a program linked with it, was built
 # consistently: the start-up code (sys/_syslib.s) must claim the whole
 # pthread RMA block, including the room for the ticker handler that

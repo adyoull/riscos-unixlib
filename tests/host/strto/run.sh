@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for C6: strtol and friends against their old versions (git).
 # Built with -m32 where the host can, so long is 32 bits as on RISC OS.
 cd "$(dirname "$0")"

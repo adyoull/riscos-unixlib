@@ -1,6 +1,7 @@
 /* socketpair ()
  * Written by Peter Naulls
  * Copyright (c) 2003-2010 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  *
  * 2026 (N3, from riscos-unixlib-web W8): a loopback TCP connection, made so that
  * it works on RISC OS's Internet stack.  It used to connect to the

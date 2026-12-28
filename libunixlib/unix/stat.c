@@ -1,5 +1,6 @@
 /* UnixLib stat()/stat64() implementation.
-   Copyright (c) 2000-2008 UnixLib Developers.  */
+   Copyright (c) 2000-2008 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <limits.h>

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for common/riscosify.c (__riscosify): Unix names to RISC OS
    names, with no RISC OS underneath (no UnixFS$ directories, no MimeMap,
    no files), so only the name rules are checked. The vectors are the

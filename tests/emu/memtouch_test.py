@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Andrew Youll.
 """M3 and B2: memcpy, memmove, memset, mempcpy, bcopy and setjmp in an ARM
 emulator (Unicorn), on the built libunixlib.a.
 

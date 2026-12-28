@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* cvttest (5.0.3.15-rc10): rint, nearbyint, lrint, llrint and their float
    versions against rounding done here with integers, on halves, around
    powers of two and on 200000 pseudo-random values (P164: lrint (0.5)

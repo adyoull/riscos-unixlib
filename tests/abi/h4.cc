@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* H4 in C++: <math.h>'s long double functions, ::fileno (not a macro
    in C++), and integer_traits-style constants of wchar_t (Boost).  */
 #include "h4.c"

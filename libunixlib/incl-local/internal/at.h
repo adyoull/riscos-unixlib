@@ -1,5 +1,6 @@
 /* 2026 (P70): the *at functions' paths (unix/atpath.c).
-   Copyright (c) 2026 UnixLib Developers.  */
+   Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #ifndef __INTERNAL_AT_H
 #define __INTERNAL_AT_H

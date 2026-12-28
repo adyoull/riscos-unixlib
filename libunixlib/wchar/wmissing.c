@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Wide character functions that UnixLib previously stubbed out with
    "Not implemented" + abort().  These are simple implementations that
    are correct for the 8-bit range UnixLib's ctype tables cover, which is

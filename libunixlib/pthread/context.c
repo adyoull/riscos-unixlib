@@ -1,6 +1,7 @@
 /* Context switching/scheduling.
    Written by Martin Piper and Alex Waugh.
-   Copyright (c) 2002-2010 UnixLib Developers.  */
+   Copyright (c) 2002-2010 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 /* 2026 (P17): this file sets __pthread_running_thread.  */
 #define __UL_RAW_RUNNING_THREAD 1

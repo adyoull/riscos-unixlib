@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for C5: the string functions against their old versions (git).
 # -funsigned-char: plain char is unsigned on ARM, as there.
 cd "$(dirname "$0")"

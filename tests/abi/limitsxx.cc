@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 // <climits> in a C++ constant expression (harfbuzz's hb-meta.hh does this).
 #include <climits>
 template <class T, T v> struct ic { static const T value = v; };

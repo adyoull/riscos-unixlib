@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 #define _GNU_SOURCE 1
 #define _LARGEFILE64_SOURCE 1
 /* rc2iotest: P143-P151 (rc2 I/O fixes).  Run in an empty scratch directory

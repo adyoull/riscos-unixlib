@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* H4: long double maths declared, wchar_t limits from the compiler,
    fileno.  Compiled as C (here) and as C++ (h4.cc).  */
 #include <math.h>

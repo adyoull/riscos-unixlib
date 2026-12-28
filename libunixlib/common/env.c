@@ -1,5 +1,6 @@
 /* Common environment related routines.
-   Copyright (c) 2005-2011 UnixLib Developers.  */
+   Copyright (c) 2005-2011 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <kernel.h>

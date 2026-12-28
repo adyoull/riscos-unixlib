@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Andrew Youll.
 """The heap across several dynamic areas, in an ARM emulator (Unicorn).
 
 Links tests/emu/heap_stub.c with the built libunixlib.a and runs the real

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 #include <sys/types.h>
 struct __unixlib_fd_handle { unsigned int type; void *handle; };
 struct __unixlib_fd { struct __unixlib_fd_handle *devicehandle; unsigned dflag; int fflag; };

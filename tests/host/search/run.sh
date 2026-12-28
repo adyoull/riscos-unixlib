@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for C8 and C9: the string searches and strncpy against their old
 # versions (git).
 # -funsigned-char: plain char is unsigned on ARM, as there.

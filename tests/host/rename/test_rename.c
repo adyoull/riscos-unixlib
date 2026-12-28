@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for stdio/rename.c: a file's type and the type its name
    implies (2026, riscos-gtk). Built with the real common/riscosify.c over
    a fake filing system (a table of objects) and a fake MimeMap that maps

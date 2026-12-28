@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* nosound: does nothing and quits.  Before the fix, any UnixLib program
    quitting stopped DigitalRenderer sound from other programs. */
 #include <stdio.h>

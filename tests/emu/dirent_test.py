@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Andrew Youll.
 """readdir, telldir and seekdir with OS_GBPB 10's offsets as filing systems
 may give them (P189, from fheroes2: Fat32FS), in Unicorn.
 

@@ -305,8 +305,10 @@ Search      (5.0.3.11, C8) strstr, strrchr, strspn, strcspn, strpbrk
             of text. Must print PASS; please say the times.
 StackArea   a program whose threads ran on MWC's worker cores (load MWC
             first) leaves no "mmap#0" dynamic area behind. Must print
-            PASS. It left one of 100 MB for each set of threads (FAIL), until programs
-            couldn't get the address space they needed.
+            PASS. Without P191 it left one of 100 MB for each set of
+            threads on some machines (FAIL; not on RISC OS 5.31 with
+            ARMEABISupport 1.08 and MWC 1.27), until programs couldn't
+            get the address space they needed.
 Strings     (5.0.3.11, C5) strcmp, strncmp, memcmp, strchr, memchr,
             strcasecmp and strncasecmp give exactly the old results for
             every alignment, length and difference, then old and new are

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Word-at-a-time helpers for the string functions (2026, C5).
 
    Only aligned words are read, so a read never crosses into the next page

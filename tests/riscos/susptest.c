@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* susptest: does pthread_suspend_thread really stop a thread?
    (riscos-unixlib P9, from riscos-unixlib-web W3, 2026-10-21)
 

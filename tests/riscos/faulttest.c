@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* faulttest: the exception handlers (riscos-unixlib).
 
    1. An undefined instruction with a SIGILL handler installed: the handler

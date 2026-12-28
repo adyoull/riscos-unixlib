@@ -1,6 +1,7 @@
 /*
  * POSIX Standard 6.5: File Control Operations <fcntl.h>
  * Copyright (c) 2000-2012 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __FCNTL_H

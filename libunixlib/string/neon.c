@@ -1,5 +1,6 @@
 /* 2026 (C11): does the processor have NEON?  Asked once, of VFPSupport.
-   Copyright (c) 2026 UnixLib Developers.  */
+   Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <swis.h>
 #include <internal/neon.h>

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* stacktest: the main thread's stack (P73).
      stacktest        with int __stack_size = 16MB: recursing through 12MB
                       of frames works; prints the stack's bounds.

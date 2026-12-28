@@ -1,6 +1,7 @@
 #!/usr/bin/perl
 # Create UnixLib Makefile.am files for its test suites and include/unixlib/stubs.h.
 # Copyright (c) 2005-2010 UnixLib developers
+# Copyright (c) 2026 Andrew Youll.
 
 use File::Basename;
 $sourceunixlibtree = dirname($0);

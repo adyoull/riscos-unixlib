@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Fake RISC OS for the /dev/dsp host tests: SharedSoundBuffer + StreamManager
    playing in simulated time, SWI lookup, clock, yield. */
 #include <stdarg.h>

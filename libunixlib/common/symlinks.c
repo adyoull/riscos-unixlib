@@ -1,6 +1,7 @@
 /* symlinks.c
  *
  * Copyright 2007-2013 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  *
  * Given a filename, determine if it is a symlink file. If so extract the
  * target file and check again. Repeat until the target filename is not a

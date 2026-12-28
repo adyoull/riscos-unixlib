@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for stdlib/mkdtemp.c (H3, from riscos-unixlib-web W5), using the
    host's mktemp and mkdir.  */
 #include <errno.h>

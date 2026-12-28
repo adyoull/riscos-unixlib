@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* oncetest: pthread_once (riscos-unixlib P3: 5.0.3.4-rc1, again 5.0.3.11; Rob Heaton's
    riscos-gcc16 report 10).
 

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for C6 (stdlib/strtol.c, strtoul.c, strtoll.c, strtoull.c):
    the new versions give exactly the old ones' results, end pointers and
    errno, for every base 0 and 2-36 and strings around the limits.  */

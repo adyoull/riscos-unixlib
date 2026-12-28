@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Like gnulib's <pthread.h> wrapper: the system header is included once,
    inside the wrapper's own guard (tests/abi/check.sh, P64).  */
 #pragma GCC system_header

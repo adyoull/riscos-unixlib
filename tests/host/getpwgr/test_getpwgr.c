@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for grp/getgrgid_r.c, grp/getgrnam_r.c, pwd/getpwuid_r.c and
    pwd/getpwnam_r.c (2026): *result is NULL unless an entry is returned;
    0 for "no such entry", an error number otherwise (ERANGE when a line

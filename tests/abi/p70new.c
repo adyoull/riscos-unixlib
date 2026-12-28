@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* P70, P71: the *at functions, utimensat, futimens and <sys/sysinfo.h>
    are declared and link.  */
 #define _GNU_SOURCE 1

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* P67: on EABI mprotect and madvise are real (sys/mman-armeabi.c), so
    <unixlib/stubs.h> mustn't call them stubs; link still is one.  */
 #include <unistd.h>

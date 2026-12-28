@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* pmptest: anonymous mappings in UnixLib's own area (riscos-unixlib-web W29).
 
    pmptest          the checks below, then a summary line

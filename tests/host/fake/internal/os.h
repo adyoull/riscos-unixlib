@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 #include "../kernel.h"
 int __ul_seterr (const _kernel_oserror *e, int en);
 void __pthread_enable_ints (void);

@@ -1,6 +1,7 @@
 /* tzset ()
  * Written by Nick Burrett on 12 July 1997.
  * Copyright (c) 1997-2010 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <ctype.h>

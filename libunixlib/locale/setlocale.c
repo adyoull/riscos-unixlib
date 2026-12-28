@@ -1,6 +1,7 @@
 /* setlocale ()
  * Written by Nick Burrett, 20 July 1997.
  * Copyright (c) 1997-2012 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <ctype.h>

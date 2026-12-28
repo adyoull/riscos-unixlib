@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for pthread/mutex.c and pthread/lock.c (P74): the lock-free
 # fast paths with the general code, on real host threads (several cores).
 # A lost wakeup hangs: the run is given 120 s.

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for common/prefix.c: __get_dde_prefix measures the prefix up
    to its control-character terminator.  It used to test the first
    character over and over, so with a prefix set it never returned.  */

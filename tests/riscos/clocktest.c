@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* clocktest: the monotonic clock (riscos-unixlib T6, from riscos-unixlib-web W32).
 
    Checks: clock_gettime (CLOCK_MONOTONIC) never goes backwards over

@@ -1,5 +1,6 @@
 /* A set of byte values as a 256-bit map, for strspn, strcspn and strpbrk.
-   Copyright (c) 2026 UnixLib Developers.  */
+   Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #ifndef __INTERNAL_BYTESET_H
 #define __INTERNAL_BYTESET_H

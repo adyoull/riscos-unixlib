@@ -11,6 +11,10 @@ Other sections are (c) 1999-2011 Nick Burrett, John Tytgat, Peter Naulls,
 Lee Noar, Peter Teichmann, Alex Waugh, Christian Ludlam, Theo Markettos,
 Graham Shaw, James Bursa and John-Mark Bell.
 
+The changes made in riscos-unixlib, an unofficial fork, since September 2026
+are Copyright (c) 2026 Andrew Youll, except where a file names someone else,
+and are under the same licence as the file they are in.
+
 In January 2005, permission was obtained from all relevant contributors
 by Peter Naulls to license all past and present contributions to UnixLib
 (where possible) under the revised BSD license.  The license is included

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for C5 (string/strcmp.c, strncmp.c, memcmp.c, strchr.c,
    memchr.c, stricmp.c, strnicmp.c): the new word-at-a-time and fast-path
    versions (new_*) give exactly the results of the old ones (old_*, from

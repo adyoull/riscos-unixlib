@@ -1,5 +1,6 @@
 /* __get_file_ino ()
  * Copyright (c) 2000-2012 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <stddef.h>

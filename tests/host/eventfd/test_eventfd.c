@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for unix/eventfd.c: the counter is only loaded and stored with
    thread switching held off, the hold is always released (and released
    before pthread_yield), and read/write/select keep their meaning.  */

@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for P164 and P166 (lrint and rint's family) and P165 (vasprintf): the library's
 # source, renamed, under tests/riscos/cvttest.c.  -m32 isn't needed: a long
 # is only wider, and x86 and ARM both turn the old shift by 1043 into 19.

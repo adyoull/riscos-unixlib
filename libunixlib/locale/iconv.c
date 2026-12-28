@@ -1,6 +1,7 @@
 /* iconv_open (), iconv (), iconv_close ()
  * Written by Peter Naulls
  * Copyright (c) 2004-2012 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <errno.h>

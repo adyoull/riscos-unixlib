@@ -6,6 +6,7 @@
 
 /* net/if.h -- declarations for inquiring about network interfaces
    Copyright (C) 1997,98,99,2000,2001 Free Software Foundation, Inc.
+   Copyright (c) 2026 Andrew Youll.
    This file is part of the GNU C Library.
 
    The GNU C Library is free software; you can redistribute it and/or

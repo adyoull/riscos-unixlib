@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* fxtest: fork/vfork/exec from a threaded program (riscos-unixlib).
 
    A UnixLib fork/vfork child that exited used to tear down its parent's

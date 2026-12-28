@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2000-2022 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __INTERNAL_SWIPARAMS_H

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* C8: compare the new strrchr, strstr, strspn, strcspn, strpbrk and memmem
    with the old ones on random input, at every alignment, and with the
    haystack ending at a page with no access after it.  C9: strncpy, the

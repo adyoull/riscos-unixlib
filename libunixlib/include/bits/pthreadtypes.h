@@ -2,6 +2,7 @@
  * bits/pthreadtypes.h - the pthread types, on their own
  * Copyright (c) 2002-2015 UnixLib Developers
  * Copyright (c) 2026 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  *
  * 2026 (P64): the types that were inside <pthread.h>, moved here
  * unchanged, as glibc has them.  <stdio.h>, <signal.h>, <errno.h> and

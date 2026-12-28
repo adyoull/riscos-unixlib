@@ -1,5 +1,6 @@
 /* Get time in seconds.
-   Copyright (c) 2005-2014 UnixLib Developers.  */
+   Copyright (c) 2005-2014 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <kernel.h>
 #include <time.h>

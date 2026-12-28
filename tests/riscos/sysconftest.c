@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* sysconftest: sysconf's answer can change while a program runs (P61).
    _SC_NPROCESSORS_ONLN is 1 until the program opts in to MWC with
    pthread_mwc_default_np (1), then the workers + 1.  With sysconf

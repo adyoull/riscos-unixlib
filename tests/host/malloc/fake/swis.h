@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 #define OS_Find 0x0D
 #define OS_Args 0x09
 #define OS_GBPB 0x0C

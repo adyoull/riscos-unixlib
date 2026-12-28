@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Andrew Youll.
 """The big lock and pthread_yield on RISC OS on Linux (P188, Unicorn).
 
 There everything runs in the processor's own user mode, where the mode, I

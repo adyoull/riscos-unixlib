@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* efdtest: eventfd used between threads (riscos-unixlib, 2026-10-03).
    Two threads write 1 to an eventfd as fast as they can for about 10
    seconds while the main thread reads it (non-blocking); every write must

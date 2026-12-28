@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Print the commit that imported GCCSDK's UnixLib unchanged (the newest one
 # whose message starts "Import UnixLib" or "Update UnixLib"). Our changes
 # are everything after it.

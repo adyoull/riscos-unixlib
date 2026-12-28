@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for unix/eventfd.c (the counter's read-modify-write).
 cd "$(dirname "$0")"
 mkdir -p out

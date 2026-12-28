@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* A heap past 128 MB (riscos-unixlib 5.0.3.1-rc3).
 
    RISC OS 5 gives a dynamic area at most 128 MB, so a heap in one area

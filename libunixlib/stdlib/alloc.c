@@ -1,5 +1,6 @@
 /* Doug Lea's malloc, modified for UnixLib.
-   Copyright (c) 2005-2008 UnixLib Devlopers.  */
+   Copyright (c) 2005-2008 UnixLib Devlopers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 /* Original version is public domain.  */
 

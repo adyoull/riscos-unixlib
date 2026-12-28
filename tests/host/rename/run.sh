@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for stdio/rename.c with common/riscosify.c: a file's type and
 # the type its name implies, over a fake filing system and MimeMap.
 # Not PIE: riscosify.c passes the name to MimeMap as an int, so the test's

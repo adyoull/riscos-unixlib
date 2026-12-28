@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /*
  * statvfs, fstatvfs: information about a file system (POSIX).
  * 2026 (P93): new in riscos-unixlib, for the OpenJDK port (java.nio

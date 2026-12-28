@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Fake <internal/unix.h>: just what the sound code reads.  */
 struct fake_callevery_block { int pthread_worksemaphore; };
 struct ul_global

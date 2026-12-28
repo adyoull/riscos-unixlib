@@ -1,5 +1,6 @@
 @ Signal exception handling
 @ Copyright (c) 2002-2014 UnixLib Developers
+@ Copyright (c) 2026 Andrew Youll.
 
 @ This file handles all the hairy exceptions that can occur when a
 @ program runs. This includes hardware exceptions like data abort and

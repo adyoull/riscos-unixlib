@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* mcachetest: a program's own limit for the own mmap area's page cache
    (P60): `int __unixlib_mmap_cache_mb = 4;' here.  8 mappings of 1 MB
    are made, written and unmapped: at most 4 MB stay cached, unless

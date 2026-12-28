@@ -1,5 +1,6 @@
 /* 2026 (C11): NEON loops for long blocks, used only when the processor
-   has NEON.  Copyright (c) 2026 UnixLib Developers.  */
+   has NEON.  Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #ifndef __INTERNAL_NEON_H
 #define __INTERNAL_NEON_H

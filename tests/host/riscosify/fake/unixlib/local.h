@@ -1,5 +1,6 @@
 /* UnixLib internal function declarations.
-   Copyright (c) 2002-2014 UnixLib Developers.  */
+   Copyright (c) 2002-2014 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #ifndef __UNIXLIB_LOCAL_H
 #define __UNIXLIB_LOCAL_H 1

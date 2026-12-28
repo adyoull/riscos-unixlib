@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /*
  * getifaddrs, freeifaddrs: the network interfaces and their addresses.
  * 2026 (P97): new in riscos-unixlib, for the OpenJDK port

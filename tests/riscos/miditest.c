@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* miditest: play a scale and chords through UnixLib's /dev/midi
    (the MIDISynth module, or external MIDI through the MIDI module). */
 #include <errno.h>

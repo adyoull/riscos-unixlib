@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim: the two structures as in incl-local/internal/fd.h.  */
 struct __unixlib_fd_handle
 {

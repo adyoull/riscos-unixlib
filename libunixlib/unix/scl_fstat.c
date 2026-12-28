@@ -1,5 +1,6 @@
 /* fstat() for SCL.
-   Copyright (c) 2012 UnixLib Developers.  */
+   Copyright (c) 2012 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <stdio.h>

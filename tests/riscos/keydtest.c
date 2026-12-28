@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* keydtest: thread-specific data destructors at thread exit while other
    threads use malloc (riscos-unixlib K13, from riscos-unixlib-web W46:
    pthread_exit freed each key node with switching on, so a thread in

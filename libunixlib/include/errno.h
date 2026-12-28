@@ -2,6 +2,7 @@
  * ANSI Standard 4.1.3: Errors <errno.h>
  * Copyright (c) 1997-2005 Nick Burrett
  * Copyright (c) 2000-2012 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 /*

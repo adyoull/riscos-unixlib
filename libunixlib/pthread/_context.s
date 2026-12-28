@@ -1,6 +1,7 @@
 @ Low level context switching code
 @ Written by Martin Piper and Alex Waugh
 @ Copyright (c) 2002-2012 UnixLib Developers
+@ Copyright (c) 2026 Andrew Youll.
 
 @ The context switcher works as follows:
 @

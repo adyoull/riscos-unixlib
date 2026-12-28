@@ -2,6 +2,7 @@
  * Search for an entry with a matching username (re-entrant version).
  * Written by Nick Burrett, 10 December 1997.
  * Copyright (c) 1997-2010 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <stddef.h>

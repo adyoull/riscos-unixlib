@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* This file 'buildoptions.h' contains the default UnixLib build options.  */
 
 /* Set to 1 if runtime paranoid checks need to be performed. Otherwise

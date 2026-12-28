@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for pthread/heldwait.c (waiting inside a held call).
 cd "$(dirname "$0")"
 mkdir -p out

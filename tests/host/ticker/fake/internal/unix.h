@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Just the __ul_global fields pthread/ticker.c uses.  */
 struct ul_global
 {

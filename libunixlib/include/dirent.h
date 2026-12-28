@@ -1,6 +1,7 @@
 /*
  * POSIX Standard 5.1.2: Directory Operations <dirent.h>
  * Copyright (c) 2000-2008 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __DIRENT_H

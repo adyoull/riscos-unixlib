@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for getenv (unix/ul_getenv.c, P186), with AddressSanitizer: each
 # thread's last 8 values stay valid, and all are freed when it ends.
 # (__getenv_from_os is replaced by the test's: its SWI takes 32-bit

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* renametest: rename() of a file whose type isn't the one MimeMap gives
    its extension (riscos-unixlib M1, from riscos-gtk: Claws Mail couldn't
    save folderlist.xml when it was Text). Needs MimeMap (the desktop) to

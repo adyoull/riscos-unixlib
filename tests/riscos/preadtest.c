@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* preadtest: pread and pwrite (W41).  Reads and writes at an offset leave
    the file position alone, past the end gives 0, pwrite past the end
    fills the gap with zeros, pipes give ESPIPE, and threads reading at

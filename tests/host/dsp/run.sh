@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host tests for sound/dsp.c against the fake RISC OS in ../fake.
 # dsp.c is copied into out/ first so that its #include "DRender.h" picks up
 # the fake DigitalRenderer (../fake/DRender.h) instead of the real one.

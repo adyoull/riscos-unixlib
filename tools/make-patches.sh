@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Regenerate patches/*.diff from the git history.
 #   tools/make-patches.sh          write them
 #   tools/make-patches.sh --check  fail if the committed ones are out of date

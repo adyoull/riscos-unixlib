@@ -1,6 +1,7 @@
 /*
  * Written by Alex Waugh
  * Copyright (c) 2002-2010 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __SCHED_H

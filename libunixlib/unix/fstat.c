@@ -1,5 +1,6 @@
 /* fstat (), fstat64 ()
  * Copyright (c) 2000-2013 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <errno.h>

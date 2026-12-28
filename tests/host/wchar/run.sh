@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host tests for swprintf/wcsftime and the wcsto* conversions in
 # wchar/wmissing.c.  Only those functions (and their helpers) are compiled,
 # renamed, from the real file.

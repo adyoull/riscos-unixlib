@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Youll.
 """What rolpsr_test.py and dirent_test.py share: link a stub with the built
 libunixlib.a and run its functions in Unicorn, with the SWIs faked."""
 import os

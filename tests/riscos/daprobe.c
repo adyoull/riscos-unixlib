@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Dynamic area probe (riscos-unixlib): which way can a UnixLib heap get
    past 128 MB for a single block?  Changes nothing outside itself: every
    area it makes is removed before it ends.

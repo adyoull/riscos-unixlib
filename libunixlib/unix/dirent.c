@@ -1,5 +1,6 @@
 /* Perform operations on a directory.
-   Copyright (c) 2002-2013 UnixLib Developers.  */
+   Copyright (c) 2002-2013 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <dirent.h>
 #include <errno.h>

@@ -2,6 +2,7 @@
  * ISO C99 Standard: 7.23 Date and Time <time.h>.
  * Copyright (c) 1997-2005 Nick Burrett
  * Copyright (c) 2000-2014 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __TIME_H

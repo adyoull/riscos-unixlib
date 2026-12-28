@@ -1,5 +1,6 @@
 /* getentropy ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P68): as glibc, OpenBSD and POSIX 2024: up to 256 random bytes
    from the CryptRandom module (unix/getrandom.c).  More than 256: EIO,

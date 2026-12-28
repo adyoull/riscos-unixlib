@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Youll.
 # A port's build on GitHub, in the riscos-crossdev container image.
 # Copy to .github/workflows/riscos-build.yml in your repository. The image
 # is the one for the riscos-crossdev release named in .riscos-deps at the

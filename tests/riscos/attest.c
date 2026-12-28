@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* attest: P69-P71 (8 Dec 2026).  Each check prints "ok" or "WRONG";
    PASS at the end if none were wrong.
    - clock () counts from the program's start (P69): small at start, and

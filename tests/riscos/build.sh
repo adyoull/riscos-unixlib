@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Build the RISC OS tests (sound, exit, fsync) against this repo's libunixlib and zip them.
 # GCCSDK_ENV (default ~/gccsdk/env); run build/build-unixlib.sh first.
 cd "$(dirname "$0")"

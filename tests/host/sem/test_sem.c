@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for pthread/sem.c (2026, riscos-mesa): sem_wait blocks and
    sem_timedwait works.
 

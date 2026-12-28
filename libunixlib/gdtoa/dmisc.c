@@ -4,6 +4,7 @@ The author of this software is David M. Gay.
 
 Copyright (C) 1998 by Lucent Technologies
 All Rights Reserved
+Copyright (c) 2026 Andrew Youll.
 
 Permission to use, copy, modify, and distribute this software and
 its documentation for any purpose and without fee is hereby

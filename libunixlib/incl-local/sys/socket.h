@@ -1,5 +1,6 @@
 /* Internal UnixLib sys/socket.h
  * Copyright (c) 2008-2012 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef _SYS_SOCKET_H

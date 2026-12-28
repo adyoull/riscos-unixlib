@@ -1,5 +1,6 @@
 /* memcmp (), bcmp ()
  * Copyright (c) 2000-2008 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  *
  * 2026 (C5): a word at a time when both blocks have the same alignment
  * (it was about 5 instructions a byte).  Same results as before: the

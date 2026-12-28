@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Youll.
 # Build elf2aif on Linux/macOS (host), or cross-compile it for RISC OS with GCCSDK.
 CC ?= cc
 CFLAGS ?= -O2

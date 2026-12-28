@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* In strict ISO C (-std=c99) nothing new is declared, so a program may
    still use these names for its own static functions.  */
 #include <string.h>

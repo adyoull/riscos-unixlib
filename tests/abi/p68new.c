@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* P65-P68: everything new is declared and links.  */
 #define _GNU_SOURCE 1
 #include <fcntl.h>

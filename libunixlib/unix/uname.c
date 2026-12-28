@@ -1,5 +1,6 @@
 /* uname ()
  * Copyright (c) 2000-2008 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <errno.h>

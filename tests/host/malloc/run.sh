@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for stdlib/alloc.c (P53: the large bins' ring of sizes).
 # alloc.c is included by the test, with fakes for UnixLib's heap.
 cd "$(dirname "$0")"

@@ -1,6 +1,7 @@
 /*
  * POSIX Standard 2.10: Symbolic Constants <unistd.h>.
  * Copyright (c) 2000-2013 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __UNISTD_H

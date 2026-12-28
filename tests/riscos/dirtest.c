@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* readdir, telldir, seekdir and rewinddir on the drive of the current
    directory (P189, from fheroes2: a directory on Fat32FS was listed as
    empty).  Makes a directory "ULDirTest" with 300 files here, lists it, and

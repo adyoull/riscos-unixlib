@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* stoptest: Alt+Break's "Stop" on a busy UnixLib program (P59, from
    riscos-unixlib-web W47's test, by Andrew Youll).
 

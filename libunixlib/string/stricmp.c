@@ -1,5 +1,6 @@
 /* Case insensitive string comparison.
-   Copyright (c) 2002-2011 UnixLib Developers.  */
+   Copyright (c) 2002-2011 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <string.h>
 #include <strings.h>

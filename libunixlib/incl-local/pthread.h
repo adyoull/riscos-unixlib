@@ -1,6 +1,7 @@
 /* Internal UnixLib pthread.h
  * Written by Alex Waugh.
  * Copyright (c) 2002-2019 UnixLib Developers.
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifdef __TARGET_SCL__

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Run by scanf_test.py in an ARM emulator: sscanf with each length
    modifier, into fields pre-filled with 0x5A, on the real target (32-bit
    long), so a store of the wrong size shows.  */

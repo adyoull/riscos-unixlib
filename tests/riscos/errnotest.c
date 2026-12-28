@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* errnotest: errno through __errno_location () (5.0.3.13, P13).
    - errno set by a failing call is seen by the macro and by the old
      global (what programs built with older headers read);

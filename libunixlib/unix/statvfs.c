@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* statvfs, fstatvfs (and their 64-bit forms), statfs, fstatfs.
    2026 (P93): new, for the OpenJDK port (java.nio FileStore,
    File.getFreeSpace / getTotalSpace / getUsableSpace).  statfs and

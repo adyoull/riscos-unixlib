@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Youll.
 # Once a day, see whether any repository named in .riscos-deps has a newer
 # release than the one pinned there (riscos-crossdev, riscos-mesa,
 # riscos-ffmpeg, ...). If one has, move the pin, build and test this

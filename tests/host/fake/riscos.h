@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 struct fake {
   int modules, open, opens, closes, paused, stall, rate, blocksize, sm_limit, blocks, yields, ints_toggles;
   int fatal_yields, clock_plays;   /* yields with the hold taken; clock() plays */

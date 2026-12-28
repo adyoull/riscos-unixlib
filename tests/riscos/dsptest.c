@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* dsptest: play a tone (or a PCM .wav) through UnixLib's /dev/dsp.
    dsptest [-s secs] [-r rate] [-m] [-f s16|s16be|u8|s8|ulaw] [-n] [-F frag]
            [-d] [-q] [file.wav]

@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for the re-entrant group and password lookups (getgrgid_r,
 # getgrnam_r, getpwuid_r, getpwnam_r), with /etc/group and /etc/passwd
 # redirected to files the test writes.

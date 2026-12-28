@@ -1,5 +1,6 @@
 /* UnixLib tty device driver.
-   Copyright (c) 2000-2011 UnixLib Developers.  */
+   Copyright (c) 2000-2011 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #define _BSD_SOURCE
 

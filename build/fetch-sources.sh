@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Fetch the sources the build needs into build/src (or $SRC_DIR) and check
 # them.  Safe to run again: anything already there and correct is kept.
 #

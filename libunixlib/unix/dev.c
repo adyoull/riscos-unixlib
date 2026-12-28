@@ -1,5 +1,6 @@
 /* Low-level device handling.
-   Copyright (c) 2002-2020 UnixLib Developers.  */
+   Copyright (c) 2002-2020 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <ctype.h>
 #include <dirent.h>

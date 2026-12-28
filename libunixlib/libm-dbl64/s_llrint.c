@@ -1,6 +1,7 @@
 /* Round argument to nearest integral value according to current rounding
    direction.
    Copyright (C) 1997 Free Software Foundation, Inc.
+   Copyright (c) 2026 Andrew Youll.
    This file is part of the GNU C Library.
    Contributed by Ulrich Drepper <drepper@cygnus.com>, 1997.
 

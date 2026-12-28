@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim.  */
 extern int __pthread_disable_ints (void);
 extern int __pthread_enable_ints (void);

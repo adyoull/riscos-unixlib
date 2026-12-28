@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for __pthread_held_wait: never yields with switching held
    off, releases exactly one level, puts back the hold and its return
    address, refuses when the hold is nested, and tests for cancellation

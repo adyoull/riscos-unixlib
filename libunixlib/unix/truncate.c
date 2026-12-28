@@ -1,5 +1,6 @@
 /* Truncate a file to a specified length.
-   Copyright (c) 2005-2021 UnixLib Developers.  */
+   Copyright (c) 2005-2021 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <limits.h>

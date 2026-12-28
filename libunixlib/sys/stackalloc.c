@@ -1,5 +1,6 @@
 /* Non-contiguous stack chunk allocator.
    Copyright (c) 2002-2010 UnixLib Devlopers.
+   Copyright (c) 2026 Andrew Youll.
    Written by Alex Waugh, January 2002. */
 
 /****************************************************************************

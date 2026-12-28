@@ -1,6 +1,7 @@
 /* warn (), warnc (), vwarn (), vwarnc (), warnx (), vwarnx (), err (),
    errc (), verr (), verrc (), errx (), verrx ().
-   Copyright (c) 2012 UnixLib Developers.  */
+   Copyright (c) 2012 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <err.h>
 #include <errno.h>

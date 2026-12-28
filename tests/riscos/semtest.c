@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* semtest: semaphores (riscos-unixlib P7, from riscos-mesa). sem_wait
    blocks instead of polling, sem_timedwait works (it was ENOSYS), and a
    sem_post from a signal handler doesn't stop the program.  */

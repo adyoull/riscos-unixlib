@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # The build that GitHub runs (.github/workflows/riscos-build.yml and
 # riscos-deps-update.yml), in the riscos-crossdev container image named in
 # .riscos-deps. From a clean checkout, with nothing put in by hand:

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* getauxval.
    2026 (P109): new in riscos-unixlib, for libraries that ask the CPU's
    features as on Linux (pixman, libjpeg-turbo, libwebp...).  RISC OS

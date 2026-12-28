@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for common/riscosify.c: Unix to RISC OS name rules, with every
 # SWI failing (no special directories, no MimeMap, no files).
 cd "$(dirname "$0")"

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* strtest: the string compares and searches of 5.0.3.11 (C5) on the real
    processor give exactly the results of the old byte-by-byte versions
    (copied below from 5.0.3.10), for every alignment of both arguments

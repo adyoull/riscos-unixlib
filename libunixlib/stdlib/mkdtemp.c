@@ -1,5 +1,6 @@
 /* mkdtemp ()
    Copyright (c) 2026 riscos-unixlib (unofficial fork).
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (H3, from riscos-unixlib-web W5): POSIX.1-2008 mkdtemp was
    missing; WebKit's WTF (FileSystem.cpp) uses it.  Makes a new directory, mode 0700, from a

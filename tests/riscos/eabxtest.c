@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* eabxtest: does ARMEABISupport still know this program when it exits?
    (riscos-unixlib, 2026-10-03)
 

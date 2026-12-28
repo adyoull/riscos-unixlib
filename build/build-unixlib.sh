@@ -1,4 +1,5 @@
 #!/bin/bash -e
+# Copyright (c) 2026 Andrew Youll.
 # Build libunixlib.a (and optionally the shared library) from this repo's
 # libunixlib/ with an installed GCCSDK GCC 10 cross compiler, without
 # rebuilding GCC.

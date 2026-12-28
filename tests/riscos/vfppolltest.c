@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* VFPPoll: which VFP context is active when Wimp_Poll returns, after
    other UnixLib programs have started and exited (2026-11-11, from the
    Web Browser project's report: Strada's browser task stopped with

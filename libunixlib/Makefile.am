@@ -1,5 +1,6 @@
 # Automake style makefile for UnixLib
 # Copyright (c) 2005-2019 UnixLib developers
+# Copyright (c) 2026 Andrew Youll.
 # Written by Nick Burrett <nick@sqrt.co.uk>
 
 # Directory where headers will be installed.

@@ -1,5 +1,6 @@
 /* Written by Martin Piper and Alex Waugh.
-   Copyright (c) 2002, 2003, 2004, 2005, 2006, 2026 UnixLib Developers.  */
+   Copyright (c) 2002, 2003, 2004, 2005, 2006, 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <pthread.h>
 

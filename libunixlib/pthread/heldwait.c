@@ -1,5 +1,6 @@
 /* __pthread_held_wait ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026: library code that has to wait for another thread from inside a
    call that holds thread switching off (write () with

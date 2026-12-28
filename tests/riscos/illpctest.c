@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* illpctest: the pc a SIGILL handler is given for an undefined
    instruction must be the instruction's own address, in ARM and in Thumb
    code (2026, P121).  In Thumb state the CPU's return address for an

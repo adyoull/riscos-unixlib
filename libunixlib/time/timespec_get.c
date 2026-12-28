@@ -1,5 +1,6 @@
 /* timespec_get ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P68): C11.  <time.h> defined TIME_UTC but declared timespec_get
    only for the SharedCLibrary build, which has it from the SCL; UnixLib

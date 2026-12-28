@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test prelude: rename the few calls the fake RISC OS provides
    (system headers first, so their declarations keep the real names). */
 #include <stddef.h>

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* getifaddrs, freeifaddrs.
    2026 (P97): new, for the OpenJDK port (java.net.NetworkInterface).
 

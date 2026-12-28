@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim for stdio/rename.c (with common/riscosify.c), included
    first. The SWIs are faked by test_rename.c: a small table of files and
    directories, and a MimeMap that knows .xml, .html and .txt.  */

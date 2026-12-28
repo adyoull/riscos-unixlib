@@ -1,5 +1,6 @@
 /* 2026 (P14): asking for threads on other cores (MWC).
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    A program asks with pthread_attr_setmwc_np, for one thread, or with the
    system variable UnixLib$MWC set to 1 before it starts, for every thread
@@ -116,12 +117,14 @@ __ul_commit_stack (void *handle)
    stack overflow faults there, as with an ordinary stack).  The block's
    contents are left as they come: a stack needs no zeroing.
 
-   2026: from UnixLib's own mmap area (sys/mman-pmp.c) first, which goes
-   when the program exits.  ARMEABISupport's areas can't be removed once
-   made, and it makes a new one when the last thread's stack has gone, so
-   each time a program ran a set of threads on other cores and joined them,
-   an empty 100 MB "mmap#0" area was left behind; after about 20 there
-   wasn't the address space for another, until a restart.
+   P191 (David Sharp): from UnixLib's own mmap area (sys/mman-pmp.c)
+   first, which keeps the pages of a stack that has gone for the next one
+   and is removed when the program exits.  ARMEABISupport gives them back
+   and claims them again, a page at a time: 1.5 ms a thread on a Pi 4 and
+   14.5 ms on an ARMX6, against 0.03 and 0.12 ms.  It also makes a 100 MB
+   area for the first stack and removes it after the last, and where RISC OS
+   refuses the removal an empty "mmap#0" is left each time, until programs
+   can't get the address space they need.
    ARMEABISupport still makes the stack if ours can't.  */
 extern void *__pmp_mmap_nozero (size_t len);
 extern int __pmp_munmap (void *addr, size_t len, int *result);

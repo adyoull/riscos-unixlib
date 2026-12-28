@@ -1,5 +1,6 @@
 /* access ()
  * Copyright (c) 2000-2006 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <errno.h>

@@ -1,5 +1,6 @@
 /* sysinfo ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P71): <sys/sysinfo.h>, as glibc.  One function to a file.  */
 

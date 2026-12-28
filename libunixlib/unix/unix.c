@@ -1,5 +1,6 @@
 /* UnixLib process initialisation and finalisation.
-   Copyright (c) 2002-2015 UnixLib Developers.  */
+   Copyright (c) 2002-2015 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <stdio.h>
 #include <stdlib.h>

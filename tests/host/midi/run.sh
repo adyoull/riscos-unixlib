@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host tests for sound/midi.c.  Uses the fake headers in ../fake; the test
 # file has its own fake SWIs (MIDISynth module and MIDI module).
 cd "$(dirname "$0")"

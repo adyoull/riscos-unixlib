@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* schedtest: sched_get_priority_min/max and pthread_setschedparam.
    Before: the sched_get_priority_* functions didn't exist (OpenAL Soft
    failed to link) and pthread_setschedparam refused every policy. */

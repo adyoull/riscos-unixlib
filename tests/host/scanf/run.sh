@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for stdio/scanf.c (length modifiers): vfscanf and __sccl are
 # taken from the real file, renamed (ul_vfscanf), with UnixLib's FILE
 # peeking replaced by getc/ungetc, and run on the PC through fmemopen.  On

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim, included first: UnixLib's __set_errno, and fopen of
    /etc/group and /etc/passwd redirected to the test's own files.  */
 /* As UnixLib's build (__UNIXLIB_NO_NONNULL): no nonnull attributes, or

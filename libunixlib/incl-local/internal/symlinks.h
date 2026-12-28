@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2009-2013 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __INTERNAL_SYMLINKS_H

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* shim: SWI numbers (any values; every SWI fails here) */
 #define OS_File 8
 #define OS_ReadVarVal 0x23

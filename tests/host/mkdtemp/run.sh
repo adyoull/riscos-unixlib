@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for stdlib/mkdtemp.c (H3, from riscos-unixlib-web W5).
 cd "$(dirname "$0")"
 mkdir -p out

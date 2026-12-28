@@ -1,5 +1,6 @@
 /* Return system implementation details.
-   Copyright (c) 2001, 2005, 2007, 2008, 2020 UnixLib Developers.  */
+   Copyright (c) 2001, 2005, 2007, 2008, 2020 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <stdlib.h>

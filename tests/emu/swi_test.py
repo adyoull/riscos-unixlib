@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Andrew Youll.
 """Run library functions that call SWIs in an ARM emulator (Unicorn).
 
 Links tests/emu/swi_stub.c with the built libunixlib.a and runs the real

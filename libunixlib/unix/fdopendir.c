@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* fdopendir.
    2026 (P93): new, for the OpenJDK port (Files.walk with
    SecureDirectoryStream).  A directory stream on the directory FD was

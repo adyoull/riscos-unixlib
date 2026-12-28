@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Use UnixLib's <sys/soundcard.h>, not the PC's: the request numbers must
    be RISC OS's (the PC's Linux header encodes them differently).  */
 #ifdef _IOWR

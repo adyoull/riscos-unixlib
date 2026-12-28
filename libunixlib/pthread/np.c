@@ -1,6 +1,7 @@
 /* NP thread functions (np = non-portable GNU extensions)
    Written by Lee Noar.
-   Copyright (c) 2015-2019 UnixLib Developers.  */
+   Copyright (c) 2015-2019 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 /* The functions contained within this file were written using the information
    given at <http://linux.die.net>.  */

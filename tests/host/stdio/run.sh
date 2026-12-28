@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for stdio/fread.c and stdio/fwrite.c (short transfers), with a
 # shim of UnixLib's FILE (fake/stdio.h).
 cd "$(dirname "$0")"

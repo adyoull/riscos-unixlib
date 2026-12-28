@@ -1,5 +1,6 @@
 /* UnixLib internal device implementation.
-   Copyright (c) 2002-2020 UnixLib Developers.  */
+   Copyright (c) 2002-2020 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #ifdef __TARGET_SCL__
 #  error "SCL has no dev support"

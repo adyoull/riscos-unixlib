@@ -1,5 +1,6 @@
 /* getrandom ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P68): as glibc and Linux: LENGTH random bytes from the
    CryptRandom module, as /dev/urandom gives (unix/dev.c), loading it if

@@ -1,3 +1,4 @@
+@ Copyright (c) 2026 Andrew Youll.
 @ 2026 (M3): touch a block's pages from ARM code before a VFP or NEON
 @ instruction that moves more than 60 bytes writes or reads it.
 @

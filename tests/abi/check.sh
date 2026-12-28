@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # ABI checks for the large-file (LFS) interface: struct layouts, which
 # symbols calls compile to, the old symbols the library must keep, and a
 # C++ program linked with the toolchain's libstdc++ (compiled with the old

@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for netlib/ul_socketpair.c (N3, from riscos-unixlib-web W8).
 cd "$(dirname "$0")"
 mkdir -p out

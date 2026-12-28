@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* sockpairtest: socketpair on RISC OS's Internet stack (riscos-unixlib N3,
    from riscos-unixlib-web W8), and mkdtemp (H3).  Needs the Internet
    module (loopback).  Must print PASS.  */

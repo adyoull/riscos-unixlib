@@ -1,6 +1,7 @@
 /* Thread attribute manipulation functions.
    Written by Alex Waugh.
-   Copyright (c) 2002-2015 UnixLib Developers.  */
+   Copyright (c) 2002-2015 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <pthread.h>
 #include <errno.h>

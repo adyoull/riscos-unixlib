@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 // libstdc++ was compiled with the old headers: it calls stat64, fstat64,
 // lseek64... Linking it with this library must still work.
 #include <fstream>

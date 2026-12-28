@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for pthread/mutex.c and pthread/lock.c (P74): the lock-free
    fast paths (an atomic compare-and-swap to take a free mutex, an atomic
    store to give it up) alongside the general code, which takes "the

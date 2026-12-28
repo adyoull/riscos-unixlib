@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* A program with its own pthread_attr_setinheritsched (as old ports'
    stubs may have) must still link with the static library: the 2026
    scope/inherit/policy functions are in their own object, not

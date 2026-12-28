@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host tests for UnixLib's swprintf, wcsftime and wcsto* (wchar/wmissing.c),
    compiled for the PC with their names changed (ul_*) so they don't clash
    with the C library's.  */

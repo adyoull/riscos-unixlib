@@ -1,6 +1,7 @@
 /* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
    runs threads on the other cores.  Its interface: Multicore/mwc/
-   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.  */
+   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #ifndef __INTERNAL_MWC_H
 #define __INTERNAL_MWC_H

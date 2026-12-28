@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for stdio/fread.c and stdio/fwrite.c (2026, C4): after a
    short read () or write (), the next one continues after the bytes
    already transferred.  (A write () that takes nothing still loops, as

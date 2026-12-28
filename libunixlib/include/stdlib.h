@@ -2,6 +2,7 @@
  * ANSI Standard 4.10: General Utilities <stdlib.h>.
  * Copyright (c) 1997-2005 Nick Burrett
  * Copyright (c) 2000-2012 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __STDLIB_H

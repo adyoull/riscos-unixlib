@@ -1,5 +1,6 @@
 /* getrusage ()
  * Copyright (c) 2000-2011 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <sys/resource.h>

@@ -1,5 +1,6 @@
 /* PerfTest: P136-P139 (5.0.3.15): checks and timings.
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    perftest [getenv|mutex|read|sleep|all]   (default all)
 

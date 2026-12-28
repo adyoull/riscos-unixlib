@@ -1,6 +1,7 @@
 /* sigsuspend ()
  * Written by Nick Burrett, 26 Aug 1996.
  * Copyright (c) 1996-2008 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <errno.h>

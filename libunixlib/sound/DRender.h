@@ -9,6 +9,7 @@
  *
  * (C) 1997-2000 Andreas Dehmel (zarquon@t-online.de)
  * (C) 2012 GCCSDK Developers
+ * Copyright (c) 2026 Andrew Youll.
  *
  * This file was part of wimplib. wimplib is released under the Lesser
  * GNU Public License (LGPL). For more information see the License

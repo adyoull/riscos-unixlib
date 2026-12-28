@@ -1,5 +1,6 @@
 /* The path a *at function's DIRFD and PATH name.
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P70): for openat, fstatat, faccessat, fchmodat, fchownat,
    mkdirat, unlinkat, renameat, readlinkat, symlinkat and utimensat

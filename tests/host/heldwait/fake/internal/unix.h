@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim.  */
 struct __pthread_callevery_block { volatile int pthread_worksemaphore; };
 struct ul_global

@@ -1,5 +1,6 @@
 /* __object_exists_ux (), __object_exists_ro ()
-   Copyright (c) 2000-2013 UnixLib Developers.  */
+   Copyright (c) 2000-2013 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <limits.h>
 

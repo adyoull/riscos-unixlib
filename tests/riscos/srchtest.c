@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* srchtest: the string searches of 5.0.3.11 (C8) on the real processor
    give exactly the results of the old versions (copied below from
    5.0.3.10): strstr, strrchr, strspn, strcspn, strpbrk and memmem, for

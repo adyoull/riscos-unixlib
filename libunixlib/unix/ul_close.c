@@ -1,5 +1,6 @@
 /* __close (), close () for UnixLib
  * Copyright (c) 2000-2021 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <errno.h>

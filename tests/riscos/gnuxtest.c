@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* gnuxtest: P65-P68, the functions added for the GNU Octave port
    (8 Dec 2026).  Each check prints "ok" or "WRONG"; PASS at the end if
    none were wrong.

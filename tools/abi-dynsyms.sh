@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # List a shared library's exported symbols, one per line, sorted:
 #   NAME TYPE SIZE      (SIZE only for OBJECTs; FUNC sizes are code, free to change)
 # Usage: tools/abi-dynsyms.sh LIB.so [READELF]

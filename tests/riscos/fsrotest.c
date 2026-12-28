@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* fsrotest: fsync()/fdatasync() on a read-only file must succeed, and the
    file must then close (before the fix fsync failed with EBADF). */
 #include <errno.h>

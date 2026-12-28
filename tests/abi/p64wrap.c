@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* P64: with a <pthread.h> wrapper (gnulib's kind), the headers that need
    pthread_t mustn't use up the wrapper's single include of the real
    <pthread.h> before the program includes it.  Compiled as C and C++.  */

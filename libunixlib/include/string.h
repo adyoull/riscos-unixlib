@@ -2,6 +2,7 @@
  * ANSI Standard 4.11: String Handling <string.h>.
  * Copyright (c) 1997-2005 Nick Burrett
  * Copyright (c) 2000-2011 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __STRING_H

@@ -1,5 +1,6 @@
 /* reallocarray ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P68): as glibc 2.26 and the BSDs (and POSIX 2024): realloc of
    NMEMB * SIZE bytes, failing with ENOMEM if that overflows.  */

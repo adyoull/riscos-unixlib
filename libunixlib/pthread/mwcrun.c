@@ -1,5 +1,6 @@
 /* 2026 (P17): threads on the other cores (MWC), gate 5: running them.
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    MWC's interface: Multicore/mwc/INTERFACE.md (level 1).  A thread a
    program asks for (pthread_attr_setmwc_np, or UnixLib$MWC=1) is made

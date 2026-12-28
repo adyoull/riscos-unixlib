@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for the services database (2026-10-04 audit): the reentrant
    lookups leave the program's strtok alone; getservent () walks the file
    and stops; getservent_r gives ENOENT at the end and the same entry

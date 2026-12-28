@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim (P74), included first: the host's own pthread names are
    moved aside so fake/pthread.h can define UnixLib's; the test's threads
    are C11 threads.  */

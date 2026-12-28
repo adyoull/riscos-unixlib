@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for pthread/sem.c (semaphores that block, sem_timedwait), with
 # a simulated clock and a model of the context switcher's timed waits.
 # Uses the real include/semaphore.h.

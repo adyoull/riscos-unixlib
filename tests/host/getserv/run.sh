@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host test for netlib/getserv_r.c (getservbyname_r and friends).
 cd "$(dirname "$0")"
 mkdir -p out

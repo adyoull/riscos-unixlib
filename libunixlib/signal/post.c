@@ -1,6 +1,7 @@
 /* Perform delivery of a signal to a process.
    Written by Nick Burrett.
-   Copyright (c) 1996-2015 UnixLib Developers.  */
+   Copyright (c) 1996-2015 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <pthread.h>

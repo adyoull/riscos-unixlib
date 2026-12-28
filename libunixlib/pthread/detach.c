@@ -1,6 +1,7 @@
 /* Detach a thread.
    Written by Alex Waugh.
-   Copyright (c) 2002, 2003, 2004, 2005, 2006, 2008 UnixLib Developers.  */
+   Copyright (c) 2002, 2003, 2004, 2005, 2006, 2008 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <pthread.h>
 #include <errno.h>

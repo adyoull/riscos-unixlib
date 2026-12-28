@@ -1,5 +1,6 @@
 /* atexit (), __cxa_atexit (), __cxa_finalize ()
  * Copyright (c) 2000-2015 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  * 
  * For __TARGET_SCL__ we don't have access to the atexit mechanism. Here
  * we maintain our own list of finalizer functions and use the SCL atexit

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* if_nametoindex, if_indextoname, if_nameindex, if_freenameindex.
    2026 (P101): new, for the OpenJDK port (java.net.NetworkInterface).
 

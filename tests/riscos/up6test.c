@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* P21: UnixLib's OS_UpCall 6 handler.  A thread that makes OS_UpCall 6 on
    a poll word (as V3DRender 0.52 does in a GPU wait, with *V3DRender sleep
    on) should be claimed (r0 = 0) while another thread can run, left out

@@ -1,6 +1,7 @@
 /* iswalnum(), iswalpha(), iswcntrl(), iswdigit(), iswgraph(), towlower(),
  * iswprint(), iswpunct(), iswspace(), towupper(), iswxdigit()
  * Copyright (c) 2010 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  * 2026: guard against wide characters outside the 8-bit ctype tables.
  */
 

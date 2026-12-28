@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Andrew Youll.
 """mkrozip.py OUT.zip DIR: zip DIR with RISC OS filetypes.
 
 Names ending ,xxx (hex) lose the suffix and get the type in the Acorn

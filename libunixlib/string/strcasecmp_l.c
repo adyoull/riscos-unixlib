@@ -1,6 +1,7 @@
 /* Case insensitive string comparison using
    POSIX.1-2008 extended locales.
-   Copyright (c) 2002-2022 UnixLib Developers.  */
+   Copyright (c) 2002-2022 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #define __USE_XOPEN2K8
 #include <string.h>

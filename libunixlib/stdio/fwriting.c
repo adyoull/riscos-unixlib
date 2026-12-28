@@ -1,5 +1,6 @@
 /* UnixLib __fwriting () implementation (<stdio_ext.h>).
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P65): from glibc's and musl's interface; see <stdio_ext.h>.
    One function in each file, so that a program with its own copy of

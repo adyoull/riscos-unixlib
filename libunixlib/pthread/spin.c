@@ -1,5 +1,6 @@
 /* Spin locks (POSIX).
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026 (P68): pthread_spin_init, _destroy, _lock, _trylock, _unlock.
    Requested by the GNU Octave port (gnulib substituted them).

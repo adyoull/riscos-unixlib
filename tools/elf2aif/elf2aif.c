@@ -1,5 +1,6 @@
 /* Static linked ELF to AIF convertor for ARM binaries
    Copyright (c) 2006-2013 GCCSDK Developers
+   Copyright (c) 2026 Andrew Youll.
 
    Written by John Tytgat.
 

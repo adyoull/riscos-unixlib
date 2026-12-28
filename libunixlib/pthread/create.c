@@ -1,6 +1,7 @@
 /* Thread creation.
    Written by Martin Piper and Alex Waugh.
-   Copyright (c) 2002-2019 UnixLib Developers.  */
+   Copyright (c) 2002-2019 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 /*#define PTHREAD_DEBUG*/
 

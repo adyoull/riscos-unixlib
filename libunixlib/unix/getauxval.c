@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* getauxval.
    2026 (P109): new, see <sys/auxv.h>.  */
 

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim.  */
 #include <errno.h>
 struct __pthread_callevery_block { volatile int pthread_worksemaphore; };

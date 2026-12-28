@@ -3,6 +3,7 @@
 /*-
  * Copyright (c) 2003 The NetBSD Foundation, Inc.
  * All rights reserved.
+ * Copyright (c) 2026 Andrew Youll.
  *
  * This code is derived from software contributed to The NetBSD Foundation
  * by Christos Zoulas.

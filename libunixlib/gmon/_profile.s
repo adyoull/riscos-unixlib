@@ -1,5 +1,6 @@
 @ Low level profiling support code
 @ Copyright (c) 2010 UnixLib Developers.
+@ Copyright (c) 2026 Andrew Youll.
 @ Written by Lee Noar.
 
 #include "internal/asm_dec.s"

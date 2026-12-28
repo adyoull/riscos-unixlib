@@ -18,6 +18,7 @@
  * numbers are built in.  Reading gives end of file: there is no MIDI in.
  *
  * Copyright (c) 2026 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  * Written by Andrew Youll.
  */
 

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* <pthread.h>: contention scope, scheduling inheritance and policy
    (2026), as MLT's mlt_consumer.c uses them. Must compile with implicit
    declarations as errors, and link.  */

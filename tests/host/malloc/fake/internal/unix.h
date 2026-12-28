@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test fake for stdlib/alloc.c.  */
 #ifndef FAKE_UNIX_H
 #define FAKE_UNIX_H

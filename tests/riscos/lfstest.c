@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* lfstest: files over 2GB with the 64-bit file interface.
 
    RISC OS file pointers are unsigned 32-bit, so files can be up to 4GB-1

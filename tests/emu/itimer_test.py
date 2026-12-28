@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Andrew Youll.
 """Interval timer repeat delay (signal/_signal.s ITIMER_CS), in an ARM emulator.
 
 The SIGALRM/SIGVTALRM/SIGPROF handlers re-arm OS_CallEvery with

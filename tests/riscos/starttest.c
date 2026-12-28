@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* A child of Wimp_StartTask that repairs a fault before its own
    Wimp_Initialise (P184; Strada, ARMX6, 25 Dec 2026: Wimp_Initialise then
    came back with the child's slot not mapped in, and the desktop died).

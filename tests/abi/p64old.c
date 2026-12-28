@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* P64: what <stdio.h> brought through the part-way <pthread.h> before:
    size_t, clock_t, clockid_t, pthread_t and <sched.h>.  */
 #include <stdio.h>

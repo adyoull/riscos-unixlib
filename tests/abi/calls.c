@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Which library symbols the stat, seek and truncate calls end up at.  */
 #include <sys/stat.h>
 #include <stdio.h>

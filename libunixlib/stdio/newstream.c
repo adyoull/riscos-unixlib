@@ -1,5 +1,6 @@
 /* UnixLib low-level stream implementation.
-   Copyright 2001-2013 UnixLib Developers.  */
+   Copyright 2001-2013 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <stddef.h>

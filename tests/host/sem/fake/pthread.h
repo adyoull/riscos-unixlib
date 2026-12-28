@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim for pthread/sem.c: just what it and semaphore.h use, with
    the field names of UnixLib's own thread structure.  */
 #ifndef FAKE_PTHREAD_H

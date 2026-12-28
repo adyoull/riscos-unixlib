@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2002-2006 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __SWIS_H

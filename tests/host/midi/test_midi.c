@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host tests for UnixLib's /dev/midi (sound/midi.c) with a fake MIDISynth
    module and a fake MIDI module. */
 #include <stdarg.h>

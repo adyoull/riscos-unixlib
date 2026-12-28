@@ -1,5 +1,6 @@
 /* Map or unmap memory.
-   Copyright (c) 1996-2021 UnixLib Developers.  */
+   Copyright (c) 1996-2021 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 /* Definitions for BSD-style memory management.  */
 /* sys/mman.c: Written by Peter Burwood, 1 November 1996, June 1997  */

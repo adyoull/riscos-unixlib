@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim.  */
 typedef struct { int errnum; char errmess[252]; } _kernel_oserror;
 #define OS_ReadVarVal 0x23

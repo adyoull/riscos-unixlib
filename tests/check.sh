@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Everything that can be checked without RISC OS or the cross compiler.
 # Needs: a host C compiler (gcc), git, patch, python3.  Run from anywhere.
 cd "$(dirname "$0")/.."

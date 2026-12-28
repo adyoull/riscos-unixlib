@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* fwtest: fork from a program whose worker thread is running
    (riscos-unixlib, 5.0.3.3-rc1; the 2026-10-04 audit).
 

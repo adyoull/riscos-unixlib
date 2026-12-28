@@ -3,6 +3,7 @@
 @ subsequently called an equal number of times
 @ Written by Martin Piper and Alex Waugh
 @ Copyright (c) 2002-2022 UnixLib Developers
+@ Copyright (c) 2026 Andrew Youll.
 
 #include "internal/asm_dec.s"
 

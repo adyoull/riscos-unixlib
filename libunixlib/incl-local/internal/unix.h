@@ -1,5 +1,6 @@
 /* Structures for UnixLib's internal process management.
-   Copyright (c) 2002-2013 UnixLib Developers.  */
+   Copyright (c) 2002-2013 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #ifndef __UNIXLIB_UNIX_H
 #define __UNIXLIB_UNIX_H 1

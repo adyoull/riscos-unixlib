@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Check a built libunixlib.so against GCCSDK's (tools/abi/): programs and
 # libraries linked against GCCSDK's libunixlib.so.5 (Iris's, for example)
 # must load ours in its place. Fails if

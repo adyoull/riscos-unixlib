@@ -3,6 +3,7 @@
 
 /* Declarations for math functions.
    Copyright (C) 1991-1993,1995-1999,2001,2002 Free Software Foundation, Inc.
+   Copyright (c) 2026 Andrew Youll.
    This file is part of the GNU C Library.
 
    The GNU C Library is free software; you can redistribute it and/or

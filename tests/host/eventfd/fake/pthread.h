@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim: counts how thread switching is held off.  */
 #define PTHREAD_UNSAFE
 extern int __pthread_disable_ints (void);

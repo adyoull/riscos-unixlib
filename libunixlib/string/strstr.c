@@ -1,5 +1,6 @@
 /* strstr ()
  * Copyright (c) 2000-2007 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <stdlib.h>

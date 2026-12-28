@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 David Sharp and Andrew Youll.  */
 /* jointest: pthread_join of a thread that is ending at the same moment
    (pthread/exit.c: a join that came between pthread_exit's check of
    'joined' and its STATE_IDLE was never woken, and hung for ever).

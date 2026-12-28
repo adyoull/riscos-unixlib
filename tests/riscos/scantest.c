@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* scantest: 5.0.3.13-rc2's copies and scans.
    C10: memcpy and memmove of 0-40 bytes, at every pair of alignments
    0-15, and memmove overlapping by every amount both ways, give exactly

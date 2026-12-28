@@ -1,5 +1,6 @@
 /* Implementation of fork.
-   Copyright (c) 2004-2013 UnixLib Developers.  */
+   Copyright (c) 2004-2013 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <unistd.h>

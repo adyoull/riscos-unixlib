@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Andrew Youll.
 """Fds that aren't UnixLib's, with ARMEABISupport 1.05 and 1.08 (Unicorn).
 
 Links tests/emu/fdop_stub.c with the built libunixlib.a and runs the real

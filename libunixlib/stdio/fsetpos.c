@@ -1,5 +1,6 @@
 /* UnixLib fsetpos(), fsetpos64() implementation.
-   Copyright 2001-2011 UnixLib Developers.  */
+   Copyright 2001-2011 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <stdlib.h>

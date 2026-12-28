@@ -1,6 +1,7 @@
 /*
  * sys/sysinfo.h - sysinfo and get_nprocs, as glibc's
  * Copyright (c) 2026 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  *
  * 2026 (P71): requested by Multicore's sysbench and 7-Zip builds.
  */

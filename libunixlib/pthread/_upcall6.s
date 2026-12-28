@@ -1,5 +1,6 @@
 @ 2026 (P21): UnixLib's UpCall 6 handler (OS_UpCall 6, "sleep on a poll
 @ word"), for V3DRender's GPU waits.  Copyright (c) 2026 UnixLib Developers
+@ Copyright (c) 2026 Andrew Youll.
 @
 @ UpCallV is called for any task, so this code is copied into an RMA block
 @ (pthread/upcall6.c) and runs from there: only ip-relative data, no

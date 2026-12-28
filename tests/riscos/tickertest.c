@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* tickertest: two busy threads in a Wimp task while other tasks run.
 
    UnixLib switches threads with an OS_CallEvery ticker.  Its handler used

@@ -1,5 +1,6 @@
 /* Control thread scheduling parameters.
-   Copyright (c) 2005, 2006 UnixLib Developers.  */
+   Copyright (c) 2005, 2006 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <pthread.h>

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* <limits.h>: the long long limits have the right type and sign (2026:
    LLONG_MIN was 0x8000000000000000LL, an unsigned long long).  */
 #include <limits.h>

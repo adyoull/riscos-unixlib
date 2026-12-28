@@ -1,5 +1,6 @@
 /* Thread ticker: starting and stopping it, the Wimp filters, statistics.
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026: this was assembler in _context.s.  Background, the reasons for the
    design and how to read the statistics: docs/THREAD-TICKER.md.

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host tests for pthread/ticker.c with fake SWIs: the PThreadTicker
    module's routines or the RMA copy, the Wimp filters following the task
    handle, and the UnixLib$TickerStats line.  */

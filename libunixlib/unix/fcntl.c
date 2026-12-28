@@ -1,5 +1,6 @@
 /* UnixLib fcntl() implementation.
-   Copyright (c) 2000-2022 UnixLib Developers.  */
+   Copyright (c) 2000-2022 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <fcntl.h>

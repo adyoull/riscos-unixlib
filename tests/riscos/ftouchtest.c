@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* ftouchtest: memcpy, memmove, memset, mempcpy and bcopy into and out of
    stack pages that have never been touched (M3), in a new thread whose
    stack ARMEABISupport maps a page at a time, and into new anonymous

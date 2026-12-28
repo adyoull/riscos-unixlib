@@ -1,5 +1,6 @@
 /* Manipulate Unix-style environment variables.
-   Copyright (c) 2004-2010 UnixLib Developers.  */
+   Copyright (c) 2004-2010 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <stdlib.h>

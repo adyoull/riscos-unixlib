@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for UnixLib's scanf length modifiers (2026, C3): ll, hh, j, q,
    z, t and %Lf (%Ld still stores an int, as before).  Before, only l, L
    and h were known: %lld stored a long, %hhd a short, %jd/%zu/%td/%qd

@@ -1,5 +1,6 @@
 /* mmap64 ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026: mmap with a 64-bit offset, for programs built with
    _FILE_OFFSET_BITS=64 (<sys/mman.h> maps mmap to this).  Before, their

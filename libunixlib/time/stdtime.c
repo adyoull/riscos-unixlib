@@ -1,6 +1,7 @@
 /* __standard_time ()
  * Written by Nick Burrett on 13 July 1997.
  * Copyright (c) 1997-2011 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <errno.h>

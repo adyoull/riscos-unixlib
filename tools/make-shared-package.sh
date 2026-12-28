@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Build the shared library package for a release, from a clean tree at
 # its tag:
 #   tools/make-shared-package.sh vX.Y.Z[.W][-rcN]

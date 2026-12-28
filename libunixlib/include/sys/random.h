@@ -1,6 +1,7 @@
 /*
  * sys/random.h - getrandom and getentropy, as glibc's
  * Copyright (c) 2026 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  *
  * 2026 (P68): random bytes from the CryptRandom module (loaded if need
  * be), as /dev/urandom gives.

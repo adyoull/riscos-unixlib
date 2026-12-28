@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Andrew Youll.
 """C11: memchr and memcmp with and without the NEON loops, in an ARM
 emulator (Unicorn), on the built libunixlib.a.
 

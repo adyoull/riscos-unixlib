@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* fmaptest: file mappings in UnixLib's own area (riscos-unixlib-web W33).
 
    fmaptest [file]   (default <Wimp$ScrapDir>.fmaptest)

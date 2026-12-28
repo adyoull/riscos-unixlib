@@ -1,4 +1,5 @@
 #!/bin/sh -e
+# Copyright (c) 2026 Andrew Youll.
 # Host tests for pthread/ticker.c (starting/stopping the thread ticker, the
 # Wimp filters, SharedUnixLibrary or the RMA copy, the statistics line).
 # ./fake shadows UnixLib's internal headers with the few fields used.

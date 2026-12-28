@@ -1,5 +1,6 @@
 @ RISC OS for Linux (the Linux port of RISC OS) support.
 @ Copyright (c) 2026 UnixLib Developers
+@ Copyright (c) 2026 Andrew Youll.
 @
 @ The Linux port runs RISC OS in a Linux user-mode process: the processor
 @ is always in USR mode, and RISC OS's own modes (SVC, IRQ, ABT, UND) and

@@ -1,5 +1,6 @@
 /* __get_dde_prefix ()
  * Copyright (c) 2000-2012 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <stdlib.h>

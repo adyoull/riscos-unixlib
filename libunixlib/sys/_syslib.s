@@ -1,5 +1,6 @@
 @ Provide program entry and initialise the UnixLib world
 @ Copyright (c) 2002-2019 UnixLib Developers
+@ Copyright (c) 2026 Andrew Youll.
 
 #include "internal/asm_dec.s"
 

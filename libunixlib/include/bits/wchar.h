@@ -6,6 +6,7 @@
 
 /* wchar_t type related definitions.
    Copyright (C) 2000 Free Software Foundation, Inc.
+   Copyright (c) 2026 Andrew Youll.
    This file is part of the GNU C Library.
 
    The GNU C Library is free software; you can redistribute it and/or

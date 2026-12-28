@@ -21,6 +21,7 @@
  * and DigitalRenderer is no longer stopped by programs that didn't use it.
  *
  * Copyright (c) 2004-2012 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <swis.h>

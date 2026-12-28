@@ -1,5 +1,6 @@
 /* getservbyname_r (), getservbyport_r (), getservent_r ()
    Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.
 
    2026: <netdb.h> declared these but the library didn't have them, so
    configure checks that only compile (GLib's meson) took them as present

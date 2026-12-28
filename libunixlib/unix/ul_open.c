@@ -1,5 +1,6 @@
 /* UnixLib open() and open64() implementation.
-   Copyright (c) 2000-2013 UnixLib Developers.  */
+   Copyright (c) 2000-2013 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <fcntl.h>

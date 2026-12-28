@@ -2,7 +2,8 @@
    Separate from cancel.c to avoid pulling in other cancel functions for a non
    threaded program.
    Written by Alex Waugh.
-   Copyright (c) 2002-2008 UnixLib Developers.  */
+   Copyright (c) 2002-2008 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <pthread.h>
 

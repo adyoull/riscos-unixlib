@@ -1,6 +1,7 @@
 /*
  * ANSI Standard 4.14/2.2.4.2: Limits of integral types <limits.h>
  * Copyright (c) 2000-2013 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __LIMITS_H

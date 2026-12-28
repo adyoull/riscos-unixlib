@@ -1,6 +1,7 @@
 /*
  * POSIX Standard 5.6: File Characteristics <sys/stat.h>.
  * Copyright (c) 2000-2013 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #ifndef __SYS_STAT_H

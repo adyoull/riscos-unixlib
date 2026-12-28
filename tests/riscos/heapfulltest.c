@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* heapfulltest: malloc past the end of the heap's dynamic area (W37).
 
    The heap is capped at 8 MB, so malloc soon has to take memory through

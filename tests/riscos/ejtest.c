@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* ejtest: join a thread from an atexit() handler (as SDL_WaitThread in a
    shutdown function does).  Before the fix UnixLib aborted with
    "Fatal signal received: Aborted" when the program quit. */

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* bigmaptest: mappings bigger than UnixLib's own area, or more than fits
    in it, go in further areas of its own (riscos-unixlib-web W34), not in
    ARMEABISupport's "mmap#N" areas (which can't be removed once made).

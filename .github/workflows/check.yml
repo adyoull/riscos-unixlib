@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Youll.
 # The quick checks: the host tests and the patch checks, without a library
 # build (riscos-build.yml does everything). In the riscos-crossdev image
 # named in .riscos-deps, so the compiler is the kit's and doesn't change

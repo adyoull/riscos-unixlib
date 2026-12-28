@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* locktest: the rc9 fast paths (P10 pthread_mutex_lock/unlock, P11
    pthread_getspecific) keep their meaning under thread switching, and
    how long they take.

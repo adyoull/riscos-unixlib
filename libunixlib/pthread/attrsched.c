@@ -1,5 +1,6 @@
 /* Thread scope, scheduling inheritance and policy attributes.
-   Copyright (c) 2026 UnixLib Developers.  */
+   Copyright (c) 2026 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <pthread.h>
 #include <sched.h>

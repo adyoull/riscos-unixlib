@@ -1,5 +1,6 @@
 /* strncmp ()
  * Copyright (c) 2000-2007 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  *
  * 2026 (C5): a word at a time when both strings have the same alignment.
  * Same results as before.

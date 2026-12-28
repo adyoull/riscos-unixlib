@@ -1,5 +1,6 @@
 /* UnixLib popen() and pclose() implementation.
-   Copyright 2001-2010 UnixLib Developers.  */
+   Copyright 2001-2010 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
 #include <stdlib.h>

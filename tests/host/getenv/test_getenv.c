@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 #define _GNU_SOURCE
 /* Host test for getenv (P186).  AddressSanitizer finds a value used after
    it was freed, one freed twice, and (at exit) one never freed.  */

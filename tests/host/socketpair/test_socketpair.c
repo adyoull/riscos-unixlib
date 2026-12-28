@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for netlib/ul_socketpair.c (N3, from riscos-unixlib-web W8): UnixLib's
    socketpair, built on Linux as ul_socketpair, makes a working loopback
    TCP pair, in both directions; refuses what it can't make.  */

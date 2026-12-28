@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* dsstest: /dev/dsp written through stdio from a threaded program
    (riscos-unixlib, 5.0.3.3-rc1; the 2026-10-04 audit).
 

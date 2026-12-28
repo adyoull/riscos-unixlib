@@ -1,5 +1,6 @@
 /* Execute a new program.
-   Copyright (c) 2002-2013 UnixLib Developers.  */
+   Copyright (c) 2002-2013 UnixLib Developers.
+   Copyright (c) 2026 Andrew Youll.  */
 
 #include <ctype.h>
 #include <errno.h>

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* <string.h>: strnlen, strndup, stpcpy and stpncpy are POSIX.1-2008, so
    they're declared without _GNU_SOURCE (2026; Gnumeric's plug-ins). Must
    compile in the default mode with implicit declarations as errors.  */

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* mstktest: a thread for another core gets its whole stack mapped when it
    is created (5.0.3.13, P15; from P16 an mmap stack with a guard page).
    Also (P16): pthread_getattr_np describes the stack and its guard page;

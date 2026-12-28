@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test for netlib/getserv_r.c: the copy into the caller's buffer.
    getservbyname/getservbyport/getservent are faked.  */
 #include <errno.h>

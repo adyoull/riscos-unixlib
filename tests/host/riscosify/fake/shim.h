@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 Andrew Youll.  */
 /* Host test shim for common/riscosify.c, included first. No RISC OS: SWIs
    fail, so there are no UnixFS$ special directories, no MimeMap and no
    files on disc; the suffix list is the default one.  */
