@@ -1,0 +1,7 @@
+| Threads on MWC's worker cores leave no "mmap#0" dynamic area behind.
+| Load MWC first. Must print PASS. Without the fix in pthread/mwc.c it
+| prints FAIL: more areas after than before.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 8000K
+Run <UST$Dir>.mwcstktest
