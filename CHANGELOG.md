@@ -5,6 +5,15 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.21-rc1 (2026-12-28, pre-release, tag v5.0.3.21-rc1)
+
+- **Starting threads on other cores is much faster** (P191, by David Sharp, pull request 8): about 0.03 ms instead of 1.5 ms on a Pi 4, and 0.12 ms instead of 14.5 ms on an ARMX6. Their stacks come from UnixLib's own memory area, which keeps the pages for the next thread. A program that has used such threads keeps up to 32 MB claimed until it exits.
+- **Empty 100 MB "mmap#0" areas** could be left behind by such programs until a restart (also P191). David Sharp saw this; it doesn't happen on our two test machines.
+- **Copyright lines** in the files changed or added here. No code changes.
+- **New test:** `StackArea`.
+
+**Tested:** the thread, fault and join tests and the regression sets RA and RB, on the Pi 4 and the ARMX6 (RISC OS 5.31, MWC 1.27). Not yet in a program such as Strada.
+
 ## 5.0.3.20 (2026-12-28, tag v5.0.3.20)
 
 The same library code as 5.0.3.20-rc1. libtool `-version-info` 24:1:19 (no new functions; the shared library is still `libunixlib.so.5`).

@@ -26,6 +26,9 @@ so far. Read this before changing anything.
 2. In the code, mark new or changed parts with a short `2026:` comment
    saying why (see `sound/dsp.c`, `unix/sync.c`). Keep UnixLib's GNU style:
    2-space indent, space before `(`, tabs for 8 columns.
+   A file changed or added here has "Copyright (c) 2026 Andrew Youll." after
+   any copyright lines it already had. Keep those and the licence as they are.
+   A contributor's own file names the contributor.
 3. New source file: add it to `libunixlib/Makefile.am` (the `*_src` lists;
    most are inside `if UNIXLIB_BUILDING_SCL ... else ... endif`, and the
    SharedCLibrary build must not get UnixLib-only files). New internal

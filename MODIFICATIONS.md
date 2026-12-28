@@ -89,7 +89,7 @@ the commits are named below.
 
 The modified files keep their original copyright lines. Code added to them
 is marked with a `2026:` comment. The 9 new files carry
-"Copyright (c) 2026 UnixLib Developers" and are under UnixLib's licence,
+"Copyright (c) 2026 UnixLib Developers" and "Copyright (c) 2026 Andrew Youll", and are under UnixLib's licence,
 like the rest of the library.
 
 **SharedUnixLibrary is not changed.** `module/sul.s` is GCCSDK's 1.16,
@@ -4340,6 +4340,31 @@ New tests: `tests/emu/dirent_test.py` (six ways of counting, suffix directories 
 **Asked for by Multicore** (26 Dec 2026), for a crash seen once: a core-0 thread went on in SYS mode, in Thumb state with the J bit set. With `UnixLib$CtxCheck` set, a thread switched out with a PSR that isn't USR mode with IRQs on, or has J set, is stopped with a report. Native RISC OS only.
 
 Also: `PThreadTicker`'s zip has folders that Linux and macOS can open (from riscos-crossdev).
+
+### P191. The stack of a thread on another core comes from UnixLib's own mmap area (`pthread/mwc.c`, `pthread/np.c`, `sys/mman-pmp.c`) - commits `fe9b2d0`, `b6803f3`
+**By David Sharp** (pull request 8, 26 Dec 2026), with one change of ours.
+
+**What he found.** These stacks came from `ARMEABISupport_MMapOp`, which makes a 100 MB "mmap#0" area for the first one. On his machine the empty area stayed after the last thread had ended, one more for each set of threads, until programs couldn't get the address space they needed.
+
+**Change.** `__ul_mwc_new_stack` takes the stack from UnixLib's own mmap area, which is removed when the program exits, and keeps the pages of a stack that has gone for the next one. ARMEABISupport still makes it if ours can't. Ours: `__ul_own_stack_free` makes the guard page read/write again before the stack is freed, so that page is kept too, instead of being given back to RISC OS and claimed for the next thread.
+
+**Measured** (28 Dec 2026; Pi 4 and ARMX6, both RISC OS 5.31, ARMEABISupport 1.08, MWC 1.27). Making and joining a thread on another core, in microseconds:
+
+| | 5.0.3.20 | pull request 8 | with the guard kept |
+|---|---|---|---|
+| Pi 4, one at a time | 1487-1489 | 33-34 | 27-30 |
+| Pi 4, eight at a time | 1479 | 31 | 25 |
+| ARMX6, one at a time | 14498-14532 | 127-128 | 113 |
+| ARMX6, eight at a time | 14522-14552 | 121 | 107-118 |
+
+The leak did **not** happen on these two machines: with 5.0.3.20 ARMEABISupport removed its area after the last join on both, and on the ARMX6 also after an exit, an abort or a crash with the threads running. So the cause on David Sharp's machine isn't known.
+
+**Cost.** Pages of finished stacks stay claimed until the program exits, up to the mmap area's page cache limit (32 MB by default): about 9.5 MB after eight threads with the default 1 MB stacks.
+
+**Test.** `StackArea` (`mwcstktest`, David Sharp's).
+
+### Copyright lines
+The files changed or added in this fork have "Copyright (c) 2026 Andrew Youll." after the copyright lines they had. Comments only: all 958 objects are identical without debug information.
 
 ### C1. The DDEUtils prefix is measured correctly (`common/prefix.c`) - commit `b36e287`
 

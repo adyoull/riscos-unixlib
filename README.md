@@ -15,7 +15,7 @@ changes, so every port links against the same library.
 
 AI (Anthropic's Claude) has been used as a coding assistant on this fork.
 
-**Version: UnixLib 5.0.3.20.** Base: UnixLib 5.0, `gcc4/recipe/files/gcc/libunixlib`
+**Version: UnixLib 5.0.3.21 (pre-release 5.0.3.21-rc1).** Base: UnixLib 5.0, `gcc4/recipe/files/gcc/libunixlib`
 from [jhamby/riscos-gccsdk](https://github.com/jhamby/riscos-gccsdk) at
 `64c6f81` (2023-08-11). The first commit is that copy, unchanged; every change
 after it is a separate commit.
@@ -190,5 +190,6 @@ module for RISC OS users (see its ReadMe).
 
 UnixLib is © UnixLib Developers and others under the licences in
 [libunixlib/COPYING](libunixlib/COPYING) (mainly BSD-style, with some
-LGPL/GPL-with-exception parts). The changes here are offered under the same
-terms as the files they change.
+LGPL/GPL-with-exception parts). The changes here are Copyright (c) 2026
+Andrew Youll (and David Sharp, for the parts that name him), and are offered
+under the same terms as the files they change.
