@@ -11,7 +11,10 @@
    "up6test fwd"  (P29/P30, needs MWC) a thread on another core makes the
                   UpCall (forwarded: MWC runs it on core 0 in a callback)
                   while a core-0 thread could run: never claimed, and the
-                  core-0 threads are left alone.  */
+                  core-0 threads are left alone.
+   On RISC OS on Linux the handler isn't used (P127), so nothing is claimed
+   there: that's what is checked.  Not in a task window, which takes
+   OS_UpCall 6 for itself and would wait for the word for ever.  */
 
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -20,6 +23,7 @@
 #include <string.h>
 #include <swis.h>
 #include <time.h>
+#include "onlinux.h"
 
 extern void __ul_upcall6_counts (unsigned int *calls, unsigned int *claims);
 
@@ -148,8 +152,20 @@ main (int argc, char **argv)
   setvbuf (stdout, NULL, _IOLBF, 0);
   if (argc > 1 && strcmp (argv[1], "fwd") == 0)
     return fwd_mode ();
+  int tw = 0;
+  if (_swix (0x43380 /* TaskWindow_TaskInfo */, _IN(0) | _OUT(0), 0, &tw)
+      == NULL && tw != 0)
+    {
+      puts ("up6test: run it outside a task window\nFAIL");
+      return 1;
+    }
   if (off)
     _swix (OS_SetVarVal, _INR(0,4), "UnixLib$UpCall6", "0", 1, 0, 0);
+  else if (on_linux ())
+    {
+      puts ("RISC OS on Linux: no UpCall 6 should be claimed");
+      off = 1;
+    }
 
   /* One thread: never claimed.  */
   word = 0;

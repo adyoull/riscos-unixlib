@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <sys/mman.h>
 #include <swis.h>
+#include "onlinux.h"
 
 /* incl-local/internal/mwc.h (keep in step) */
 struct __ul_mwc
@@ -123,7 +124,13 @@ main (void)
 
   /* An ordinary thread's first touches abort (several us each); mapped
      pages are ordinary loads (well under 1 us).  */
-  if (present)
+  if (present && on_linux ())
+    /* There the thread is in another Linux process, which maps each page
+       (it has its memory already) as it's first touched.  */
+    CHECK (plain > 5 * asked && plain2 > 5 * asked,
+	   "asked-for thread's pages have their memory already (%d ns), ordinary thread's get it on first touch (%d, %d ns)",
+	   asked, plain, plain2);
+  else if (present)
     CHECK (asked < 500 && plain > 10 * (asked + 1) && plain2 > 10 * (asked + 1),
 	   "asked-for thread's pages already mapped (%d ns), ordinary thread's mapped on first touch (%d, %d ns)",
 	   asked, plain, plain2);

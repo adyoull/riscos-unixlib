@@ -23,6 +23,7 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#include "onlinux.h"
 
 extern int __ul_mwc_aux_self (void);
 extern int pthread_attr_setmwc_np (pthread_attr_t *, int);
@@ -33,6 +34,7 @@ static volatile int64_t written;
 static volatile int stage, storm_stop, seen_by;
 static volatile unsigned int storms;
 static int aux, bad;
+static double slow = 1;		/* the limits, times this */
 
 static int64_t
 us (void)
@@ -64,7 +66,7 @@ waits (const char *what, struct pollfd *p, int nfds, int ms, int n, double limit
   printf ("%s %d ms: %.2f on average, %.2f at worst\n", what, ms, total / n,
 	  worst);
   CHECK (ready == 0 && early == 0, "%d ready, %d early", ready, early);
-  CHECK (!aux || total / n < ms + limit, "too late");
+  CHECK (!aux || total / n < ms + limit * slow, "too late");
 }
 
 /* 100 writes, seen how long after?  The main thread writes in STAGE.  */
@@ -94,7 +96,7 @@ writes (const char *what, int fd, int size)
     }
   printf ("%s's write seen after %.2f ms on average, %.2f at worst\n", what,
 	  total / 100, worst);
-  CHECK (!aux || total / 100 < 2, "too late");
+  CHECK (!aux || total / 100 < 2 * slow, "too late");
 }
 
 static void *
@@ -161,7 +163,7 @@ one_of_three (void *arg)
   int n = poll (&p, 1, 3000);
   double late = (us () - written) / 1000.0;
   CHECK (n == 1, "one of three waiters: not seen in 3 s");
-  CHECK (!aux || late < 10, "one of three waiters: %.2f ms late", late);
+  CHECK (!aux || late < 10 * slow, "one of three waiters: %.2f ms late", late);
   __atomic_fetch_add (&seen_by, 1, __ATOMIC_SEQ_CST);
   return NULL;
 }
@@ -171,6 +173,10 @@ main (int argc, char **argv)
 {
   pthread_t t, w[3];
   setvbuf (stdout, NULL, _IONBF, 0);
+  /* (An emulated machine, usually.  The fault this is for made the averages
+     about 10 ms late, so it would still be seen.)  */
+  if (on_linux ())
+    slow = 2.25;
   efd = eventfd (0, EFD_NONBLOCK);
   storm_fd = eventfd (0, EFD_NONBLOCK);
   if (efd < 0 || storm_fd < 0 || pipe (pfd) != 0)
