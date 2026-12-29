@@ -5,6 +5,23 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.22-rc2 (2026-12-29, pre-release, tag v5.0.3.22-rc2)
+
+5.0.3.22-rc1 with four more changes. libtool `-version-info` 24:4:19 (no new functions; the shared library is still `libunixlib.so.5`). All four are for programs with threads on other cores (MWC); others are unaffected. Found by the Multicore project.
+
+- **Quitting could crash other programs** (P194), when a thread on another core quits a program that keeps its thread stacks in UnixLib's memory area, as OpenJDK does. Seen on RISC OS on Linux (Chris Gransden's report about Aladin fits it); the Pi and the ARMX6 could be hit too, but less easily.
+- **Quitting could freeze the desktop** (P195), if a thread on another core was in the middle of `mmap`, `munmap` or a large `malloc` or `free`.
+- **Quitting could write rubbish to an open file** (P196), if such a thread was just making a shared file mapping. Found by reading; not seen.
+- **`exec` from a thread whose stack is in that memory area** could crash (P197). Found by reading; not seen.
+- **New test:** `ExitMWC`.
+
+**Tested on the Pi 4 and the ARMX6 (RISC OS 5.31, MWC 1.27):**
+- 60 quits on each with threads busy in every way above, all clean, with no memory areas left behind. The old version wasn't run there, as it can freeze the machine; Multicore showed both faults, and a first version of these fixes, in QEMU.
+- The thread, fault and join tests, and the regression sets RA and RB. One check of `Clock` failed on the Pi, with 5.0.3.22-rc1 too: that day its centisecond was 9,999 us long by its own timer, not 10,000, and the check allows for no difference.
+- rc1's changes, in Strada 0.0.0.463 on both: no problem found.
+
+**Not run:** this version on RISC OS on Linux, or in OpenJDK.
+
 ## 5.0.3.22-rc1 (2026-12-29, pre-release, tag v5.0.3.22-rc1)
 
 libtool `-version-info` 24:3:19 (no new functions; the shared library is still `libunixlib.so.5`).

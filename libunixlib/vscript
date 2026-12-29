@@ -10,6 +10,7 @@ VERSION {
      __ul_cli_copy;
      __ul_monotonic_res_ns;
      __ul_mwc_tpreg;
+     __ul_leave_own_stack;
      __ul_mwc;
      __ul_mwc_detect;
      __ul_mwc_read_env;

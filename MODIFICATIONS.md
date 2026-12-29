@@ -4379,6 +4379,30 @@ The leak did **not** happen on these two machines: with 5.0.3.20 ARMEABISupport 
 
 **Verification (both).** `tests/host/selectset` (in `tests/check.sh`): 0 to 256 descriptors against the plain way of doing it, 10,280 cases, 0 wrong; 5.0.3.21's code gets 167,848 bits wrong. On RISC OS, `Select` (`selecttest`): on the Pi 4 and the ARMX6 (29 Dec 2026, RISC OS 5.31), linked with 5.0.3.21 it gets 136 of 465 right on the main thread and on another core, and the duplicated socket and the parent after the `vfork` wrong; with this change it passes.
 
+### P194. The exit's stack was written over by a thread switch (`unix/unix.c`) - commit `c34d7fe`
+**Found and first fixed by the Multicore project** (29 Dec 2026), looking into Chris Gransden's report of Aladin on OpenJDK (RISC OS on Linux): quitting took other programs down.
+
+**Problem.** P106 moves an exit on a stack in UnixLib's own mmap area to the signal handler stack, as the area is removed on the way. When a thread on another core calls `exit`, core 0's idle thread does it, and with `__unixlib_mmap_stacks` its stack is one of those. The thread switcher starts at the top of the same signal handler stack, and was held off only after `MWC_TaskExit`. A tick before then wrote over the exit's frames, and core 0 went on at any address.
+
+**Change.** Thread switching is held off at the start of `__exit_status`, for every exit, before the move (not in a fork or vfork child, and not the second time round). The exit starts 16 KB below the top, for a callback that delivers a signal. The hold is also the big lock, so no thread on another core is ended inside `malloc` or anything else that keeps it. Core 0 takes the lock over from a thread that has died (P94, P125).
+
+### P195. An exit waited for ever for a page being given back (`sys/mman-pmp.c`) - commit `c34d7fe`
+**Found and first fixed by the Multicore project.**
+
+**Problem.** A thread on another core marks pages BUSY and lets the big lock go for its SWIs (P78). `MWC_TaskExit` can end it there. The exit's removal of the area then waited for those pages with no limit, and the desktop froze.
+
+**Change.** Once those threads have been ended (or the area is being removed), `pmp_settle` takes a BUSY page as MAPPED, so it is mapped out and given back. That does nothing to a page that isn't there.
+
+### P196. A shared file mapping half made at exit (`sys/mman-armeabi.c`) - commit `c34d7fe`
+**From Multicore's review; by reading.** `own_file_map` marked its slot taken (address 1) and left the length and descriptor of the slot's last use. A thread on another core ended before it had filled them in made the exit write from address 1 to whatever file had that descriptor. The length is now 0 until the rest is in place, and nothing is written for a length of 0.
+
+### P197. `exec` from a stack in the own mmap area (`sys/exec.c`) - commit `c34d7fe`
+**From Multicore's review; by reading.** P106's fault, for `execve`: the area was removed under the thread's own stack. The end of `execve` is now a function of its own, called on the signal handler stack when needed. Switching is held off with the big lock before the other threads are ended, as in P194: the heap is trimmed afterwards, and one of them could have been changing it. A fork or vfork child is as before.
+
+**Not taken from the review:** touching the exit's new stack page at start-up, in case there is no memory left by then. It would cost every program a page.
+
+**Verification (P194 to P197).** Multicore, in QEMU with RISC OS on Linux: 5.0.3.22-rc1 froze within 4 quits in 7 boots of 8, or broke at the first or second; with their patch 36 and 22 quits were clean. `ExitMWC` (`exitmwctest`, after their MWCL10) with this version, on the Pi 4 and the ARMX6: 60 quits each, all clean, and `exec` worked each time.
+
 ### Copyright lines
 The files changed or added in this fork have "Copyright (c) 2026 Andrew Youll." after the copyright lines they had. Comments only: all 958 objects are identical without debug information.
 

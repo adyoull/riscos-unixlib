@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..4d97948 100644
+index e887b17..3594ab4 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -1,5 +1,6 @@
@@ -320,7 +320,7 @@ index e887b17..4d97948 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 24:3:19 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 24:4:19 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
@@ -1877,10 +1877,10 @@ index 0000000..e02c55e
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
 new file mode 100644
-index 0000000..675b000
+index 0000000..5314778
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/mwc.h
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,237 @@
 +/* 2026 (P14): MWC (MultiWorkerCores), the Multicore project's module that
 +   runs threads on the other cores.  Its interface: Multicore/mwc/
 +   INTERFACE.md (level 1).  Copyright (c) 2026 UnixLib Developers.
@@ -1978,6 +1978,9 @@ index 0000000..675b000
 +   usual one).  GUARD bytes of PROT_NONE below it.  And give it back: 1
 +   if it was one.  */
 +extern int __ul_own_stack (pthread_t thread, size_t guard);
++/* (P194, unix/unix.c) FN (ARG) on the signal handler stack, if this runs on
++   a stack in the own mmap area; else it returns.  */
++extern void __ul_leave_own_stack (void (*fn) (int), int arg);
 +extern int __ul_own_stack_free (pthread_t thread);
 +
 +/* 2026 (P17): gate 5, aux threads running on the worker cores
@@ -26560,7 +26563,7 @@ index bce2b55..ded2d91 100644
        return (void *) oldbrk;
      }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/exec.c b/gcc4/recipe/files/gcc/libunixlib/sys/exec.c
-index cdee4d5..3941427 100644
+index cdee4d5..33732ad 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/exec.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/exec.c
 @@ -1,5 +1,6 @@
@@ -26589,7 +26592,7 @@ index cdee4d5..3941427 100644
  
  /* #define DEBUG 1 */
  #ifdef DEBUG
-@@ -62,6 +67,18 @@ set_dde_cli (char *cli)
+@@ -62,6 +67,83 @@ set_dde_cli (char *cli)
    return 0;
  }
  
@@ -26605,10 +26608,75 @@ index cdee4d5..3941427 100644
 +   its heap block among them); the RMA is the same for both.  */
 +struct __ul_exec_redir *__ul_exec_redir;
 +
++/* The end of execve: this program goes, and EXEC_CLI is run.  */
++static const char *exec_cli;
++
++static void __attribute__ ((__noreturn__))
++exec_end (int unused)
++{
++  struct ul_global *gbl = &__ul_global;
++  struct __sul_process *sulproc = gbl->sulproc;
++  (void) unused;
++
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P17): stop every thread on another core first (MWC_TaskExit):
++     the new program takes over this application space.  */
++  __ul_mwc_task_exit ();
++#endif
++
++  /* Force a malloc trim to reduce memory usage.  */
++  malloc_trim_unlocked (gbl->malloc_state, 0);
++#if __UNIXLIB_CHUNKED_STACK
++  __stackalloc_trim ();
++#endif
++
++  /* 2026 (Z2, from riscos-unixlib-web W18): the running thread's VFP
++     context may be in the heap.  */
++  __pthread_vfp_main_context ();
++
++  /* If the DAs are being used, then delete the dynamic area. */
++  __dynamic_area_exit ();
++
++  /* Restore the RISC OS environment handlers.  This breaks us out
++     of the UnixLib world.  */
++  __env_riscos ();
++
++  /* Call SUL to execute command.
++     (This function never returns, even for a RISC OS built-in
++     command.)  */
++#ifdef DEBUG
++  debug_printf ("-- execve: about to call: %s\n", exec_cli);
++#endif
++
++  /* Record the fact that the new process was the result of exec().  */
++  sulproc->status.execed = 1;
++
++  /* 2026: also for a dynamically linked program using the static
++     library.  */
++  if (__ul_dynamic () && sulproc->ppid == 1)
++    {
++      /* Tell the Shared Object Manager that the current client has exited.
++	 We can still access global variables afterwards, because the PIC
++	 register and R/W data segment are still valid and are not the
++	 responsibilty of the Shared Object Manager.  */
++      int regs[10];
++
++      (void) __os_swi (SOM_DeregisterClient, regs);
++    }
++
++  sulproc->sul_exec (sulproc->pid, exec_cli,
++		     (void *) __ul_memory.stack_limit,
++		     (void *) __ul_memory.stack);
++
++  /* This is never reached.  */
++  for (;;)
++    ;
++}
++
  /* Execute program `execname' and pass command line arguments `argv'
     and give it the environment `envp'.  */
  int
-@@ -73,6 +90,13 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -73,6 +155,13 @@ execve (const char *execname, char *const argv[], char *const envp[])
    if (!execname)
      return __set_errno (EINVAL);
  
@@ -26622,7 +26690,7 @@ index cdee4d5..3941427 100644
    char *null_list = NULL;
    if (!argv)
      argv = &null_list;
-@@ -364,6 +388,10 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -364,6 +453,10 @@ execve (const char *execname, char *const argv[], char *const envp[])
        envlen = 0;
      }
  
@@ -26633,7 +26701,7 @@ index cdee4d5..3941427 100644
    /* Setup RISC OS redirection.  This will only be used by non-UL child
       processes.  */
    if (sulproc->ppid != 1)
-@@ -378,6 +406,8 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -378,6 +471,8 @@ execve (const char *execname, char *const argv[], char *const envp[])
  		     (int) getfd (1)->devicehandle->handle : -1;
        free ((void *)gbl->ul_out_pathname);
        gbl->ul_out_pathname = (fh_out != -1) ? __canonicalise_handle (fh_out) : NULL;
@@ -26642,7 +26710,7 @@ index cdee4d5..3941427 100644
  
        const _kernel_oserror *err;
        if ((err = SWI_OS_ChangeRedirection (fh_in, fh_out,
-@@ -402,6 +432,24 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -402,15 +497,45 @@ execve (const char *execname, char *const argv[], char *const envp[])
          }
      }
  
@@ -26667,7 +26735,16 @@ index cdee4d5..3941427 100644
    /* From this point onwards we cannot return an error */
  
    /* All threads are terminated on an exec call.
-@@ -411,6 +459,11 @@ execve (const char *execname, char *const argv[], char *const envp[])
+      Destructor functions are not called. */
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* (P197) As for an exit (P194): held off for good, and with the big lock,
++     so that no thread on another core is ended inside malloc, whose heap is
++     trimmed below.  Not in a fork or vfork child.  */
++  if (gbl->pthread_system_running && __pthread_ticker_owner ())
++    __pthread_disable_ints ();
++#endif
+   if (gbl->pthread_system_running)
+     {
        __pthread_stop_ticker ();
        gbl->pthread_system_running = 0;
      }
@@ -26679,54 +26756,66 @@ index cdee4d5..3941427 100644
  
  #if __UNIXLIB_FEATURE_ITIMERS
    /* Stop any interval timers that might be running.  Technically
-@@ -443,12 +496,22 @@ execve (const char *execname, char *const argv[], char *const envp[])
+@@ -443,46 +568,14 @@ execve (const char *execname, char *const argv[], char *const envp[])
    sulproc->environ = newenviron;
    sulproc->environ_size = envlen;
  
-+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-+  /* 2026 (P17): stop every thread on another core first (MWC_TaskExit):
-+     the new program takes over this application space.  */
-+  __ul_mwc_task_exit ();
-+#endif
-+
-   /* Force a malloc trim to reduce memory usage.  */
-   malloc_trim_unlocked (gbl->malloc_state, 0);
- #if __UNIXLIB_CHUNKED_STACK
-   __stackalloc_trim ();
- #endif
- 
-+  /* 2026 (Z2, from riscos-unixlib-web W18): the running thread's VFP
-+     context may be in the heap.  */
-+  __pthread_vfp_main_context ();
-+
-   /* If the DAs are being used, then delete the dynamic area. */
-   __dynamic_area_exit ();
- 
-@@ -466,8 +529,9 @@ execve (const char *execname, char *const argv[], char *const envp[])
-   /* Record the fact that the new process was the result of exec().  */
-   sulproc->status.execed = 1;
- 
--#ifdef PIC
--  if (sulproc->ppid == 1)
-+  /* 2026: also for a dynamically linked program using the static
-+     library.  */
-+  if (__ul_dynamic () && sulproc->ppid == 1)
-     {
-       /* Tell the Shared Object Manager that the current client has exited.
- 	 We can still access global variables afterwards, because the PIC
-@@ -477,7 +541,6 @@ execve (const char *execname, char *const argv[], char *const envp[])
- 
-       (void) __os_swi (SOM_DeregisterClient, regs);
-     }
+-  /* Force a malloc trim to reduce memory usage.  */
+-  malloc_trim_unlocked (gbl->malloc_state, 0);
+-#if __UNIXLIB_CHUNKED_STACK
+-  __stackalloc_trim ();
 -#endif
- 
-   sulproc->sul_exec (sulproc->pid, cli,
- 		     (void *) __ul_memory.stack_limit,
+-
+-  /* If the DAs are being used, then delete the dynamic area. */
+-  __dynamic_area_exit ();
+-
+-  /* Restore the RISC OS environment handlers.  This breaks us out
+-     of the UnixLib world.  */
+-  __env_riscos ();
+-
+-  /* Call SUL to execute command.
+-     (This function never returns, even for a RISC OS built-in
+-     command.)  */
+-#ifdef DEBUG
+-  debug_printf ("-- execve: about to call: %s\n", cli);
+-#endif
+-
+-  /* Record the fact that the new process was the result of exec().  */
+-  sulproc->status.execed = 1;
+-
+-#ifdef PIC
++  exec_cli = cli;
++#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* 2026 (P197, from Multicore's review): the end of this removes UnixLib's
++     own mmap area, which this thread's stack may be in (P106's fault, for
++     exec).  Not in a fork or vfork child: that area is the parent's, and
++     stays.  */
+   if (sulproc->ppid == 1)
+-    {
+-      /* Tell the Shared Object Manager that the current client has exited.
+-	 We can still access global variables afterwards, because the PIC
+-	 register and R/W data segment are still valid and are not the
+-	 responsibilty of the Shared Object Manager.  */
+-      int regs[10];
+-
+-      (void) __os_swi (SOM_DeregisterClient, regs);
+-    }
++    __ul_leave_own_stack (exec_end, 0);
+ #endif
+-
+-  sulproc->sul_exec (sulproc->pid, cli,
+-		     (void *) __ul_memory.stack_limit,
+-		     (void *) __ul_memory.stack);
+-
+-  /* This is never reached.  */
+-  return -1;
++  exec_end (0);
+ }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
-index 14d4f3e..06bda7a 100644
+index 14d4f3e..c9cad31 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
-@@ -1,34 +1,284 @@
+@@ -1,34 +1,294 @@
  /* Map or unmap memory.
 -   Copyright (c) 1996-2021 UnixLib Developers.  */
 +   Copyright (c) 1996-2021 UnixLib Developers.
@@ -26829,7 +26918,7 @@ index 14d4f3e..06bda7a 100644
 +static struct
 +{
 +  char *addr;			/* NULL: free */
-+  size_t len;			/* bytes of the file mapped */
++  size_t len;			/* bytes of the file mapped; 0: being made */
 +  int fd;			/* our dup of the descriptor */
 +  __off64_t offset;
 +} own_files[OWN_FILE_MAX];
@@ -26933,7 +27022,15 @@ index 14d4f3e..06bda7a 100644
 +  __pthread_disable_ints ();
 +  int slot = shared ? own_file_slot () : 0;
 +  if (slot >= 0 && shared)
-+    own_files[slot].addr = (char *) 1;	/* taken */
++    {
++      /* 2026 (P196, from Multicore's review): LEN was left from the slot's
++	 last use.  A thread on another core that the exit ended before the
++	 rest was filled in left address 1 with that length, and the exit
++	 wrote from there to whatever file had the old descriptor.  Nothing
++	 is written back for a LEN of 0.  */
++      own_files[slot].len = 0;
++      own_files[slot].addr = (char *) 1;	/* taken */
++    }
 +  __pthread_enable_ints ();
 +  if (slot < 0)
 +    return (void *) -2;			/* table full: ARMEABISupport's */
@@ -26982,10 +27079,12 @@ index 14d4f3e..06bda7a 100644
 +  /* The pages came zeroed: past the file's end stays zero.  */
 +  if (shared)
 +    {
-+      own_files[slot].len = len;
++      __pthread_disable_ints ();
 +      own_files[slot].fd = keep;
 +      own_files[slot].offset = FILE_OFFSET (offset);
 +      own_files[slot].addr = own;
++      own_files[slot].len = len;	/* (P196) last */
++      __pthread_enable_ints ();
 +    }
 +  if (prot != (PROT_READ | PROT_WRITE))
 +    {
@@ -27012,7 +27111,7 @@ index 14d4f3e..06bda7a 100644
  void
  __init_coredump (const char *dir)
  {
-@@ -87,7 +337,9 @@ __unixlib_write_coredump (const char *dir)
+@@ -87,7 +347,9 @@ __unixlib_write_coredump (const char *dir)
  void
  __munmap_all (void)
  {
@@ -27023,7 +27122,7 @@ index 14d4f3e..06bda7a 100644
  }
  
  /* Map addresses starting near ADDR and extending for LEN bytes.  from
-@@ -100,6 +352,35 @@ __munmap_all (void)
+@@ -100,6 +362,35 @@ __munmap_all (void)
     deallocates any previous mapping for the affected region.  */
  void *
  mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
@@ -27059,7 +27158,7 @@ index 14d4f3e..06bda7a 100644
  {
    struct ul_global *gbl = &__ul_global;
  
-@@ -111,37 +392,98 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -111,37 +402,98 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
    if (flags & MAP_COPY)
      return (void *) __set_errno (ENOSYS);
  
@@ -27165,7 +27264,7 @@ index 14d4f3e..06bda7a 100644
  
    while (count < mapped_size)
      {
-@@ -150,8 +492,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -150,8 +502,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
        if (size < 0)
  	{
  	  int save_errno = errno;
@@ -27177,7 +27276,7 @@ index 14d4f3e..06bda7a 100644
  	  return (void *) __set_errno (save_errno);
  	}
        else if (size == 0)
-@@ -159,7 +503,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -159,7 +513,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
  
        count += size;
      }
@@ -27186,7 +27285,7 @@ index 14d4f3e..06bda7a 100644
  
    /* Ref: http://linux.die.net/man/2/mmap
     * "For a file that is not a multiple of the page size, the remaining memory
-@@ -169,16 +513,24 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -169,16 +523,24 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
    if (mapped_size - len > 0)
      memset (result + len, 0, mapped_size - len);
  
@@ -27214,7 +27313,7 @@ index 14d4f3e..06bda7a 100644
    _kernel_oserror *err;
    void *mmap_addr;
    size_t size;
-@@ -200,21 +552,34 @@ munmap (void * addr, size_t len)
+@@ -200,21 +562,34 @@ munmap (void * addr, size_t len)
      {
        /* The start of a previously allocated block was passed in, is it a file
         * mapping?  */
@@ -27254,7 +27353,7 @@ index 14d4f3e..06bda7a 100644
    err = _swix(ARMEABISupport_MMapOp, _INR(0,2), ARMEABISUPPORT_MMAPOP_UNMAP,
  						addr,
  						len);
-@@ -225,15 +590,22 @@ munmap (void * addr, size_t len)
+@@ -225,15 +600,22 @@ munmap (void * addr, size_t len)
  /* Change the memory protection of the region starting at ADDR and
     extending LEN bytes to PROT.  Returns 0 if successful, -1 for errors
     (and sets errno).  */
@@ -27280,7 +27379,7 @@ index 14d4f3e..06bda7a 100644
  
    _kernel_oserror *err;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,3), ARMEABISUPPORT_MMAPOP_PROTECT,
-@@ -250,7 +622,7 @@ mprotect (void * addr __attribute__ ((__unused__)),
+@@ -250,7 +632,7 @@ mprotect (void * addr __attribute__ ((__unused__)),
     file it maps.  Filesystem operations on a file being mapped are
     unpredictable before this is done.  */
  int
@@ -27289,7 +27388,7 @@ index 14d4f3e..06bda7a 100644
  {
    const struct ul_global *gbl = &__ul_global;
  
-@@ -262,9 +634,18 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -262,9 +644,18 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
    off_t offset;
    int prot, flags, fd;
  
@@ -27308,7 +27407,7 @@ index 14d4f3e..06bda7a 100644
    err = _swix(ARMEABISupport_MMapOp, _INR(0,1)|_OUTR(0,5),
  				     ARMEABISUPPORT_MMAPOP_GET_INFO,
  				     addr,
-@@ -282,9 +663,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -282,9 +673,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
    if (addr + len > mmap_addr + size)
      return __set_errno (ENOMEM);
  
@@ -27319,7 +27418,7 @@ index 14d4f3e..06bda7a 100644
      return __set_errno (EINVAL);
  
    /* If no length specified, flush the whole mapping.  */
-@@ -294,24 +673,49 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -294,24 +683,49 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
        addr = mmap_addr;
      }
  
@@ -27374,7 +27473,7 @@ index 14d4f3e..06bda7a 100644
    int fd;
    _kernel_oserror *err;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,1)|_OUT(4),
-@@ -334,9 +738,36 @@ madvise (void * addr, size_t len, int advice)
+@@ -334,9 +748,36 @@ madvise (void * addr, size_t len, int advice)
     from ADDR.  The return value is the actual mapping address chosen or
     (void *) -1 for errors (in which case `errno' is set).  */
  
@@ -27413,7 +27512,7 @@ index 14d4f3e..06bda7a 100644
    _kernel_oserror *err;
    void *result;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,4)|_OUT(0), ARMEABISUPPORT_MMAPOP_MREMAP,
-@@ -349,6 +780,49 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
+@@ -349,6 +790,49 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
    return err ? (void *)__ul_seterr (err, __errno_from_armeabisupport(err->errnum)) : result;
  }
  
@@ -27463,7 +27562,7 @@ index 14d4f3e..06bda7a 100644
  int shm_open(const char *name, int oflag, mode_t mode)
  {
    _kernel_oserror *err;
-@@ -359,7 +833,10 @@ int shm_open(const char *name, int oflag, mode_t mode)
+@@ -359,7 +843,10 @@ int shm_open(const char *name, int oflag, mode_t mode)
  						       mode,
  						       &fd);
  
@@ -27475,7 +27574,7 @@ index 14d4f3e..06bda7a 100644
  }
  
  int shm_unlink(const char *name)
-@@ -403,6 +880,9 @@ int __errno_from_armeabisupport (int errnum)
+@@ -403,6 +890,9 @@ int __errno_from_armeabisupport (int errnum)
    case ARMEABISUPPORT_ERROR_ENOMEM:
      error = ENOMEM;
      break;
@@ -27485,7 +27584,7 @@ index 14d4f3e..06bda7a 100644
    default:
      error = EOPSYS;
      break;
-@@ -410,3 +890,564 @@ int __errno_from_armeabisupport (int errnum)
+@@ -410,3 +900,564 @@ int __errno_from_armeabisupport (int errnum)
  
    return error;
  }
@@ -28052,10 +28151,10 @@ index 14d4f3e..06bda7a 100644
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
 new file mode 100644
-index 0000000..66769a7
+index 0000000..2670e5d
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
-@@ -0,0 +1,1520 @@
+@@ -0,0 +1,1531 @@
 +/* Anonymous memory mappings in UnixLib's own dynamic area.
 +   Copyright (c) 2026 UnixLib Developers.
 +   Copyright (c) 2026 Andrew Youll.
@@ -28567,14 +28666,25 @@ index 0000000..66769a7
 +  __atomic_store_n (&a->kind[pg], (unsigned char) kind, __ATOMIC_RELEASE);
 +}
 +
-+/* Wait until no page of FIRST..FIRST+N-1 is BUSY.  With the lock held.  */
++/* Wait until no page of FIRST..FIRST+N-1 is BUSY.  With the lock held.
++   2026 (P195, from Multicore): only a thread on another core leaves a page
++   BUSY with the lock let go of.  Once the program's exit has ended those
++   threads (MWC_TaskExit), nobody will finish such a page: this waited for
++   it for ever, and the exit held the machine.  Whether the page has memory
++   isn't known, so it's taken as MAPPED: it is then mapped out and given
++   back, which does nothing to a page that isn't there.  */
 +static void
 +pmp_settle (struct pmp *a, unsigned first, unsigned n)
 +{
 +  for (unsigned k = 0; k < n; k++)
 +    while (__atomic_load_n (&a->kind[first + k], __ATOMIC_ACQUIRE)
 +	   == PG_BUSY)
-+      __ul_mwc_pause ();
++      {
++	if (!__ul_mwc_on || pmp_state < 0)
++	  pmp_set (a, first + k, PG_MAPPED);
++	else
++	  __ul_mwc_pause ();
++      }
 +}
 +
 +/* Take the lock back after a batch, and settle the rest of the range
@@ -35335,7 +35445,7 @@ index a573416..55173ab 100644
    else
      {
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
-index 7f47f19..1efb5a4 100644
+index 7f47f19..e0cb169 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/unix.c
 @@ -1,5 +1,6 @@
@@ -35670,7 +35780,7 @@ index 7f47f19..1efb5a4 100644
  
    _Exit (status);
  }
-@@ -351,27 +585,237 @@ exit (int status)
+@@ -351,27 +585,271 @@ exit (int status)
  void
  _Exit (int status)
  {
@@ -35773,6 +35883,51 @@ index 7f47f19..1efb5a4 100644
 +}
 +
 +extern int __pmp_mmap_holds (const void *addr, size_t len);
++
++/* Of the signal handler stack's 64 KB (sys/_syslib.s), left for handlers.  */
++#define LEAVE_STACK_GAP 0x4000
++
++/* If this runs on a stack in UnixLib's own mmap area, call FN (ARG) on the
++   signal handler stack instead (it never returns).  Else return.
++   2026 (P194, from Multicore): thread switching must be held off first, and
++   FN starts below the top.  The switcher and the delivery of a signal start
++   at the top of this stack: a tick wrote over the exit's own frames, and
++   core 0 then went on at any address.  The gap is for a callback that
++   delivers a signal (Escape, Internet events), which the hold doesn't
++   stop.  */
++void
++__ul_leave_own_stack (void (*fn) (int), int arg)
++{
++  char here;
++  char *top = __ul_global.signalhandler_sp;
++  if (top != NULL && __pmp_mmap_holds (&here, 1)
++      && !__pmp_mmap_holds (top - 4, 4))
++    call_on_stack (fn, arg, (void *) (((unsigned int) top & ~7u)
++				      - LEAVE_STACK_GAP));
++}
++
++/* 2026 (P24): no other thread runs from here on: the rest of the exit takes
++   away what they'd need (the ticker, files, the heap).  A thread switch in
++   between (a callback already set by the ticker, say) could leave the exit
++   on a thread that never runs again, and the program (a Wimp task whose
++   pump thread then loops) holding the machine.  The switcher's semaphore is
++   raised for good; it's never lowered.  Not in a fork ()/vfork () child: the
++   semaphore is the parent's, whose threads go on afterwards (found on the
++   Pi: ForkThreads).
++   (P194) It's also the big lock, so with it taken before MWC_TaskExit no
++   thread on another core is ended inside malloc, or anything else that
++   holds it.  (Core 0 takes the lock over from a thread that has died:
++   P94, P125.)  */
++static void
++exit_hold (void)
++{
++  /* (Not the second time round: the block the semaphore is in may have
++     been freed.)  */
++  if (exit_proc != NULL && exit_proc == __ul_global.sulproc)
++    return;
++  if (__ul_global.pthread_system_running && __pthread_ticker_owner ())
++    __pthread_disable_ints ();
++}
 +#endif
 +
  /* Final process termination. 'return_code' is a 16-bit
@@ -35796,14 +35951,8 @@ index 7f47f19..1efb5a4 100644
 +  __ul_mwc_exit_if_aux (2, WIFSIGNALED (return_code)
 +			   ? 128 + WTERMSIG (return_code)
 +			   : WEXITSTATUS (return_code));
-+  {
-+    char here;
-+    void *top = __ul_global.signalhandler_sp;
-+    if (top != NULL && __pmp_mmap_holds (&here, 1)
-+	&& !__pmp_mmap_holds ((char *) top - 4, 4))
-+      call_on_stack (exit_status_1, return_code,
-+		     (void *) ((unsigned int) top & ~7u));
-+  }
++  exit_hold ();			/* (P194) */
++  __ul_leave_own_stack (exit_status_1, return_code);
 +#endif
 +  exit_status_1 (return_code);
 +}
@@ -35884,18 +36033,13 @@ index 7f47f19..1efb5a4 100644
 +#endif
 +
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
++  /* (Thread switching is held off already: exit_hold, in __exit_status.)  */
 +  __ul_mwc_task_exit ();
-+#endif
-+  /* 2026 (P24): from here on no other thread runs: the rest of the exit
-+     takes away what they'd need (the ticker, files, the heap).  A thread
-+     switch in between (a callback already set by the ticker, say) could
-+     leave the exit on a thread that never runs again, and the program
-+     (a Wimp task whose pump thread then loops) holding the machine.  The
-+     switcher's semaphore is raised for good; it's never lowered.  Not
-+     in a fork ()/vfork () child: the semaphore is the parent's, whose
-+     threads go on afterwards (found on the Pi: ForkThreads).  */
++#else
++  /* 2026 (P24): from here on no other thread runs (see exit_hold).  */
 +  if (gbl->pthread_system_running && __pthread_ticker_owner ())
 +    __pthread_disable_ints ();
++#endif
 +
 +  /* 2026 (P52): UnixLib$MallocStats' last line, while the heap is still
 +     there.  */
@@ -35914,7 +36058,7 @@ index 7f47f19..1efb5a4 100644
  #ifndef __ARM_EABI__
    /* Disable profiling. If profiling was not enabled, then this function
       will have nothing to do.  */
-@@ -381,11 +825,10 @@ _exit (int return_code)
+@@ -381,11 +859,10 @@ _exit (int return_code)
    /* Interval timers must be stopped.  */
    __stop_itimers ();
  
@@ -35927,7 +36071,7 @@ index 7f47f19..1efb5a4 100644
  
    /* Convert the 16-bit return code into an 8-bit equivalent
       for compatibility with RISC OS.
-@@ -423,6 +866,10 @@ _exit (int return_code)
+@@ -423,6 +900,10 @@ _exit (int return_code)
        sulproc->status.return_code = status;
        sulproc->status.core_dump = 0;
        sulproc->status.signal_exit = 0;
@@ -35938,7 +36082,7 @@ index 7f47f19..1efb5a4 100644
      }
  
    /* Reset the DDEUtils' Prefix variable to the value at startup.  */
-@@ -433,10 +880,43 @@ _exit (int return_code)
+@@ -433,10 +914,43 @@ _exit (int return_code)
    if (!gbl->escape_disabled)
      SWI_OS_Byte (229, 0, 0, NULL, NULL);
  
@@ -35982,7 +36126,7 @@ index 7f47f19..1efb5a4 100644
  #ifdef DEBUG
    debug_printf ("-- __exit(): Calling sul_exit with return code=%d\n", status);
  #endif
-@@ -549,7 +1029,7 @@ check_fd_redirection (const char *filename, unsigned int fd_to_replace)
+@@ -549,7 +1063,7 @@ check_fd_redirection (const char *filename, unsigned int fd_to_replace)
        unsigned int dup_fd = __decstrtoui (filename, NULL);
  
        if (dup_fd >= __ul_global.sulproc->maxfd)
@@ -35991,7 +36135,7 @@ index 7f47f19..1efb5a4 100644
  
        if (dup_fd != fd_to_replace)
  	{
-@@ -558,7 +1038,7 @@ check_fd_redirection (const char *filename, unsigned int fd_to_replace)
+@@ -558,7 +1072,7 @@ check_fd_redirection (const char *filename, unsigned int fd_to_replace)
  	}
      }
    else
@@ -36000,7 +36144,7 @@ index 7f47f19..1efb5a4 100644
  }
  
  /* Translate the file descriptor part of [fd]>filename into a number.  */
-@@ -582,7 +1062,7 @@ get_fd_redirection (const char *redir)
+@@ -582,7 +1096,7 @@ get_fd_redirection (const char *redir)
        redir--;
      }
    if (fd >= __ul_global.sulproc->maxfd)
@@ -36009,7 +36153,7 @@ index 7f47f19..1efb5a4 100644
  
    return fd;
  }
-@@ -679,6 +1159,12 @@ get_io_redir (const char *cli)
+@@ -679,6 +1193,12 @@ get_io_redir (const char *cli)
        /* A redirector `<>' means read/write.  */
        int mode = (p[1] == '>') ? O_RDWR : O_RDONLY;
        p = check_io_redir (p, STDIN_FILENO, mode);
@@ -36022,7 +36166,7 @@ index 7f47f19..1efb5a4 100644
      }
    
    /* By default, we redirect file descriptor 1 (stdout).  */
-@@ -702,6 +1188,8 @@ get_io_redir (const char *cli)
+@@ -702,6 +1222,8 @@ get_io_redir (const char *cli)
  	    p = check_io_redir (++p, STDOUT_FILENO, mode);
  	  else if (p[0] == '>')
  	    p = check_io_redir (p, STDOUT_FILENO, mode | O_TRUNC);
@@ -36128,7 +36272,7 @@ index 0000000..96a7b78
 +  return __ul_utimens (p, times);
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/vscript b/gcc4/recipe/files/gcc/libunixlib/vscript
-index 606421f..99e790b 100644
+index 606421f..8feb0b8 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/vscript
 +++ b/gcc4/recipe/files/gcc/libunixlib/vscript
 @@ -1,3 +1,4 @@
@@ -36136,7 +36280,7 @@ index 606421f..99e790b 100644
  VERSION {
      /* The following symbols are global in the library, but they
      shouldn't be visible outside it as they are not part of its
-@@ -5,6 +6,52 @@ VERSION {
+@@ -5,6 +6,53 @@ VERSION {
      that an entry is not generated for them in the PLT. */
  
      local:
@@ -36144,6 +36288,7 @@ index 606421f..99e790b 100644
 +     __ul_cli_copy;
 +     __ul_monotonic_res_ns;
 +     __ul_mwc_tpreg;
++     __ul_leave_own_stack;
 +     __ul_mwc;
 +     __ul_mwc_detect;
 +     __ul_mwc_read_env;
@@ -36189,7 +36334,7 @@ index 606421f..99e790b 100644
       __addenv;
       __addenv_to_env;
       __alloc_file_descriptor;
-@@ -16,12 +63,19 @@ VERSION {
+@@ -16,12 +64,19 @@ VERSION {
       __close;
       __custom*;
       __dsp*;
@@ -36209,7 +36354,7 @@ index 606421f..99e790b 100644
       __fd_to_name;
       __fork_pre;
       __fork_post;
-@@ -126,6 +180,11 @@ VERSION {
+@@ -126,6 +181,11 @@ VERSION {
       _vsnprintf;
  
       __pthread_prog_init;
@@ -36221,7 +36366,7 @@ index 606421f..99e790b 100644
       __pthread_init;
       __pthread_fatal_error;
       __pthread_new_node;
-@@ -137,6 +196,9 @@ VERSION {
+@@ -137,6 +197,9 @@ VERSION {
       __pthread_atfork_callparentchild;
       __pthread_new_stack;
       __pthread_context_switch;
