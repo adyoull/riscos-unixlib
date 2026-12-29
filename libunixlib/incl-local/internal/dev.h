@@ -63,9 +63,6 @@ struct dev
   int (*lstat) (const char *filename, struct stat *buf);
 };
 
-/* Keep track of an fd_set of socket handles for use with select()  */
-extern fd_set __socket_fd_set;
-
 extern const struct dev __dev[NDEV];
 
 extern dev_t __getdevtype (const char *__filename, int __ro_control);

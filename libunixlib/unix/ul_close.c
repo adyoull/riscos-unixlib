@@ -86,8 +86,5 @@ close (int fd)
 
   struct __unixlib_fd *file_desc = getfd (fd);
 
-  if (file_desc->devicehandle->type == DEV_SOCKET)
-    FD_CLR (fd, &__socket_fd_set);
-
   return __close (file_desc);
 }

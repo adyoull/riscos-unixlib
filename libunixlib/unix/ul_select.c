@@ -27,9 +27,6 @@
 #  include <sys/debug.h>
 #endif
 
-fd_set __socket_fd_set;
-static int __socket_fd_set_initialised = 0;
-
 #ifdef DEBUG
 #include <stdio.h>
 static void
@@ -47,96 +44,80 @@ dump_fd_set (int nfds, const fd_set *iset, FILE *file)
 }
 #endif
 
+/* The fds below NFDS that are set in word WORD of ISET.  */
+static inline unsigned long
+__fd_set_word (int nfds, const fd_set *iset, int word)
+{
+  const int left = nfds - word * (int) __NFDBITS;
+  unsigned long bits = (unsigned long) iset->fds_bits[word];
+  if (left < (int) __NFDBITS)
+    bits &= (1ul << left) - 1;
+  return bits;
+}
+
+/* 2026 (P192, from Strada): these two looked at NFDS % 32 bits of every word,
+   which is right for the last word only.  With an fd of 32 or more in use,
+   most sockets among the first 32 kept the bit they came with, so they were
+   given as ready, always (__convert_fd_set had been put right for EABI, with
+   the comment "In Webkit, some of the sockets seem to go unchecked").
+
+   (P193) Which fds are sockets is read from the fds.  It was kept in a set
+   of its own, which dup and dup2 didn't add to, so a duplicated socket was
+   never asked about; and which a vfork child's close took the parent's
+   sockets out of, as they share it.  */
+
 /* Convert a bit pattern of UnixLib FDs in ISET to a bit pattern of socket
    FDs in OSET and set MAX_FD to the maximum socket FD+1 if it is greater
    than the incoming value of MAX_FD. Only scan UnixLib FDs up to NFDS-1. */
 static void
 __convert_fd_set (int nfds, const fd_set *iset, fd_set *oset, int *max_fd)
 {
-#define WORD_BITS 32
-  /* Round up to whole words */
-  int words = (nfds + WORD_BITS - 1) / WORD_BITS;
-
   FD_ZERO (oset);
 
-  while (words-- > 0)
-    {
-      /* Check for bits set in both passed in set to select() and socket
-         fds.  */
-      int bothset = ((const int *)iset)[words] & ((int *)&__socket_fd_set)[words];
-      if (bothset)
-        {
-          /* Cast to 'unsigned int' in order to have more efficient code.  */
-          int bits;
-	  /*
-	   * FIXME: Is this logic flawed? In Webkit, some of the sockets seem to go
-	   *	    unchecked. Are we testing all relevant bits in all words?
-	   *	    For ARMEABI (GCC 8), check all bits - seems to work better, but we'll
-	   *	    leave the original code for GCC 4.
-	   */
-#ifndef __ARM_EABI__
-	  if ((bits = ((unsigned int)nfds % WORD_BITS)) == 0)
-#endif
-            bits = WORD_BITS;
+  for (int word = 0; word * (int) __NFDBITS < nfds; word++)
+    for (unsigned long bits = __fd_set_word (nfds, iset, word);
+	 bits != 0; bits &= bits - 1)
+      {
+	const int fd = word * (int) __NFDBITS + __builtin_ctzl (bits);
+	const struct __unixlib_fd *file_desc = getfd (fd);
 
-          while (bits-- > 0)
-            {
-              if ((bothset >> bits) & 1)
-                {
-                  int fd = words * WORD_BITS + bits;
+	if (file_desc->devicehandle
+	    && file_desc->devicehandle->type == DEV_SOCKET)
+	  {
+	    int sock_fd = (int) (file_desc->devicehandle->handle);
 
-                  if (getfd (fd)->devicehandle)
-                    {
-                      int sock_fd = (int)(getfd (fd)->devicehandle->handle);
+	    FD_SET (sock_fd, oset);
 
-                      FD_SET (sock_fd, oset);
-
-                      if (sock_fd + 1 > *max_fd)
-                        *max_fd = sock_fd + 1;
-                   }
-                }
-            }
-        }
-    }
+	    if (sock_fd + 1 > *max_fd)
+	      *max_fd = sock_fd + 1;
+	  }
+      }
 #ifdef DEBUG
   fprintf (stderr, "Max sock fd is number %d\n", *max_fd);
 #endif
 }
 
+/* Take the sockets that aren't in OSET (socket FDs) out of ISET (UnixLib
+   FDs, up to NFDS-1).  */
 static void
 __return_fd_set (int nfds, fd_set *iset, const fd_set *oset)
 {
-  /* Round up to whole words */
-  int words = (nfds + WORD_BITS - 1) / WORD_BITS;
+  for (int word = 0; word * (int) __NFDBITS < nfds; word++)
+    for (unsigned long bits = __fd_set_word (nfds, iset, word);
+	 bits != 0; bits &= bits - 1)
+      {
+	const int fd = word * (int) __NFDBITS + __builtin_ctzl (bits);
+	const struct __unixlib_fd *file_desc = getfd (fd);
 
-  while (words-- > 0)
-    {
-      int bothset;
+	if (file_desc->devicehandle
+	    && file_desc->devicehandle->type == DEV_SOCKET)
+	  {
+	    int sock_fd = (int) (file_desc->devicehandle->handle);
 
-      /* Only check sockets in the original input set.  */
-      bothset = ((const int *)iset)[words] & ((int *)&__socket_fd_set)[words];
-
-      if (bothset)
-        {
-          /* Cast to 'unsigned int' in order to have more efficient code.  */
-          int bits;
-          if ((bits = ((unsigned int)nfds % WORD_BITS)) == 0)
-            bits = WORD_BITS;
-
-          while (bits-- > 0)
-            {
-              int fd = words * WORD_BITS + bits;
-
-              if (getfd (fd)->devicehandle)
-                {
-                  int sock_fd = (int)(getfd (fd)->devicehandle->handle);
-
-                  if (getfd (fd)->devicehandle->type == DEV_SOCKET && !FD_ISSET (sock_fd, oset))
-                    FD_CLR (fd, iset);
-                }
-            }
-        }
-    }
+	    if (!FD_ISSET (sock_fd, oset))
+	      FD_CLR (fd, iset);
+	  }
+      }
 }
 
 /* Check the first NFDS descriptors each in READFDS (if not NULL) for read
@@ -156,20 +137,6 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
 	   "sizeof(fd_set) = %d\t__FD_SETSIZE = %d\n", nfds, readfds, writefds,
 	   exceptfds, timeout, sizeof(fd_set), __FD_SETSIZE);
 #endif
-
-  if (!__socket_fd_set_initialised)
-    {
-      /* We need to scan all file descriptors to initialise as we could be
-         a child program with sockets already open */
-      FD_ZERO (&__socket_fd_set);
-
-      const struct __sul_process *sulproc = gbl->sulproc;
-      for (unsigned int i = 0; i < sulproc->maxfd; i++)
-        if (getfd (i)->devicehandle && getfd (i)->devicehandle->type == DEV_SOCKET)
-          FD_SET (i, &__socket_fd_set);
-
-      __socket_fd_set_initialised = 1;
-    }
 
   int zerotime = 0;
   unsigned int end = 0, now = 0;

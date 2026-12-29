@@ -1,5 +1,6 @@
 /* accept ()
  * Copyright (c) 2000-2011 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <errno.h>
@@ -60,7 +61,6 @@ accept (int s, struct sockaddr *name, socklen_t *namelen)
   file_desc->devicehandle->type = DEV_SOCKET;
   file_desc->devicehandle->refcount = 1;
 
-  FD_SET (nfd, &__socket_fd_set);
 
   return nfd;
 #endif

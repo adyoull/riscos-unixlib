@@ -1,6 +1,7 @@
 /* socket ()
  * Copyright (c) 1995 Sergio Monesi
  * Copyright (c) 2000-2011 UnixLib Developers
+ * Copyright (c) 2026 Andrew Youll.
  */
 
 #include <errno.h>
@@ -85,8 +86,6 @@ socket (int af, int type, int protocol)
 
   file_desc->devicehandle->type = DEV_SOCKET;
   file_desc->devicehandle->refcount = 1;
-
-  FD_SET (fd, &__socket_fd_set);
 
   return fd;
 #endif

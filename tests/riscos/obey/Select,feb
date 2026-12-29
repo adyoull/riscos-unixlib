@@ -1,0 +1,6 @@
+| select and poll with more than 32 descriptors (P192), duplicated sockets
+| and a vfork child that closes its sockets (P193). Needs the Internet
+| module. Must print PASS. 5.0.3.21 prints FAIL.
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 8000K
+Run <UST$Dir>.selecttest

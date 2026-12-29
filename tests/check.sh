@@ -28,6 +28,8 @@ echo "== host tests: lrint and asprintf"
 tests/host/cvt/run.sh
 echo "== host tests: strstr, strrchr, strspn and friends (against the old versions)"
 tests/host/search/run.sh
+echo "== host tests: select with more than 32 descriptors (P192)"
+tests/host/selectset/run.sh
 echo "== host tests: socketpair (loopback TCP)"
 tests/host/socketpair/run.sh
 echo "== host tests: eventfd counter"
