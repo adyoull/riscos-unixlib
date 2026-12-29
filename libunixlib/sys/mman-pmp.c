@@ -509,14 +509,25 @@ pmp_set (struct pmp *a, unsigned pg, int kind)
   __atomic_store_n (&a->kind[pg], (unsigned char) kind, __ATOMIC_RELEASE);
 }
 
-/* Wait until no page of FIRST..FIRST+N-1 is BUSY.  With the lock held.  */
+/* Wait until no page of FIRST..FIRST+N-1 is BUSY.  With the lock held.
+   2026 (P195, from Multicore): only a thread on another core leaves a page
+   BUSY with the lock let go of.  Once the program's exit has ended those
+   threads (MWC_TaskExit), nobody will finish such a page: this waited for
+   it for ever, and the exit held the machine.  Whether the page has memory
+   isn't known, so it's taken as MAPPED: it is then mapped out and given
+   back, which does nothing to a page that isn't there.  */
 static void
 pmp_settle (struct pmp *a, unsigned first, unsigned n)
 {
   for (unsigned k = 0; k < n; k++)
     while (__atomic_load_n (&a->kind[first + k], __ATOMIC_ACQUIRE)
 	   == PG_BUSY)
-      __ul_mwc_pause ();
+      {
+	if (!__ul_mwc_on || pmp_state < 0)
+	  pmp_set (a, first + k, PG_MAPPED);
+	else
+	  __ul_mwc_pause ();
+      }
 }
 
 /* Take the lock back after a batch, and settle the rest of the range

@@ -95,6 +95,9 @@ extern int __ul_commit_stack (void *handle);
    usual one).  GUARD bytes of PROT_NONE below it.  And give it back: 1
    if it was one.  */
 extern int __ul_own_stack (pthread_t thread, size_t guard);
+/* (P194, unix/unix.c) FN (ARG) on the signal handler stack, if this runs on
+   a stack in the own mmap area; else it returns.  */
+extern void __ul_leave_own_stack (void (*fn) (int), int arg);
 extern int __ul_own_stack_free (pthread_t thread);
 
 /* 2026 (P17): gate 5, aux threads running on the worker cores

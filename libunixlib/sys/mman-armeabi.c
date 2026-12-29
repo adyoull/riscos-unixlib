@@ -99,7 +99,7 @@ extern int __pmp_mmap_holds (const void *addr, size_t len);
 static struct
 {
   char *addr;			/* NULL: free */
-  size_t len;			/* bytes of the file mapped */
+  size_t len;			/* bytes of the file mapped; 0: being made */
   int fd;			/* our dup of the descriptor */
   __off64_t offset;
 } own_files[OWN_FILE_MAX];
@@ -203,7 +203,15 @@ own_file_map (void *addr, size_t len, int prot, int flags, int fd,
   __pthread_disable_ints ();
   int slot = shared ? own_file_slot () : 0;
   if (slot >= 0 && shared)
-    own_files[slot].addr = (char *) 1;	/* taken */
+    {
+      /* 2026 (P196, from Multicore's review): LEN was left from the slot's
+	 last use.  A thread on another core that the exit ended before the
+	 rest was filled in left address 1 with that length, and the exit
+	 wrote from there to whatever file had the old descriptor.  Nothing
+	 is written back for a LEN of 0.  */
+      own_files[slot].len = 0;
+      own_files[slot].addr = (char *) 1;	/* taken */
+    }
   __pthread_enable_ints ();
   if (slot < 0)
     return (void *) -2;			/* table full: ARMEABISupport's */
@@ -252,10 +260,12 @@ own_file_map (void *addr, size_t len, int prot, int flags, int fd,
   /* The pages came zeroed: past the file's end stays zero.  */
   if (shared)
     {
-      own_files[slot].len = len;
+      __pthread_disable_ints ();
       own_files[slot].fd = keep;
       own_files[slot].offset = FILE_OFFSET (offset);
       own_files[slot].addr = own;
+      own_files[slot].len = len;	/* (P196) last */
+      __pthread_enable_ints ();
     }
   if (prot != (PROT_READ | PROT_WRITE))
     {

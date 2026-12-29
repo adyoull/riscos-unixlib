@@ -79,6 +79,71 @@ int __ul_exec_out_handle = -1;
    its heap block among them); the RMA is the same for both.  */
 struct __ul_exec_redir *__ul_exec_redir;
 
+/* The end of execve: this program goes, and EXEC_CLI is run.  */
+static const char *exec_cli;
+
+static void __attribute__ ((__noreturn__))
+exec_end (int unused)
+{
+  struct ul_global *gbl = &__ul_global;
+  struct __sul_process *sulproc = gbl->sulproc;
+  (void) unused;
+
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* 2026 (P17): stop every thread on another core first (MWC_TaskExit):
+     the new program takes over this application space.  */
+  __ul_mwc_task_exit ();
+#endif
+
+  /* Force a malloc trim to reduce memory usage.  */
+  malloc_trim_unlocked (gbl->malloc_state, 0);
+#if __UNIXLIB_CHUNKED_STACK
+  __stackalloc_trim ();
+#endif
+
+  /* 2026 (Z2, from riscos-unixlib-web W18): the running thread's VFP
+     context may be in the heap.  */
+  __pthread_vfp_main_context ();
+
+  /* If the DAs are being used, then delete the dynamic area. */
+  __dynamic_area_exit ();
+
+  /* Restore the RISC OS environment handlers.  This breaks us out
+     of the UnixLib world.  */
+  __env_riscos ();
+
+  /* Call SUL to execute command.
+     (This function never returns, even for a RISC OS built-in
+     command.)  */
+#ifdef DEBUG
+  debug_printf ("-- execve: about to call: %s\n", exec_cli);
+#endif
+
+  /* Record the fact that the new process was the result of exec().  */
+  sulproc->status.execed = 1;
+
+  /* 2026: also for a dynamically linked program using the static
+     library.  */
+  if (__ul_dynamic () && sulproc->ppid == 1)
+    {
+      /* Tell the Shared Object Manager that the current client has exited.
+	 We can still access global variables afterwards, because the PIC
+	 register and R/W data segment are still valid and are not the
+	 responsibilty of the Shared Object Manager.  */
+      int regs[10];
+
+      (void) __os_swi (SOM_DeregisterClient, regs);
+    }
+
+  sulproc->sul_exec (sulproc->pid, exec_cli,
+		     (void *) __ul_memory.stack_limit,
+		     (void *) __ul_memory.stack);
+
+  /* This is never reached.  */
+  for (;;)
+    ;
+}
+
 /* Execute program `execname' and pass command line arguments `argv'
    and give it the environment `envp'.  */
 int
@@ -454,6 +519,13 @@ execve (const char *execname, char *const argv[], char *const envp[])
 
   /* All threads are terminated on an exec call.
      Destructor functions are not called. */
+#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* (P197) As for an exit (P194): held off for good, and with the big lock,
+     so that no thread on another core is ended inside malloc, whose heap is
+     trimmed below.  Not in a fork or vfork child.  */
+  if (gbl->pthread_system_running && __pthread_ticker_owner ())
+    __pthread_disable_ints ();
+#endif
   if (gbl->pthread_system_running)
     {
       __pthread_stop_ticker ();
@@ -496,56 +568,14 @@ execve (const char *execname, char *const argv[], char *const envp[])
   sulproc->environ = newenviron;
   sulproc->environ_size = envlen;
 
+  exec_cli = cli;
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
-  /* 2026 (P17): stop every thread on another core first (MWC_TaskExit):
-     the new program takes over this application space.  */
-  __ul_mwc_task_exit ();
+  /* 2026 (P197, from Multicore's review): the end of this removes UnixLib's
+     own mmap area, which this thread's stack may be in (P106's fault, for
+     exec).  Not in a fork or vfork child: that area is the parent's, and
+     stays.  */
+  if (sulproc->ppid == 1)
+    __ul_leave_own_stack (exec_end, 0);
 #endif
-
-  /* Force a malloc trim to reduce memory usage.  */
-  malloc_trim_unlocked (gbl->malloc_state, 0);
-#if __UNIXLIB_CHUNKED_STACK
-  __stackalloc_trim ();
-#endif
-
-  /* 2026 (Z2, from riscos-unixlib-web W18): the running thread's VFP
-     context may be in the heap.  */
-  __pthread_vfp_main_context ();
-
-  /* If the DAs are being used, then delete the dynamic area. */
-  __dynamic_area_exit ();
-
-  /* Restore the RISC OS environment handlers.  This breaks us out
-     of the UnixLib world.  */
-  __env_riscos ();
-
-  /* Call SUL to execute command.
-     (This function never returns, even for a RISC OS built-in
-     command.)  */
-#ifdef DEBUG
-  debug_printf ("-- execve: about to call: %s\n", cli);
-#endif
-
-  /* Record the fact that the new process was the result of exec().  */
-  sulproc->status.execed = 1;
-
-  /* 2026: also for a dynamically linked program using the static
-     library.  */
-  if (__ul_dynamic () && sulproc->ppid == 1)
-    {
-      /* Tell the Shared Object Manager that the current client has exited.
-	 We can still access global variables afterwards, because the PIC
-	 register and R/W data segment are still valid and are not the
-	 responsibilty of the Shared Object Manager.  */
-      int regs[10];
-
-      (void) __os_swi (SOM_DeregisterClient, regs);
-    }
-
-  sulproc->sul_exec (sulproc->pid, cli,
-		     (void *) __ul_memory.stack_limit,
-		     (void *) __ul_memory.stack);
-
-  /* This is never reached.  */
-  return -1;
+  exec_end (0);
 }

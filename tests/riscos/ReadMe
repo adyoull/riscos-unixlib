@@ -275,6 +275,11 @@ JoinGap     (5.0.3.17, P178) The same fault, made to happen every time,
 PollWait    (5.0.3.17, P179, from Strada) With MWC: poll and select on a
             worker core keep time, and an eventfd's or a pipe's write
             ends the wait at once.
+ExitMWC     (5.0.3.22, P194 to P197, from Multicore) a program quits 15 times
+            while its threads on other cores are in malloc, mmap, a SWI and
+            so on; from another core; and with exec. Load MWC first. Each
+            run prints a line and "rc 0". With older versions it can freeze
+            the desktop.
 Select      (5.0.3.22, P192 and P193) select and poll with 60 sockets: only the
             one written to is ready, on the main thread and (with MWC) on
             another core; duplicated sockets; and after a vfork child has

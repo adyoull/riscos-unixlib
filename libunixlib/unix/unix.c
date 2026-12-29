@@ -680,6 +680,51 @@ call_on_stack (void (*fn) (int), int arg, void *sp)
 }
 
 extern int __pmp_mmap_holds (const void *addr, size_t len);
+
+/* Of the signal handler stack's 64 KB (sys/_syslib.s), left for handlers.  */
+#define LEAVE_STACK_GAP 0x4000
+
+/* If this runs on a stack in UnixLib's own mmap area, call FN (ARG) on the
+   signal handler stack instead (it never returns).  Else return.
+   2026 (P194, from Multicore): thread switching must be held off first, and
+   FN starts below the top.  The switcher and the delivery of a signal start
+   at the top of this stack: a tick wrote over the exit's own frames, and
+   core 0 then went on at any address.  The gap is for a callback that
+   delivers a signal (Escape, Internet events), which the hold doesn't
+   stop.  */
+void
+__ul_leave_own_stack (void (*fn) (int), int arg)
+{
+  char here;
+  char *top = __ul_global.signalhandler_sp;
+  if (top != NULL && __pmp_mmap_holds (&here, 1)
+      && !__pmp_mmap_holds (top - 4, 4))
+    call_on_stack (fn, arg, (void *) (((unsigned int) top & ~7u)
+				      - LEAVE_STACK_GAP));
+}
+
+/* 2026 (P24): no other thread runs from here on: the rest of the exit takes
+   away what they'd need (the ticker, files, the heap).  A thread switch in
+   between (a callback already set by the ticker, say) could leave the exit
+   on a thread that never runs again, and the program (a Wimp task whose
+   pump thread then loops) holding the machine.  The switcher's semaphore is
+   raised for good; it's never lowered.  Not in a fork ()/vfork () child: the
+   semaphore is the parent's, whose threads go on afterwards (found on the
+   Pi: ForkThreads).
+   (P194) It's also the big lock, so with it taken before MWC_TaskExit no
+   thread on another core is ended inside malloc, or anything else that
+   holds it.  (Core 0 takes the lock over from a thread that has died:
+   P94, P125.)  */
+static void
+exit_hold (void)
+{
+  /* (Not the second time round: the block the semaphore is in may have
+     been freed.)  */
+  if (exit_proc != NULL && exit_proc == __ul_global.sulproc)
+    return;
+  if (__ul_global.pthread_system_running && __pthread_ticker_owner ())
+    __pthread_disable_ints ();
+}
 #endif
 
 /* Final process termination. 'return_code' is a 16-bit
@@ -701,14 +746,8 @@ __exit_status (int return_code)
   __ul_mwc_exit_if_aux (2, WIFSIGNALED (return_code)
 			   ? 128 + WTERMSIG (return_code)
 			   : WEXITSTATUS (return_code));
-  {
-    char here;
-    void *top = __ul_global.signalhandler_sp;
-    if (top != NULL && __pmp_mmap_holds (&here, 1)
-	&& !__pmp_mmap_holds ((char *) top - 4, 4))
-      call_on_stack (exit_status_1, return_code,
-		     (void *) ((unsigned int) top & ~7u));
-  }
+  exit_hold ();			/* (P194) */
+  __ul_leave_own_stack (exit_status_1, return_code);
 #endif
   exit_status_1 (return_code);
 }
@@ -789,18 +828,13 @@ exit_status_1 (int return_code)
 #endif
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
+  /* (Thread switching is held off already: exit_hold, in __exit_status.)  */
   __ul_mwc_task_exit ();
-#endif
-  /* 2026 (P24): from here on no other thread runs: the rest of the exit
-     takes away what they'd need (the ticker, files, the heap).  A thread
-     switch in between (a callback already set by the ticker, say) could
-     leave the exit on a thread that never runs again, and the program
-     (a Wimp task whose pump thread then loops) holding the machine.  The
-     switcher's semaphore is raised for good; it's never lowered.  Not
-     in a fork ()/vfork () child: the semaphore is the parent's, whose
-     threads go on afterwards (found on the Pi: ForkThreads).  */
+#else
+  /* 2026 (P24): from here on no other thread runs (see exit_hold).  */
   if (gbl->pthread_system_running && __pthread_ticker_owner ())
     __pthread_disable_ints ();
+#endif
 
   /* 2026 (P52): UnixLib$MallocStats' last line, while the heap is still
      there.  */

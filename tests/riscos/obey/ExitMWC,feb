@@ -1,0 +1,37 @@
+| A program quits while its threads on other cores are busy (P194 to P197).
+| Load MWC first. 15 runs: each prints a line and "rc 0", and the machine
+| carries on. ExitMWCExec (in the current directory) gets a line for each of
+| the last two. Can freeze the desktop with 5.0.3.22-rc1 and before.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Run <UST$Dir>.exitmwctest m
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest M
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest mM
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest hb
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest mMhbsP
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest mt
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest Mt
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest bt
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest hst
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest mt_
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest M_
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest f
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest ft
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest mx
+Echo rc <Sys$ReturnCode>
+Run <UST$Dir>.exitmwctest Mhx
+Echo rc <Sys$ReturnCode>
