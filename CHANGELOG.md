@@ -5,6 +5,19 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.22-rc1 (2026-12-29, pre-release, tag v5.0.3.22-rc1)
+
+libtool `-version-info` 24:3:19 (no new functions; the shared library is still `libunixlib.so.5`).
+
+- **`select` and `poll` were wrong in a program with more than 32 files and sockets open** (P192): idle sockets were given as ready, so a program could use a core for nothing, block in `read`, or starve its other work. Found and first fixed by Strada, whose pages stopped part way. In every version so far, and in GCCSDK's.
+- **`select` and `poll` on a socket made by `dup` or `dup2`** could wait for ever (P193).
+- **After a `vfork` child closed its sockets,** its parent's `select` and `poll` no longer saw them (P193).
+- **New test:** `Select`.
+
+**Tested:**
+- **On the Pi 4 and the ARMX6:** `Select` fails with 5.0.3.21 and passes with this. The thread, fault and join tests and the regression sets RA and RB pass.
+- **In Strada:** 0.0.0.462 has its own fix for P192, and its pages load whole. This version, with P193, hasn't been run in Strada yet.
+
 ## 5.0.3.21 (2026-12-28, tag v5.0.3.21)
 
 The same library code as 5.0.3.21-rc1. libtool `-version-info` 24:2:19 (no new functions; the shared library is still `libunixlib.so.5`).

@@ -4363,6 +4363,22 @@ The leak did **not** happen on these two machines: with 5.0.3.20 ARMEABISupport 
 
 **Test.** `StackArea` (`mwcstktest`, David Sharp's). Strada 0.0.0.455 (28 Dec 2026, both machines) uses no more free memory than with 5.0.3.20-rc1 and gives it back at exit.
 
+### P192. `select` and `poll` with a descriptor of 32 or more (`unix/ul_select.c`) - commit `6f79534`
+**Found and first fixed by Strada** (29 Dec 2026). In GCCSDK too.
+
+**Problem.** `__return_fd_set` goes through the fd_sets a word (32 descriptors) at a time and looked at `nfds % 32` bits of every word, which is right for the last word only. The sockets it left out kept the bit the caller had set, so whenever `select` returned with something ready (or timed out) they were given as ready too. `poll` is built on `select`. Strada's network task never rested once it had 33 descriptors, and pages stopped part way. A program with blocking sockets could block in `read`. `__convert_fd_set` had the same fault; it had been put right for EABI only.
+
+**Change.** Both go through the bits set below `nfds`, in every word. Bits a caller leaves at `nfds` or above in the last word are no longer looked at either.
+
+### P193. `select` on a duplicated socket, and after a `vfork` child's `close` (`unix/ul_select.c`, `unix/ul_close.c`, `netlib/socket.c`, `netlib/accept.c`, `internal/dev.h`) - commit `6f79534`
+**Problem.** Found while checking P192, by reading. Which descriptors are sockets was kept in a set of its own, `__socket_fd_set`:
+- `dup`, `dup2` and `fcntl (F_DUPFD)` didn't add to it. After the program's first `select`, a duplicated socket was never asked about: a wait for it alone never ended, and beside other sockets it was given as ready.
+- A `vfork` child shares the variable with its parent. Each socket the child closed (as most do before `exec`) was taken out of the parent's set too, with the same results.
+
+**Change.** The set has gone. The two functions read each descriptor's type instead, which `select` already did for every descriptor in its main loop.
+
+**Verification (both).** `tests/host/selectset` (in `tests/check.sh`): 0 to 256 descriptors against the plain way of doing it, 10,280 cases, 0 wrong; 5.0.3.21's code gets 167,848 bits wrong. On RISC OS, `Select` (`selecttest`): on the Pi 4 and the ARMX6 (29 Dec 2026, RISC OS 5.31), linked with 5.0.3.21 it gets 136 of 465 right on the main thread and on another core, and the duplicated socket and the parent after the `vfork` wrong; with this change it passes.
+
 ### Copyright lines
 The files changed or added in this fork have "Copyright (c) 2026 Andrew Youll." after the copyright lines they had. Comments only: all 958 objects are identical without debug information.
 

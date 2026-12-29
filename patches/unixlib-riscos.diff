@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..43008eb 100644
+index e887b17..4d97948 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -1,5 +1,6 @@
@@ -320,7 +320,7 @@ index e887b17..43008eb 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 24:2:19 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 24:3:19 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
@@ -849,7 +849,7 @@ index d27945a..6c04afa 100644
        if (link_count >= SYMLINK_MAX_LINKS)
  	{
 diff --git a/gcc4/recipe/files/gcc/libunixlib/configure.ac b/gcc4/recipe/files/gcc/libunixlib/configure.ac
-index 53fe31c..95b46b2 100644
+index 53fe31c..bb651a5 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/configure.ac
 +++ b/gcc4/recipe/files/gcc/libunixlib/configure.ac
 @@ -1,3 +1,4 @@
@@ -862,7 +862,7 @@ index 53fe31c..95b46b2 100644
  
  AC_PREREQ(2.64)
 -AC_INIT([RISC OS UnixLib C Runtime Library], 5.0, [http://gccsdk.riscos.info/], [libunixlib])
-+AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.21, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
++AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.22, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
  AC_CONFIG_SRCDIR([assert/assert.c])
  AC_CONFIG_HEADER(config.h)
  
@@ -918,12 +918,12 @@ index cb84d4a..c897dd4 100644
  by Peter Naulls to license all past and present contributions to UnixLib
  (where possible) under the revised BSD license.  The license is included
 diff --git a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
-index 7775d56..56ea7e4 100644
+index 7775d56..04f7f80 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 +++ b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 @@ -1,4 +1,4 @@
 -                                UnixLib 5.0
-+                               UnixLib 5.0.3.21
++                               UnixLib 5.0.3.22
                                  ~~~~~~~~~~~
  
  This document provides a VERY short introduction to UnixLib, and only covers
@@ -1621,7 +1621,7 @@ index 0000000..6d7e8cc
 +
 +#endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h
-index e45417e..0e3d4c2 100644
+index e45417e..4f17425 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/dev.h
 @@ -1,5 +1,6 @@
@@ -1643,7 +1643,17 @@ index e45417e..0e3d4c2 100644
  
  /* Call a device function, ensuring we don't refer to an invalid device */
  #define dev_funcall(type, func, args) __funcall ((*(__dev[(type) < NDEV ? (type) : DEV_NULL].func)), args)
-@@ -73,10 +75,24 @@ extern void *__fsopen (struct __unixlib_fd *__fd, const char *__fname, int __mod
+@@ -61,9 +63,6 @@ struct dev
+   int (*lstat) (const char *filename, struct stat *buf);
+ };
+ 
+-/* Keep track of an fd_set of socket handles for use with select()  */
+-extern fd_set __socket_fd_set;
+-
+ extern const struct dev __dev[NDEV];
+ 
+ extern dev_t __getdevtype (const char *__filename, int __ro_control);
+@@ -73,10 +72,24 @@ extern void *__fsopen (struct __unixlib_fd *__fd, const char *__fname, int __mod
  extern int __fsclose (struct __unixlib_fd *__fd);
  extern int __fsread (struct __unixlib_fd *__fd, void *__data, int __nbyte);
  extern int __fswrite (struct __unixlib_fd *__fd, const void *__data, int __nbyte);
@@ -1668,7 +1678,7 @@ index e45417e..0e3d4c2 100644
  
  /* /dev/tty, /dev/console, /dev/rs423, /dev/ttyS0 support */
  extern void *__ttyopen (struct __unixlib_fd *__fd, const char *file, int __mode);
-@@ -100,6 +116,8 @@ extern int __nullread (struct __unixlib_fd *__fd, void *__data, int __nbyte);
+@@ -100,6 +113,8 @@ extern int __nullread (struct __unixlib_fd *__fd, void *__data, int __nbyte);
  extern int __nullwrite (struct __unixlib_fd *__fd, const void *__data, int __nbyte);
  extern __off_t __nulllseek (struct __unixlib_fd *__fd, __off_t __lpos, int __whence);
  extern int __nullioctl (struct __unixlib_fd *__fd, unsigned long __request, void *__arg);
@@ -1677,7 +1687,7 @@ index e45417e..0e3d4c2 100644
  extern int __nullselect (struct __unixlib_fd *__fd, int __fd1, fd_set *__read, fd_set *__write, fd_set *__except);
  extern int __nullstat (const char *filename, struct stat *buf);
  extern int __nullfstat (int fd, struct stat *buf);
-@@ -126,6 +144,12 @@ extern int __dspwrite (struct __unixlib_fd *__fd, const void *__data, int __nbyt
+@@ -126,6 +141,12 @@ extern int __dspwrite (struct __unixlib_fd *__fd, const void *__data, int __nbyt
  extern __off_t __dsplseek (struct __unixlib_fd *__fd, __off_t __lpos, int __whence);
  extern int __dspioctl (struct __unixlib_fd *__fd, unsigned long __request, void *__arg);
  
@@ -6589,6 +6599,25 @@ index 0000000..83d9676
 +	MOV	pc, lr
 +
 +	.end
+diff --git a/gcc4/recipe/files/gcc/libunixlib/netlib/accept.c b/gcc4/recipe/files/gcc/libunixlib/netlib/accept.c
+index 4969b09..27ba202 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/netlib/accept.c
++++ b/gcc4/recipe/files/gcc/libunixlib/netlib/accept.c
+@@ -1,5 +1,6 @@
+ /* accept ()
+  * Copyright (c) 2000-2011 UnixLib Developers
++ * Copyright (c) 2026 Andrew Youll.
+  */
+ 
+ #include <errno.h>
+@@ -60,7 +61,6 @@ accept (int s, struct sockaddr *name, socklen_t *namelen)
+   file_desc->devicehandle->type = DEV_SOCKET;
+   file_desc->devicehandle->refcount = 1;
+ 
+-  FD_SET (nfd, &__socket_fd_set);
+ 
+   return nfd;
+ #endif
 diff --git a/gcc4/recipe/files/gcc/libunixlib/netlib/getifaddrs.c b/gcc4/recipe/files/gcc/libunixlib/netlib/getifaddrs.c
 new file mode 100644
 index 0000000..034da09
@@ -7134,6 +7163,27 @@ index 4f0199f..e79dfa2 100644
    return rtrn;
  }
  
+diff --git a/gcc4/recipe/files/gcc/libunixlib/netlib/socket.c b/gcc4/recipe/files/gcc/libunixlib/netlib/socket.c
+index 163abc7..dd6246d 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/netlib/socket.c
++++ b/gcc4/recipe/files/gcc/libunixlib/netlib/socket.c
+@@ -1,6 +1,7 @@
+ /* socket ()
+  * Copyright (c) 1995 Sergio Monesi
+  * Copyright (c) 2000-2011 UnixLib Developers
++ * Copyright (c) 2026 Andrew Youll.
+  */
+ 
+ #include <errno.h>
+@@ -86,8 +87,6 @@ socket (int af, int type, int protocol)
+   file_desc->devicehandle->type = DEV_SOCKET;
+   file_desc->devicehandle->refcount = 1;
+ 
+-  FD_SET (fd, &__socket_fd_set);
+-
+   return fd;
+ #endif
+ }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/netlib/ul_serv.c b/gcc4/recipe/files/gcc/libunixlib/netlib/ul_serv.c
 index 50bc9f2..8dc03c7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/netlib/ul_serv.c
@@ -34440,7 +34490,7 @@ index 34fa1e6..2e2c730 100644
      }
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/ul_close.c b/gcc4/recipe/files/gcc/libunixlib/unix/ul_close.c
-index 950254e..8deea1e 100644
+index 950254e..278e98e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/ul_close.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/ul_close.c
 @@ -1,5 +1,6 @@
@@ -34450,7 +34500,7 @@ index 950254e..8deea1e 100644
   */
  
  #include <errno.h>
-@@ -70,23 +71,17 @@ close (int fd)
+@@ -70,29 +71,20 @@ close (int fd)
    debug_printf ("-- close(fd=%d): ", fd);
  #endif
  
@@ -34479,6 +34529,12 @@ index 950254e..8deea1e 100644
      }
  
    struct __unixlib_fd *file_desc = getfd (fd);
+ 
+-  if (file_desc->devicehandle->type == DEV_SOCKET)
+-    FD_CLR (fd, &__socket_fd_set);
+-
+   return __close (file_desc);
+ }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c b/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c
 index 3da22d3..597b922 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/ul_getenv.c
@@ -34829,7 +34885,7 @@ index e6daacd..645faca 100644
    struct __unixlib_fd *file_desc = getfd (fd);
  
 diff --git a/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c b/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c
-index 6107ad9..2629149 100644
+index 6107ad9..c279f37 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/unix/ul_select.c
 @@ -1,5 +1,6 @@
@@ -34839,7 +34895,7 @@ index 6107ad9..2629149 100644
   */
  
  #include <errno.h>
-@@ -16,6 +17,10 @@
+@@ -16,15 +17,16 @@
  #include <unixlib/local.h>
  #include <unixlib/types.h>
  #include <pthread.h>
@@ -34850,8 +34906,185 @@ index 6107ad9..2629149 100644
  
  /* #define DEBUG */
  #ifdef DEBUG
-@@ -168,6 +173,21 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+ #  include <sys/debug.h>
+ #endif
  
+-fd_set __socket_fd_set;
+-static int __socket_fd_set_initialised = 0;
+-
+ #ifdef DEBUG
+ #include <stdio.h>
+ static void
+@@ -42,96 +44,80 @@ dump_fd_set (int nfds, const fd_set *iset, FILE *file)
+ }
+ #endif
+ 
++/* The fds below NFDS that are set in word WORD of ISET.  */
++static inline unsigned long
++__fd_set_word (int nfds, const fd_set *iset, int word)
++{
++  const int left = nfds - word * (int) __NFDBITS;
++  unsigned long bits = (unsigned long) iset->fds_bits[word];
++  if (left < (int) __NFDBITS)
++    bits &= (1ul << left) - 1;
++  return bits;
++}
++
++/* 2026 (P192, from Strada): these two looked at NFDS % 32 bits of every word,
++   which is right for the last word only.  With an fd of 32 or more in use,
++   most sockets among the first 32 kept the bit they came with, so they were
++   given as ready, always (__convert_fd_set had been put right for EABI, with
++   the comment "In Webkit, some of the sockets seem to go unchecked").
++
++   (P193) Which fds are sockets is read from the fds.  It was kept in a set
++   of its own, which dup and dup2 didn't add to, so a duplicated socket was
++   never asked about; and which a vfork child's close took the parent's
++   sockets out of, as they share it.  */
++
+ /* Convert a bit pattern of UnixLib FDs in ISET to a bit pattern of socket
+    FDs in OSET and set MAX_FD to the maximum socket FD+1 if it is greater
+    than the incoming value of MAX_FD. Only scan UnixLib FDs up to NFDS-1. */
+ static void
+ __convert_fd_set (int nfds, const fd_set *iset, fd_set *oset, int *max_fd)
+ {
+-#define WORD_BITS 32
+-  /* Round up to whole words */
+-  int words = (nfds + WORD_BITS - 1) / WORD_BITS;
+-
+   FD_ZERO (oset);
+ 
+-  while (words-- > 0)
+-    {
+-      /* Check for bits set in both passed in set to select() and socket
+-         fds.  */
+-      int bothset = ((const int *)iset)[words] & ((int *)&__socket_fd_set)[words];
+-      if (bothset)
+-        {
+-          /* Cast to 'unsigned int' in order to have more efficient code.  */
+-          int bits;
+-	  /*
+-	   * FIXME: Is this logic flawed? In Webkit, some of the sockets seem to go
+-	   *	    unchecked. Are we testing all relevant bits in all words?
+-	   *	    For ARMEABI (GCC 8), check all bits - seems to work better, but we'll
+-	   *	    leave the original code for GCC 4.
+-	   */
+-#ifndef __ARM_EABI__
+-	  if ((bits = ((unsigned int)nfds % WORD_BITS)) == 0)
+-#endif
+-            bits = WORD_BITS;
+-
+-          while (bits-- > 0)
+-            {
+-              if ((bothset >> bits) & 1)
+-                {
+-                  int fd = words * WORD_BITS + bits;
++  for (int word = 0; word * (int) __NFDBITS < nfds; word++)
++    for (unsigned long bits = __fd_set_word (nfds, iset, word);
++	 bits != 0; bits &= bits - 1)
++      {
++	const int fd = word * (int) __NFDBITS + __builtin_ctzl (bits);
++	const struct __unixlib_fd *file_desc = getfd (fd);
+ 
+-                  if (getfd (fd)->devicehandle)
+-                    {
+-                      int sock_fd = (int)(getfd (fd)->devicehandle->handle);
++	if (file_desc->devicehandle
++	    && file_desc->devicehandle->type == DEV_SOCKET)
++	  {
++	    int sock_fd = (int) (file_desc->devicehandle->handle);
+ 
+-                      FD_SET (sock_fd, oset);
++	    FD_SET (sock_fd, oset);
+ 
+-                      if (sock_fd + 1 > *max_fd)
+-                        *max_fd = sock_fd + 1;
+-                   }
+-                }
+-            }
+-        }
+-    }
++	    if (sock_fd + 1 > *max_fd)
++	      *max_fd = sock_fd + 1;
++	  }
++      }
+ #ifdef DEBUG
+   fprintf (stderr, "Max sock fd is number %d\n", *max_fd);
+ #endif
+ }
+ 
++/* Take the sockets that aren't in OSET (socket FDs) out of ISET (UnixLib
++   FDs, up to NFDS-1).  */
+ static void
+ __return_fd_set (int nfds, fd_set *iset, const fd_set *oset)
+ {
+-  /* Round up to whole words */
+-  int words = (nfds + WORD_BITS - 1) / WORD_BITS;
+-
+-  while (words-- > 0)
+-    {
+-      int bothset;
+-
+-      /* Only check sockets in the original input set.  */
+-      bothset = ((const int *)iset)[words] & ((int *)&__socket_fd_set)[words];
+-
+-      if (bothset)
+-        {
+-          /* Cast to 'unsigned int' in order to have more efficient code.  */
+-          int bits;
+-          if ((bits = ((unsigned int)nfds % WORD_BITS)) == 0)
+-            bits = WORD_BITS;
+-
+-          while (bits-- > 0)
+-            {
+-              int fd = words * WORD_BITS + bits;
+-
+-              if (getfd (fd)->devicehandle)
+-                {
+-                  int sock_fd = (int)(getfd (fd)->devicehandle->handle);
+-
+-                  if (getfd (fd)->devicehandle->type == DEV_SOCKET && !FD_ISSET (sock_fd, oset))
+-                    FD_CLR (fd, iset);
+-                }
+-            }
+-        }
+-    }
++  for (int word = 0; word * (int) __NFDBITS < nfds; word++)
++    for (unsigned long bits = __fd_set_word (nfds, iset, word);
++	 bits != 0; bits &= bits - 1)
++      {
++	const int fd = word * (int) __NFDBITS + __builtin_ctzl (bits);
++	const struct __unixlib_fd *file_desc = getfd (fd);
++
++	if (file_desc->devicehandle
++	    && file_desc->devicehandle->type == DEV_SOCKET)
++	  {
++	    int sock_fd = (int) (file_desc->devicehandle->handle);
++
++	    if (!FD_ISSET (sock_fd, oset))
++	      FD_CLR (fd, iset);
++	  }
++      }
+ }
+ 
+ /* Check the first NFDS descriptors each in READFDS (if not NULL) for read
+@@ -152,22 +138,23 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+ 	   exceptfds, timeout, sizeof(fd_set), __FD_SETSIZE);
+ #endif
+ 
+-  if (!__socket_fd_set_initialised)
+-    {
+-      /* We need to scan all file descriptors to initialise as we could be
+-         a child program with sockets already open */
+-      FD_ZERO (&__socket_fd_set);
+-
+-      const struct __sul_process *sulproc = gbl->sulproc;
+-      for (unsigned int i = 0; i < sulproc->maxfd; i++)
+-        if (getfd (i)->devicehandle && getfd (i)->devicehandle->type == DEV_SOCKET)
+-          FD_SET (i, &__socket_fd_set);
+-
+-      __socket_fd_set_initialised = 1;
+-    }
+-
    int zerotime = 0;
    unsigned int end = 0, now = 0;
 +#if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
@@ -34872,7 +35105,7 @@ index 6107ad9..2629149 100644
    if (timeout)
      {
        if (!timeout->tv_usec && !timeout->tv_sec)
-@@ -179,7 +199,13 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -179,7 +166,13 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
              return __set_errno (EINVAL);
  
            /* OK, so we can't cope with anything more than roughly 248.55 days!  */
@@ -34887,7 +35120,7 @@ index 6107ad9..2629149 100644
  	  end = now + timeout->tv_sec * 100 + (timeout->tv_usec + 9999) / 10000;
          }
      }
-@@ -241,6 +267,21 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -241,6 +234,21 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
        int fd = nfds;
  
        /* At this point live_fds is 0, as are all new fd sets.  */
@@ -34909,7 +35142,7 @@ index 6107ad9..2629149 100644
  
        while (fd-- > 0)
  	{
-@@ -255,6 +296,20 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -255,6 +263,20 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
                fd_set *read_p = (readfds && FD_ISSET(fd, readfds)) ? &new_readfds : NULL;
                fd_set *write_p = (writefds && FD_ISSET(fd, writefds)) ? &new_writefds : NULL;
  
@@ -34930,7 +35163,7 @@ index 6107ad9..2629149 100644
                if (select_func == __nullselect)
                  {
                    if (read_p)
-@@ -336,11 +391,20 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -336,11 +358,20 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
  	 R0 = 0. It occasionally sets R13_user -= 4, and appears to mess up
  	 the SVC stack too.  */
        struct timeval poll = {0, 0};
@@ -34956,7 +35189,7 @@ index 6107ad9..2629149 100644
  #ifdef DEBUG
        fprintf (stderr, "%d\n", result);
  #endif
-@@ -365,7 +429,14 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -365,7 +396,14 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
        if (timeout)
  	{
  	  /* Difference will always be < 2^31  */
@@ -34972,7 +35205,7 @@ index 6107ad9..2629149 100644
  	    {
  #ifdef DEBUG
  	      __os_print ("Select timeout\n\r");
-@@ -383,7 +454,11 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -383,7 +421,11 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
        __os_print ("Loop\n\r");
  #endif
  
@@ -34985,7 +35218,7 @@ index 6107ad9..2629149 100644
  	{
  	  int regs[10];
  
-@@ -395,7 +470,45 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -395,7 +437,45 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
  	}
  
        __pthread_enable_ints();
@@ -35031,7 +35264,7 @@ index 6107ad9..2629149 100644
        __pthread_disable_ints();
      }
  
-@@ -427,9 +540,19 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
+@@ -427,9 +507,19 @@ select (int nfds, fd_set *readfds, fd_set *writefds,
    dump_fd_set (nfds, readfds, stderr);
  #endif
  
