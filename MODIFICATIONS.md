@@ -4401,7 +4401,7 @@ The leak did **not** happen on these two machines: with 5.0.3.20 ARMEABISupport 
 
 **Not taken from the review:** touching the exit's new stack page at start-up, in case there is no memory left by then. It would cost every program a page.
 
-**Verification (P194 to P197).** Multicore, in QEMU with RISC OS on Linux: 5.0.3.22-rc1 froze within 4 quits in 7 boots of 8, or broke at the first or second; with their patch 36 and 22 quits were clean. `ExitMWC` (`exitmwctest`, after their MWCL10) with this version, on the Pi 4 and the ARMX6: 60 quits each, all clean, and `exec` worked each time.
+**Verification (P194 to P197).** Multicore, in QEMU with RISC OS on Linux: 5.0.3.22-rc1 froze within 4 quits in 7 boots of 8, or broke at the first or second; with their patch 36 and 22 quits were clean. `ExitMWC` (`exitmwctest`, after their MWCL10) with this version, on the Pi 4 and the ARMX6: 60 quits each, all clean, and `exec` worked each time. On RISC OS on Linux in QEMU: 116 quits, all clean, where 5.0.3.22-rc1 froze at the third.
 
 ### Copyright lines
 The files changed or added in this fork have "Copyright (c) 2026 Andrew Youll." after the copyright lines they had. Comments only: all 958 objects are identical without debug information.

@@ -5,6 +5,28 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.22 (2026-12-30, tag v5.0.3.22)
+
+The same library code as 5.0.3.22-rc2. libtool `-version-info` 24:5:19 (no new functions; the shared library is still `libunixlib.so.5`). No public header has changed since 5.0.3.21.
+
+**`select` and `poll`** (in every version so far, and in GCCSDK's):
+- **With more than 32 files and sockets open, idle sockets were given as ready** (P192): a program could use a core for nothing, block in `read`, or starve its other work. Found and first fixed by Strada.
+- **A socket made by `dup` or `dup2`** could be waited for for ever (P193).
+- **After a `vfork` child closed its sockets,** its parent's `select` and `poll` no longer saw them (P193).
+
+**Quitting while threads on other cores are busy** (MWC only; found by the Multicore project):
+- **It could crash other programs** (P194), when a thread on another core quits a program that keeps its thread stacks in UnixLib's memory area, as OpenJDK does.
+- **It could freeze the desktop** (P195), if a thread was in the middle of `mmap`, `munmap` or a large `malloc` or `free`.
+- **It could write rubbish to an open file** (P196), and **`exec` could crash** (P197). Both found by reading; not seen.
+
+**Tests:** `Select` and `ExitMWC` are new. `UpCall6`, `PollWait`, `MWCStack` and `MWCRun` allow for RISC OS on Linux.
+
+**Tested:**
+- **On the Pi 4 and the ARMX6 (RISC OS 5.31, MWC 1.27):** 60 quits on each with busy threads, all clean. `Select` gets 465 answers of 465 right (5.0.3.21: 136). The thread, fault and join tests and the regression sets RA and RB pass, but for one clock check on the Pi that rc1 fails too (its centisecond was 9,999 us long that day; the check allows for no difference).
+- **On RISC OS on Linux (in QEMU; ROM 5.31-60, MWC 1.27):** 116 quits with busy threads, all clean, where rc1 froze at its third. The other tests run there pass.
+- **In programs:** Strada on both machines, with pages, video and quits. OpenJDK on the Pi 4, where it quit cleanly each time.
+- **Not yet:** quitting Aladin (OpenJDK) on a real RISC OS on Linux machine, which is where the crash was reported.
+
 ## 5.0.3.22-rc2 (2026-12-29, pre-release, tag v5.0.3.22-rc2)
 
 5.0.3.22-rc1 with four more changes. libtool `-version-info` 24:4:19 (no new functions; the shared library is still `libunixlib.so.5`). All four are for programs with threads on other cores (MWC); others are unaffected. Found by the Multicore project.
@@ -20,7 +42,7 @@ How to release: docs/MAINTAINING.md.
 - The thread, fault and join tests, and the regression sets RA and RB. One check of `Clock` failed on the Pi, with 5.0.3.22-rc1 too: that day its centisecond was 9,999 us long by its own timer, not 10,000, and the check allows for no difference.
 - rc1's changes, in Strada 0.0.0.463 on both: no problem found.
 
-**Not run:** this version on RISC OS on Linux, or in OpenJDK.
+**Not run before its release:** on RISC OS on Linux, or in OpenJDK. Both have been since: see 5.0.3.22.
 
 ## 5.0.3.22-rc1 (2026-12-29, pre-release, tag v5.0.3.22-rc1)
 
