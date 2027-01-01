@@ -36,7 +36,7 @@ THIS SOFTWARE.
 #include <stddef.h> /* for size_t */
 
 #ifndef Long
-#define Long long
+#define Long int	/* 32 bits: long is 64 with LP64 */
 #endif
 #ifndef ULong
 typedef unsigned Long ULong;

@@ -242,7 +242,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
     return (void *) __set_errno (ENOMEM);
 
   mmaps[i].number = regs[1];
-  mmaps[i].addr	  = (void *)regs[3];
+  mmaps[i].addr	  = (void *)(uintptr_t)(unsigned int)regs[3];	/* (an address above 2GB must not sign-extend with -m64) */
   mmaps[i].len	  = mapped_size;
   mmaps[i].prot	  = prot;
   mmaps[i].flags  = flags;
