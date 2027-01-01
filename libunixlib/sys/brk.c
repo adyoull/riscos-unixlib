@@ -43,6 +43,7 @@
 
 
 #include <string.h>
+#include <internal/riscos-address.h>
 #include <errno.h>
 #include <unistd.h>
 #include <sys/resource.h>
@@ -423,7 +424,7 @@ __heap_big_map (unsigned int size)
   for (i = first; i < big_area_count; i++)
     big_areas[i].block = start;
   __heap_big_blocks++;
-  return (void *) start;
+  return __RP (start);
 
 fail:
   big_remove_tail (first);
@@ -452,7 +453,7 @@ __heap_big_unmap (void *addr)
 {
   int i, end, j;
 
-  i = big_find ((unsigned int) addr, &end);
+  i = big_find (__RA (addr), &end);
   if (i < 0)
     return -1;
   /* In a forked child the entry stays too: after a vfork this list is
@@ -475,7 +476,7 @@ __heap_big_remap (void *addr, unsigned int new_size)
   int i, end, last, j;
   unsigned int before = 0;
 
-  i = big_find ((unsigned int) addr, &end);
+  i = big_find (__RA (addr), &end);
   if (i < 0 || __dynamic_area_refcount > 1)
     return (void *) -1;
   last = end - 1;
@@ -819,9 +820,9 @@ brk (void *addr)
     __pthread_protect_unsafe ();
 
   if (gbl->dynamic_num == -1)
-    return brk_rw ((unsigned int) addr, 0);
+    return brk_rw (__RA (addr), 0);
 
-  return brk_da ((unsigned int) addr);
+  return brk_da (__RA (addr));
 }
 
 /* External calls to sbrk can only increase rwbreak up
@@ -855,7 +856,7 @@ sbrk (intptr_t delta)
 	}
 
       /* sbrk returns a pointer to the start of the area.  */
-      return (void *) ((oldbrk > mem->stack_limit) ? mem->stack_limit : oldbrk);
+      return __RP ((oldbrk > mem->stack_limit) ? mem->stack_limit : oldbrk);
     }
   else
     {
@@ -870,7 +871,7 @@ sbrk (intptr_t delta)
 	}
 
       /* Request succeeded, return pointer to start of the area.  */
-      return (void *) oldbrk;
+      return __RP (oldbrk);
     }
 }
 
@@ -955,7 +956,7 @@ __internal_sbrk (int incr)
       if (incr != 0 && brk_rw (oldbrk + incr, 1) < 0)
 	return (void *) -1;
 
-      return (void *) oldbrk;
+      return __RP (oldbrk);
     }
   else
     {
@@ -999,6 +1000,6 @@ __internal_sbrk (int incr)
 	    }
 	}
 
-      return (void *) oldbrk;
+      return __RP (oldbrk);
     }
 }

@@ -41,7 +41,7 @@ writev (int fd, const struct iovec *vector, int count)
   if (device == DEV_SOCKET)
     {
       __u->usage.ru_oublock++;
-      return _swritev ((int)file_desc->devicehandle->handle, vector, count);
+      return _swritev (file_desc->devicehandle->handle.os, vector, count);
     }
 
   /* If the file is open for appending then we perform all write

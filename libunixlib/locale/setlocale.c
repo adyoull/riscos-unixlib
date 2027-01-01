@@ -5,6 +5,7 @@
  */
 
 #include <ctype.h>
+#include <internal/riscos-address.h>
 #include <errno.h>
 #include <locale.h>
 #include <string.h>
@@ -150,7 +151,7 @@ territory_name (int territory, char *buffer, int size)
       const char *locale;
 
       regs[0] = territory;
-      regs[1] = (int)buffer;
+      regs[1] = __RA (buffer);
       regs[2] = size - 1;
       __os_swi (Territory_NumberToName, regs);
       locale = territory_to_locale (buffer);
@@ -189,7 +190,7 @@ territory_number (const char *locale)
     territory = locale;
 
   regs[0] = -1;
-  regs[1] = (int)territory;
+  regs[1] = __RA (territory);
   /* If we can't find the locale, then this SWI will return zero
      in regs[0].  */
   __os_swi (Territory_NameToNumber, regs);
@@ -265,7 +266,7 @@ __setlocale_l (locale_t locobj, int category, const char *locale)
 
       /* Set all name pointers to the argument name.  */
       for (category = 0; category < LC_ALL; ++category)
-	newnames[category] = (char *)(int) locale;
+	newnames[category] = (char *) locale;
 
       /* Encode the locale string, as we will be returning this
 	 later.  Remember, setlocale returns the locale settings
@@ -277,7 +278,7 @@ __setlocale_l (locale_t locobj, int category, const char *locale)
       if (strchr (locale, ';') != NULL)
 	{
 	  /* This is a composite name, split it up.  */
-	  char *np = (char *)(int) locale;
+	  char *np = (char *) locale;
 	  char *cp;
 	  int cnt;
 

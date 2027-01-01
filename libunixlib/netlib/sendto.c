@@ -30,6 +30,6 @@ sendto (int s, const void *msg, size_t len, int flags,
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _sendto ((int)getfd (s)->devicehandle->handle, msg, len, flags, to, tolen);
+  return _sendto (getfd (s)->devicehandle->handle.os, msg, len, flags, to, tolen);
 #endif
 }

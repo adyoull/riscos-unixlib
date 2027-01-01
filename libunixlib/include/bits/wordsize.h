@@ -22,4 +22,9 @@
    Software Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
    02111-1307 USA.  */
 
-#define __WORDSIZE	32
+/* 64 with 64-bit pointers (LP64), else 32 */
+#if defined __SIZEOF_POINTER__ && __SIZEOF_POINTER__ == 8
+# define __WORDSIZE	64
+#else
+# define __WORDSIZE	32
+#endif

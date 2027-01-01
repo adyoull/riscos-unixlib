@@ -33,7 +33,7 @@ accept (int s, struct sockaddr *name, socklen_t *namelen)
     return -1;
 
   int nsd;
-  if ((nsd = _accept ((int)getfd (s)->devicehandle->handle, name, namelen)) < 0)
+  if ((nsd = _accept (getfd (s)->devicehandle->handle.os, name, namelen)) < 0)
     return -1;
 
   int nfd;
@@ -57,7 +57,7 @@ accept (int s, struct sockaddr *name, socklen_t *namelen)
       return __set_errno (ENOMEM);
     }
 
-  file_desc->devicehandle->handle = (void *)nsd;
+  file_desc->devicehandle->handle.os = nsd;
   file_desc->devicehandle->type = DEV_SOCKET;
   file_desc->devicehandle->refcount = 1;
 

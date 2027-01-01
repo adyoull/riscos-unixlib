@@ -9,6 +9,7 @@
  */
 
 #include <kernel.h>
+#include <internal/riscos-address.h>
 #include <swis.h>
 #include <string.h>
 #include <errno.h>
@@ -28,7 +29,7 @@ read_link_file_info (const char *filename, int *filetype, int *type,
   _kernel_swi_regs regs;
 
   regs.r[0] = 23;
-  regs.r[1] = (int) filename;
+  regs.r[1] = __RA (filename);
   _kernel_oserror *err;
   if ((err = _kernel_swi (XOS_Bit | OS_File, &regs, &regs)) != NULL)
     {

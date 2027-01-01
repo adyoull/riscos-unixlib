@@ -29,6 +29,6 @@ sendmsg (int s, const struct msghdr *msg, int flags)
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _sendmsg ((int)(getfd (s)->devicehandle->handle), msg, flags);
+  return _sendmsg (getfd (s)->devicehandle->handle.os, msg, flags);
 #endif
 }

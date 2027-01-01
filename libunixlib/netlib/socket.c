@@ -82,7 +82,7 @@ socket (int af, int type, int protocol)
       return __set_errno (ENOMEM);
     }
 
-  file_desc->devicehandle->handle = (void *) sd;
+  file_desc->devicehandle->handle.os = sd;
 
   file_desc->devicehandle->type = DEV_SOCKET;
   file_desc->devicehandle->refcount = 1;

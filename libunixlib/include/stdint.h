@@ -20,7 +20,7 @@ typedef signed char int8_t;
 typedef short int int16_t;
 typedef int int32_t;
 __extension__
-typedef long long int int64_t;
+typedef __INT64_TYPE__ int64_t;
 #endif
 
 /* Unsigned.  */
@@ -28,7 +28,7 @@ typedef unsigned char uint8_t;
 typedef unsigned short int uint16_t;
 typedef unsigned int uint32_t;
 __extension__
-typedef unsigned long long int uint64_t;
+typedef __UINT64_TYPE__ uint64_t;
 
 
 /* Small types.  */
@@ -38,14 +38,14 @@ typedef signed char int_least8_t;
 typedef short int int_least16_t;
 typedef int int_least32_t;
 __extension__
-typedef long long int int_least64_t;
+typedef __INT_LEAST64_TYPE__ int_least64_t;
 
 /* Unsigned.  */
 typedef unsigned char uint_least8_t;
 typedef unsigned short int uint_least16_t;
 typedef unsigned int uint_least32_t;
 __extension__
-typedef unsigned long long int uint_least64_t;
+typedef __UINT_LEAST64_TYPE__ uint_least64_t;
 
 
 /* Fast types.  */
@@ -55,30 +55,30 @@ typedef signed char int_fast8_t;
 typedef int int_fast16_t;
 typedef int int_fast32_t;
 __extension__
-typedef long long int int_fast64_t;
+typedef __INT_FAST64_TYPE__ int_fast64_t;
 
 /* Unsigned.  */
 typedef unsigned char uint_fast8_t;
 typedef unsigned int uint_fast16_t;
 typedef unsigned int uint_fast32_t;
 __extension__
-typedef unsigned long long int uint_fast64_t;
+typedef __UINT_FAST64_TYPE__ uint_fast64_t;
 
 
 /* Types for `void *' pointers.  */
 #ifndef __intptr_t_defined
 #define __intptr_t_defined
-typedef int intptr_t;
+typedef __INTPTR_TYPE__ intptr_t;
 #endif
-typedef unsigned int uintptr_t;
+typedef __UINTPTR_TYPE__ uintptr_t;
 
 
 #ifdef __GNUC__
 /* Largest integral types.  */
 __extension__
-typedef long long int intmax_t;
+typedef __INTMAX_TYPE__ intmax_t;
 __extension__
-typedef unsigned long long int uintmax_t;
+typedef __UINTMAX_TYPE__ uintmax_t;
 #else
 /* Largest integral types.  */
 typedef long int intmax_t;
@@ -202,5 +202,26 @@ typedef unsigned long int uintmax_t;
 /* Maximal type.  */
 #define INTMAX_C(c)	c ## LL
 #define UINTMAX_C(c)	c ## ULL
+
+/* With 64-bit pointers (LP64) these are 64 bits, and the 64-bit types are `long',
+   as the compiler has them.  */
+#ifdef __LP64__
+# undef INTPTR_MIN
+# define INTPTR_MIN	(-__INTPTR_MAX__ - 1)
+# undef INTPTR_MAX
+# define INTPTR_MAX	__INTPTR_MAX__
+# undef UINTPTR_MAX
+# define UINTPTR_MAX	__UINTPTR_MAX__
+# undef PTRDIFF_MIN
+# define PTRDIFF_MIN	(-__PTRDIFF_MAX__ - 1)
+# undef PTRDIFF_MAX
+# define PTRDIFF_MAX	__PTRDIFF_MAX__
+# undef SIZE_MAX
+# define SIZE_MAX	__SIZE_MAX__
+# undef INT64_C
+# define INT64_C(c)	c ## L
+# undef UINT64_C
+# define UINT64_C(c)	c ## UL
+#endif
 
 #endif

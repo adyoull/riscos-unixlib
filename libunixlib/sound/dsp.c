@@ -268,7 +268,7 @@ set_defaults (struct __unixlib_fd *fd, int channels, int format, int frequency,
 }
 
 
-static void *
+static __unixlib_handle_t
 dr_open (struct __unixlib_fd *fd, const char *file, int mode)
 {
   const _kernel_oserror *err = NULL;
@@ -302,17 +302,17 @@ dr_open (struct __unixlib_fd *fd, const char *file, int mode)
      the RISC OS error ("File 'System:Modules.DRenderer' not found"), so
      a program can tell there is no sound device.  */
   if (err && DRender_ReadState () == -1)
-    return (void *) __set_errno (ENODEV);
+    return __handle_os (__set_errno (ENODEV));
   if (err)
-    return (void *) __ul_seterr (err, EOPSYS);
-  return (void *) 1; /* Dummy value */
+    return __handle_os (__ul_seterr (err, EOPSYS));
+  return __handle_os (1); /* Dummy value */
 }
 
 
 static int
 dr_close (struct __unixlib_fd *fd)
 {
-  if (fd->devicehandle->handle)
+  if (fd->devicehandle->handle.ptr)
     {
       /* Only if this program is still the one playing: leave others'
          sound alone.  */
@@ -1131,14 +1131,14 @@ __dsp_exit (void)
     }
 }
 
-void *
+__unixlib_handle_t
 __dspopen (struct __unixlib_fd *fd, const char *file, int mode)
 {
   const char *want = getenv ("UnixLib$DSP");
   int force_dr = want && (strcasecmp (want, "DigitalRenderer") == 0
 			  || strcasecmp (want, "DRender") == 0);
   int force_ssb = want && strcasecmp (want, "SharedSound") == 0;
-  void *ret;
+  __unixlib_handle_t ret;
 
   /* 2026 (P123, the GNU Octave port's gap 30): /dev/dsp only plays; a
      read gives nothing.  Opening it for reading alone (a capture device,
@@ -1146,12 +1146,12 @@ __dspopen (struct __unixlib_fd *fd, const char *file, int mode)
      input device was listed that never recorded anything.  Writing and
      read/write opens are as before.  */
   if ((fd->fflag & O_ACCMODE) == O_RDONLY)
-    return (void *) __set_errno (ENODEV);
+    return __handle_os (__set_errno (ENODEV));
 
   if (dsp_opens > 0 && dsp_backend != BACKEND_NONE)
     {
       dsp_opens++;
-      return (void *) 1;
+      return __handle_os (1);
     }
   ssb_close_stream ();
   if (!force_dr && ssb_available ())
@@ -1160,16 +1160,16 @@ __dspopen (struct __unixlib_fd *fd, const char *file, int mode)
       ssb_set_defaults ();
       dsp_opens = 1;
       dsp_open_pid = getpid ();
-      return (void *) 1;
+      return __handle_os (1);
     }
   if (force_ssb)
     {
       __set_errno (ENODEV);
-      return (void *) -1;
+      return __handle_os (-1);
     }
   dsp_backend = BACKEND_DR;
   ret = dr_open (fd, file, mode);
-  if (ret != (void *) -1)
+  if (ret.os != -1)
     {
       dsp_opens = 1;
       dsp_open_pid = getpid ();

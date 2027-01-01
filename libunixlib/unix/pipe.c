@@ -3,6 +3,7 @@
  */
 
 #include <stdlib.h>
+#include <internal/riscos-address.h>
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -81,8 +82,8 @@ pipe (int *p)
   file_desc_0->dflag = file_desc_1->dflag = 0;
 
   {
-    int handle = (int) dev_funcall (DEV_PIPE, open, (file_desc_0, file, 0777));
-    if (handle == -1)
+    __unixlib_handle_t handle = dev_funcall (DEV_PIPE, open, (file_desc_0, file, 0777));
+    if (handle.os == -1)
       {
 	/* Opening the pipes failed, so deallocate the file
 	   descriptors and return.  */
@@ -91,15 +92,15 @@ pipe (int *p)
 	return -1;
       }
 
-    file_desc_0->devicehandle->handle = (void *) handle;
+    file_desc_0->devicehandle->handle = handle;
   }
 
   {
     int regs[10];
 
     ++pcnt;
-    regs[0] = (int) "UnixLib$pcnt";
-    regs[1] = (int) &pcnt;
+    regs[0] = __RA ("UnixLib$pcnt");
+    regs[1] = __RA (&pcnt);
     regs[2] = 4;
     regs[3] = 0;
     regs[4] = 1;

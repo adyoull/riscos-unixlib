@@ -29,6 +29,6 @@ listen (int s, int backlog)
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _listen ((int)getfd (s)->devicehandle->handle, backlog);
+  return _listen (getfd (s)->devicehandle->handle.os, backlog);
 #endif
 }

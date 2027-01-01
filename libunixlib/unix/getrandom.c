@@ -10,6 +10,7 @@
    so a program with its own copy of one still links.  */
 
 #include <errno.h>
+#include <internal/riscos-address.h>
 #include <limits.h>
 #include <swis.h>
 #include <sys/random.h>
@@ -44,7 +45,7 @@ __ul_cryptrandom (void *buf, size_t length)
   while (length > 0)
     {
       size_t n = length > 65536 ? 65536 : length;
-      regs[0] = (int) p;
+      regs[0] = __RA (p);
       regs[1] = (int) n;
       if ((err = __os_swi (CryptRandom_Block, regs)) != NULL)
 	return __ul_seterr (err, EIO);

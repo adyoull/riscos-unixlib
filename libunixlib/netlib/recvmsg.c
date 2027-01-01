@@ -29,6 +29,6 @@ recvmsg (int s, struct msghdr *msg, int flags)
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _recvmsg ((int)(getfd (s)->devicehandle->handle), msg, flags);
+  return _recvmsg (getfd (s)->devicehandle->handle.os, msg, flags);
 #endif
 }

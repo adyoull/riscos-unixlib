@@ -3,6 +3,7 @@
    Copyright (c) 2026 Andrew Youll.  */
 
 #include <ctype.h>
+#include <internal/riscos-address.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -312,7 +313,7 @@ fs_past_end_settle (int handle, int reading, const _kernel_oserror **err)
   return 0;
 }
 
-void *
+__unixlib_handle_t
 __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 {
   int sftype = __RISCOSIFY_FILETYPE_NOTFOUND, fflag = file_desc->fflag;
@@ -326,7 +327,7 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 					   file, sizeof (file) - 2,
 					   (fflag & O_CREAT) ? &sftype : NULL);
   if (end_of_filename == NULL)
-    return (void *) __set_errno (ENAMETOOLONG);
+    return __handle_os (__set_errno (ENAMETOOLONG));
 
   const char *ro_filename;
   const _kernel_oserror *err;
@@ -335,7 +336,7 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
   char target[MAXPATHLEN + 2];
   struct __ul_catinfo ci;
   if (__resolve_symlinks_info (file, target, MAXPATHLEN, 0, &ci) != 0)
-    return (void *) -1;
+    return __handle_os (-1);
 
   ro_filename = target;
 #else
@@ -357,13 +358,13 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 #endif
   if ((err = SWI_OS_File_ReadCatInfo (ro_filename, &objtype, NULL, NULL,
 				      NULL, &attr)) != NULL)
-    return (void *) __ul_seterr (err, EOPSYS);
+    return __handle_os (__ul_seterr (err, EOPSYS));
   if (objtype)
     {
       /* Some sort of object exists.  */
       if ((fflag & (O_EXCL | O_CREAT)) == (O_EXCL | O_CREAT))
 	/* File exists and the user set O_EXCL.  */
-	return (void *) __set_errno (EEXIST);
+	return __handle_os (__set_errno (EEXIST));
 
       /* Check for permission to access the file in the mode we
          requested.  */
@@ -373,7 +374,7 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 	  /* Directory or image file.  Set errno if the user specified write
 	     access.  */
 	  if ((fflag & O_ACCMODE) != O_RDONLY)
-	    return (void *) __set_errno (EISDIR);
+	    return __handle_os (__set_errno (EISDIR));
 
 	  file_desc->dflag |= FILE_ISDIR;
 
@@ -382,7 +383,7 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 #endif
 	  DIR *dir = opendir (ux_filename);
 	  /* When dir is NULL, errno is already set so no need to set it again.  */
-	  return (dir == NULL) ? (void *) -1 : (void *) dir;
+	  return (dir == NULL) ? __handle_os (-1) : __handle_ptr (dir);
 	}
 
       /* Remove creation bits.  */
@@ -393,7 +394,7 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 	  || ((fflag & O_ACCMODE) == O_WRONLY && !(access_mode & S_IWUSR))
 	  || ((fflag & O_ACCMODE) == O_RDWR
 	      && ((access_mode & (S_IWUSR | S_IRUSR)) != (S_IWUSR | S_IRUSR))))
-	return (void *) __set_errno (EACCES);
+	return __handle_os (__set_errno (EACCES));
     }
   else
     {
@@ -418,7 +419,7 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 	  /* If no file exists and O_CREAT was not specified,
 	     return ENOENT.  */
 	  if (!(fflag & O_CREAT))
-	    return (void *) __set_errno (ENOENT);
+	    return __handle_os (__set_errno (ENOENT));
 	}
     }
 
@@ -455,11 +456,11 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 	      *end_of_filename = ':';
 
 	      if (__object_exists_ro (file) != 2)
-		return (void *) __set_errno (ENOENT);
+		return __handle_os (__set_errno (ENOENT));
 	      /* No parent directory - throw Unix error.  */
 	    }
 	  /* Parent directory exists - implies OS problem creating file.  */
-	  return (void *) __ul_seterr (err, EOPSYS);
+	  return __handle_os (__ul_seterr (err, EOPSYS));
 	}
     }
 
@@ -479,12 +480,12 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 	    openmode = OSFIND_OPENIN;
 	    break;
 	  default:
-	    return (void *) __set_errno (EINVAL);
+	    return __handle_os (__set_errno (EINVAL));
 	}
     }
   unsigned fd;
   if ((err = SWI_OS_Find_Open (openmode, ro_filename, &fd)) != NULL)
-    return (void *) __ul_seterr (err, EOPSYS);
+    return __handle_os (__ul_seterr (err, EOPSYS));
 
   /* Now set the protection. This must be done after the file is opened,
      so that the file can be created for writing but set to read only.
@@ -503,7 +504,7 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
 	  if ((err = SWI_OS_Find_Close (fd)) != NULL
 	      || (err = SWI_OS_File_WriteCatInfoAttr (ro_filename, attr)) != NULL
 	      || (err = SWI_OS_Find_Open (openmode, ro_filename, &fd)) != NULL)
-	    return (void *) __ul_seterr (err, EOPSYS);
+	    return __handle_os (__ul_seterr (err, EOPSYS));
 	}
     }
 
@@ -515,11 +516,11 @@ __fsopen (struct __unixlib_fd *file_desc, const char *ux_filename, int mode)
     {
       SWI_OS_Find_Close (fd);
       /* Trying again *might* fix the problem.  */
-      return (void *) __set_errno (EAGAIN);
+      return __handle_os (__set_errno (EAGAIN));
     }
 
   fs_past_end_clear (fd);
-  return (void *) fd;
+  return __handle_os (fd);
 }
 
 int
@@ -529,7 +530,7 @@ __fsclose (struct __unixlib_fd *file_desc)
      a handle we don't close, which is used without one afterwards).  */
   if (!(file_desc->dflag & FILE_ISDIR))
     {
-      int h = (int) file_desc->devicehandle->handle;
+      int h = file_desc->devicehandle->handle.os;
       /* (P117) A handle that stays open (one from the OS, such as a
 	 redirection's) gets a position inside the file back as its
 	 pointer, as pread left it before.  */
@@ -547,7 +548,7 @@ __fsclose (struct __unixlib_fd *file_desc)
     return 0;
 
   if (file_desc->dflag & FILE_ISDIR)
-    return closedir ((DIR *) file_desc->devicehandle->handle);
+    return closedir ((DIR *) file_desc->devicehandle->handle.ptr);
 
   /* Check if RISC OS file handle is in use by OS_ChangeRedirection.  If so,
      detach it.  */
@@ -556,7 +557,7 @@ __fsclose (struct __unixlib_fd *file_desc)
   if ((err = SWI_OS_ChangeRedirection (-1, -1, &prev_fh_in, &prev_fh_out)) != NULL)
     return __ul_seterr (err, EOPSYS);
 
-  int fhandle = (int) file_desc->devicehandle->handle;
+  int fhandle = file_desc->devicehandle->handle.os;
   if ((fhandle == prev_fh_in || fhandle == prev_fh_out)
       && (err = SWI_OS_ChangeRedirection (fhandle == prev_fh_in ? 0 : -1,
 					  fhandle == prev_fh_out ? 0 : -1,
@@ -699,7 +700,7 @@ __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
 #ifdef DEBUG
       debug_printf ("-- __fsread: read directory entry\n");
 #endif
-      if (readdir_r ((DIR *) file_desc->devicehandle->handle, &entry, &result))
+      if (readdir_r ((DIR *) file_desc->devicehandle->handle.ptr, &entry, &result))
 	return -1;
       if (!result)
 	return -1;
@@ -713,7 +714,7 @@ __fsread (struct __unixlib_fd *file_desc, void *data, int nbyte)
     {
       const _kernel_oserror *err;
       unsigned not_read;
-      int handle = (int) file_desc->devicehandle->handle;
+      int handle = file_desc->devicehandle->handle.os;
 #ifdef __ARM_EABI__
       if (nbyte > 0)
 	touch_stack_pages (data, nbyte);
@@ -769,16 +770,16 @@ int
 __fswrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
 {
 #ifdef DEBUG
-  debug_printf ("-- __fswrite(%p, nbyte=%d)\n", file_desc->devicehandle->handle,
+  debug_printf ("-- __fswrite(%p, nbyte=%d)\n", file_desc->devicehandle->handle.ptr,
 		nbyte);
 #endif
   const _kernel_oserror *err;
   unsigned not_written;
   /* A remembered position past the end: the gap is made now.  */
-  (void) fs_past_end_settle ((int) file_desc->devicehandle->handle, 0, &err);
+  (void) fs_past_end_settle (file_desc->devicehandle->handle.os, 0, &err);
   if (err)
     return __ul_seterr (err, EOPSYS);
-  if ((err = SWI_OS_GBPB_WriteBytes ((int) file_desc->devicehandle->handle,
+  if ((err = SWI_OS_GBPB_WriteBytes (file_desc->devicehandle->handle.os,
 				     data, nbyte, &not_written)) != NULL)
     return __ul_seterr (err, EOPSYS);
 
@@ -797,7 +798,7 @@ ssize_t
 __fspread (struct __unixlib_fd *file_desc, void *data, size_t nbyte,
 	   unsigned long long off)
 {
-  int handle = (int) file_desc->devicehandle->handle;
+  int handle = file_desc->devicehandle->handle.os;
   const _kernel_oserror *err;
   unsigned long ptr;
   __off_t extent;
@@ -854,7 +855,7 @@ ssize_t
 __fspwrite (struct __unixlib_fd *file_desc, const void *data, size_t nbyte,
 	    unsigned long long off)
 {
-  int handle = (int) file_desc->devicehandle->handle;
+  int handle = file_desc->devicehandle->handle.os;
   const _kernel_oserror *err;
   unsigned long ptr;
   unsigned left = 0;
@@ -887,7 +888,7 @@ __fslseek (struct __unixlib_fd * file_desc, __off_t lpos, int whence)
     return 0; /* FIXME?: Should we call seekdir() ? */
 
   const _kernel_oserror *err;
-  int handle = (int) file_desc->devicehandle->handle;
+  int handle = file_desc->devicehandle->handle.os;
   /* 2026: positions past the extent are only remembered (fs_set_ptr).  */
   if (whence == SEEK_SET)
     err = fs_set_ptr32 (handle, lpos);
@@ -929,7 +930,7 @@ __fslseek64 (struct __unixlib_fd *file_desc, __off64_t lpos, int whence)
     return 0; /* As __fslseek.  */
 
   const _kernel_oserror *err = NULL;
-  int handle = (int) file_desc->devicehandle->handle;
+  int handle = file_desc->devicehandle->handle.os;
   __off_t base32 = 0;
 
   if (whence == SEEK_CUR)
@@ -1026,9 +1027,9 @@ __fsfstat (int fd, struct stat *buf)
 
   char *buffer;
   if (file_desc->dflag & FILE_ISDIR)
-    buffer = strdup (((DIR *) file_desc->devicehandle->handle)->dd_name_can);
+    buffer = strdup (((DIR *) file_desc->devicehandle->handle.ptr)->dd_name_can);
   else
-    buffer = __canonicalise_handle ((int) file_desc->devicehandle->handle);
+    buffer = __canonicalise_handle (file_desc->devicehandle->handle.os);
 
   if (buffer == NULL)
     return __set_errno (EBADF);
@@ -1049,7 +1050,7 @@ __fsfstat (int fd, struct stat *buf)
     {
       /* OS_File ReadCatInfo returns the allocated size of the file,
          but we want the current extent of the file */
-      if ((err = SWI_OS_Args_GetExtent ((int) file_desc->devicehandle->handle,
+      if ((err = SWI_OS_Args_GetExtent (file_desc->devicehandle->handle.os,
 					(__off_t *)&objlen)) != NULL)
 	return __ul_seterr (err, EIO);
     }
@@ -1113,7 +1114,7 @@ __fslstat (const char *ux_filename, struct stat *buf)
   return 0;
 }
 
-void *
+__unixlib_handle_t
 __pipeopen (struct __unixlib_fd *file_desc, const char *file, int mode)
 {
   return __fsopen (file_desc, file, mode);
@@ -1134,7 +1135,7 @@ __piperead (struct __unixlib_fd *file_desc, void *data, int nbyte)
 int
 __pipewrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
 {
-  int handle = (int) file_desc->devicehandle->handle;
+  int handle = file_desc->devicehandle->handle.os;
   const _kernel_oserror *err;
   /* Read current file position.  */
   __off_t fileptr;
@@ -1172,7 +1173,7 @@ __pipeioctl (struct __unixlib_fd *file_desc, unsigned long request,
     {
       if (arg == NULL)
 	return __set_errno (EFAULT);
-      int handle = (int) file_desc->devicehandle->handle;
+      int handle = file_desc->devicehandle->handle.os;
       const _kernel_oserror *err;
       __off_t pos, extent;
       if ((err = SWI_OS_Args_GetFilePtr (handle, &pos)) != NULL
@@ -1197,11 +1198,11 @@ __pipeselect (struct __unixlib_fd *file_desc, int fd,
     {
       /* Read current file position.  */
       __off_t pos;
-      if (!SWI_OS_Args_GetFilePtr ((int) file_desc->devicehandle->handle, &pos))
+      if (!SWI_OS_Args_GetFilePtr (file_desc->devicehandle->handle.os, &pos))
 	{
 	  /* Read extent.  */
 	  __off_t extent;
-	  if (!SWI_OS_Args_GetExtent ((int) file_desc->devicehandle->handle,
+	  if (!SWI_OS_Args_GetExtent (file_desc->devicehandle->handle.os,
 				      &extent)
               && pos != extent)
 	    to_read = 1;
@@ -1228,10 +1229,10 @@ __pipeselect (struct __unixlib_fd *file_desc, int fd,
   return to_read + (pwrite ? 1 : 0);
 }
 
-void *
+__unixlib_handle_t
 __nullopen (struct __unixlib_fd *file_desc, const char *file, int mode)
 {
-  return (void *) 1;
+  return __handle_os (1);
 }
 
 int
@@ -1323,34 +1324,34 @@ __nullfstat (int fd, struct stat *buf)
   return 0;
 }
 
-void *
+__unixlib_handle_t
 __sockopen (struct __unixlib_fd *file_desc, const char *file, int mode)
 {
-  return (void *) __set_errno (EOPNOTSUPP);
+  return __handle_os (__set_errno (EOPNOTSUPP));
 }
 
 int
 __sockclose (struct __unixlib_fd *file_desc)
 {
-  return _sclose ((int) file_desc->devicehandle->handle);
+  return _sclose (file_desc->devicehandle->handle.os);
 }
 
 int
 __sockread (struct __unixlib_fd *file_desc, void *data, int nbyte)
 {
-  return _sread ((int) file_desc->devicehandle->handle, data, nbyte);
+  return _sread (file_desc->devicehandle->handle.os, data, nbyte);
 }
 
 int
 __sockwrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
 {
-  return _swrite ((int) file_desc->devicehandle->handle, data, nbyte);
+  return _swrite (file_desc->devicehandle->handle.os, data, nbyte);
 }
 
 int
 __sockioctl (struct __unixlib_fd *file_desc, unsigned long request, void *arg)
 {
-  return _sioctl ((int) file_desc->devicehandle->handle, request, arg);
+  return _sioctl (file_desc->devicehandle->handle.os, request, arg);
 }
 
 int
@@ -1381,7 +1382,7 @@ __zeroread (struct __unixlib_fd *file_desc, void *data, int nbyte)
 }
 
 /* Implements /dev/random, /dev/urandom */
-void *
+__unixlib_handle_t
 __randomopen (struct __unixlib_fd *file_desc, const char *file, int mode)
 {
   int regs[10];
@@ -1393,14 +1394,14 @@ __randomopen (struct __unixlib_fd *file_desc, const char *file, int mode)
       const _kernel_oserror *err;
       if ((err = SWI_OS_CLI ("RMEnsure CryptRandom 0.12 RMLoad System:Modules.CryptRand")) != NULL
 	  || (err = SWI_OS_CLI ("RMEnsure CryptRandom 0.12 Error 16_10F /dev/random support requires CryptRand 0.12 or newer")) != NULL)
-	return (void *) __ul_seterr (err, EOPSYS);
+	return __handle_os (__ul_seterr (err, EOPSYS));
 
       /* If still not available, then the open must fail.  */
       if ((err = __os_swi (CryptRandom_Stir, regs)) != NULL)
-	return (void *) __ul_seterr (err, ENOENT);
+	return __handle_os (__ul_seterr (err, ENOENT));
     }
 
-  return (void *) 1;
+  return __handle_os (1);
 }
 
 int
@@ -1409,7 +1410,7 @@ __randomread (struct __unixlib_fd *file_desc, void *data, int nbyte)
   int regs[10];
   _kernel_oserror *err;
 
-  regs[0] = (int) data;
+  regs[0] = __RA (data);
   regs[1] = nbyte;
   if ((err = __os_swi (CryptRandom_Block, regs)) != NULL)
     return __ul_seterr (err, EOPSYS);

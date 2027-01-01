@@ -2,6 +2,7 @@
    Copyright (c) 2005-2010 UnixLib Developers.  */
 
 #include <errno.h>
+#include <internal/riscos-address.h>
 #include <limits.h>
 #include <unistd.h>
 #include <swis.h>
@@ -50,8 +51,8 @@ rmdir (const char *ux_directory)
       _kernel_oserror *err;
 
       regs[0] = 9;
-      regs[1] = (int) directory;
-      regs[2] = (int) scratch_buf;
+      regs[1] = __RA (directory);
+      regs[2] = __RA (scratch_buf);
       regs[3] = 1;
       regs[4] = 0;
       regs[5] = sizeof (scratch_buf);

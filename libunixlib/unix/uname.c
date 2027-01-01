@@ -4,6 +4,7 @@
  */
 
 #include <errno.h>
+#include <internal/riscos-address.h>
 #include <string.h>
 #include <sys/utsname.h>
 #include <sys/param.h>
@@ -89,12 +90,12 @@ uname (struct utsname *name)
      extracting the version from the help string for the UtilityModule.
      This has a module version number the same as the OS version.  */
   regs[0] = 18;
-  regs[1] = (int)"UtilityModule";
+  regs[1] = __RA ("UtilityModule");
   if (__os_swi (OS_Module, regs) != NULL)
     regs[3] = 0;
 
   /* Release level of the operating system.  */
-  extract_module_version (name->release, sizeof (name->release), (const void *) regs[3]);
+  extract_module_version (name->release, sizeof (name->release), (const void *) (__UINTPTR_TYPE__) (unsigned int) regs[3]);
 
   /* Version level within the release of the operating system.
      - First try to figure out the RISC OS "part number".
@@ -107,7 +108,7 @@ uname (struct utsname *name)
     {
       /* Is in the form : "##########-###" potentionally followed by
          a dash and a comment.  We're not interested in the latter.  */
-      strncpy (name->version, (const char *) regs[0], 12);
+      strncpy (name->version, (const char *) __RP (regs[0]), 12);
       name->version[12] = '\0';
     }
   else
@@ -115,11 +116,11 @@ uname (struct utsname *name)
       /* Get the module number of ROMPatches (if it exists).
          OS_Module will return this value in regs[1].  */
       regs[0] = 18;
-      regs[1] = (int)"ROMPatches";
+      regs[1] = __RA ("ROMPatches");
       if (__os_swi (OS_Module, regs) != NULL)
         regs[3] = 0;
 
-      extract_module_version (name->version, sizeof (name->version), (const void *) regs[3]);
+      extract_module_version (name->version, sizeof (name->version), (const void *) (__UINTPTR_TYPE__) (unsigned int) regs[3]);
     }
 
   return 0;

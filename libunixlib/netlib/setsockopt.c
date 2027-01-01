@@ -29,6 +29,6 @@ setsockopt (int s, int level, int optname, const void *optval, socklen_t optlen)
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _setsockopt ((int)getfd (s)->devicehandle->handle, level, optname, optval, optlen);
+  return _setsockopt (getfd (s)->devicehandle->handle.os, level, optname, optval, optlen);
 #endif
 }

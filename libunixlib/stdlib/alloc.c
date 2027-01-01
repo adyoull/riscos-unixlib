@@ -34,6 +34,7 @@
 */
 
 #include <internal/unix.h>
+#include <internal/riscos-address.h>
 #include <stdlib.h>
 #include <string.h>
 #include <malloc.h>
@@ -4126,7 +4127,7 @@ static void * int_pvalloc (mstate av, size_t bytes)
 void *malloc_trim_unlocked (void *state, size_t pad)
 {
 #ifndef MORECORE_CANNOT_TRIM
-  return (void *) systrim(pad, state);
+  return (void *) (__INTPTR_TYPE__) systrim(pad, state);
 #else
   return (void *) 0;
 #endif
@@ -4615,7 +4616,7 @@ ul_mcheck_bad (void *ptr, unsigned int size_word, unsigned int caller,
   char line[240], *o = line;
   for (const char *t = "UnixLib$MallocCheck: free of a bad block "; *t; )
     *o++ = *t++;
-  o = ul_mcheck_hex (o, (unsigned int) ptr);
+  o = ul_mcheck_hex (o, __RA (ptr));
   for (const char *t = " (size word "; *t; )
     *o++ = *t++;
   o = ul_mcheck_hex (o, size_word);
@@ -4756,7 +4757,7 @@ void __free (void *ptr)
 	ul_mcheck_read ();
       if (ul_mcheck > 0)
 	{
-	  ul_mcheck_free (ptr, (unsigned int) __builtin_return_address (0));
+	  ul_mcheck_free (ptr, __RA (__builtin_return_address (0)));
 	  return;
 	}
     }
@@ -5010,7 +5011,7 @@ int __malloc_trim (size_t bytes)
 
   if (gbl->pthread_system_running)
     __pthread_disable_ints ();
-  result = (int) malloc_trim_unlocked (gbl->malloc_state, bytes);
+  result = (int) (__INTPTR_TYPE__) malloc_trim_unlocked (gbl->malloc_state, bytes);
   if (gbl->pthread_system_running)
     __pthread_enable_ints ();
   return result;

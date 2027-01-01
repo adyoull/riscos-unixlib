@@ -29,6 +29,6 @@ send (int s, const void *msg, size_t len, int flags)
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _send ((int)getfd (s)->devicehandle->handle, msg, len, flags);
+  return _send (getfd (s)->devicehandle->handle.os, msg, len, flags);
 #endif
 }

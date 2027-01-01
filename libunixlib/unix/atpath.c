@@ -52,7 +52,7 @@ __ul_at_path (int dirfd, const char *path, char *buf, size_t size)
   if (file_desc->devicehandle->type != DEV_RISCOS
       || (file_desc->dflag & FILE_ISDIR) == 0)
     return (const char *) (__set_errno (ENOTDIR), NULL);
-  const char *dir = ((const DIR *) file_desc->devicehandle->handle)->dd_name_can;
+  const char *dir = ((const DIR *) file_desc->devicehandle->handle.ptr)->dd_name_can;
 
   if (__unixify_std (dir, buf, size, 0) == NULL)
     return (const char *) (__set_errno (ENAMETOOLONG), NULL);

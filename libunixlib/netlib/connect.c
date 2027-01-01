@@ -29,6 +29,6 @@ connect (int s, const struct sockaddr *name, socklen_t namelen)
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _connect ((int)getfd (s)->devicehandle->handle, name, namelen);
+  return _connect (getfd (s)->devicehandle->handle.os, name, namelen);
 #endif
 }

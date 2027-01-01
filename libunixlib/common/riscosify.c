@@ -46,6 +46,7 @@
 #  include <assert.h>
 #endif
 #include <stdio.h>
+#include <internal/riscos-address.h>
 #include <string.h>
 #include <swis.h>
 #include <stdlib.h>
@@ -137,7 +138,7 @@ __sdirinit (void)
   int regs[10];
   char buf[MAXPATHLEN];
 
-  regs[1] = (int) buf;
+  regs[1] = __RA (buf);
   regs[3] = 0;
 
   for (i = 0; i < MAXSDIR; i++)
@@ -145,7 +146,7 @@ __sdirinit (void)
       char *str;
 
       /* Use #* so "UnixFS$/" is not matched.  */
-      regs[0] = (int) "UnixFS$/#*";
+      regs[0] = __RA ("UnixFS$/#*");
       /* Two less than buf size so can zero terminate below and add '.'.  */
       regs[2] = sizeof (buf) - 2;
       regs[4] = 3;
@@ -158,7 +159,7 @@ __sdirinit (void)
       *str = '\0';
 
       /* Save name and value.  */
-      str = strdup ((char *) regs[3] + sizeof ("UnixFS$"));
+      str = strdup ((char *) __RP (regs[3]) + sizeof ("UnixFS$"));
       if (str == NULL)
 	break;
       __sdir[i].name = str;
@@ -513,7 +514,7 @@ translate_or_null (int create_dir, int flags,
       _kernel_swi_regs regs;
 
       regs.r[0] = MMM_TYPE_DOT_EXTN;	/* Input extension */
-      regs.r[1] = (int) last_dot;
+      regs.r[1] = __RA (last_dot);
       regs.r[2] = MMM_TYPE_RISCOS;	/* Output filetype */
 
       /* If there's an error, then the filetype will remain
@@ -603,7 +604,7 @@ translate_or_null (int create_dir, int flags,
 	    {
 	      _kernel_swi_regs regs;
 	      regs.r[0] = 8;
-	      regs.r[1] = (int) buffer;
+	      regs.r[1] = __RA (buffer);
 	      regs.r[4] = 0;	/* Default number of entries in dir.  */
 	      _kernel_swi (OS_File, &regs, &regs);
 	    }

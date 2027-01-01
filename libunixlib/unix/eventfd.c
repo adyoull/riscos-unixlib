@@ -72,9 +72,9 @@ eventfd(unsigned int counter_start, int flags)
   if (file_desc->devicehandle == NULL)
     return __set_errno (ENOMEM);
 
-  file_desc->devicehandle->handle = sulproc->sul_malloc(sulproc->pid,
+  file_desc->devicehandle->handle.ptr = sulproc->sul_malloc(sulproc->pid,
 							sizeof(eventfd_t));
-  if (file_desc->devicehandle->handle == NULL)
+  if (file_desc->devicehandle->handle.ptr == NULL)
     return __set_errno (ENOMEM);
 
   file_desc->devicehandle->type = DEV_EVENTFD;
@@ -83,7 +83,7 @@ eventfd(unsigned int counter_start, int flags)
   file_desc->fflag = O_RDWR;
   file_desc->dflag = flags;
 
-  eventfd_t *count_ptr = (eventfd_t *)file_desc->devicehandle->handle;
+  eventfd_t *count_ptr = (eventfd_t *)file_desc->devicehandle->handle.ptr;
   *count_ptr = counter_start;
 
   return fd;
@@ -95,7 +95,7 @@ __eventfd_read (struct __unixlib_fd *file_desc, void *data, int nbyte)
   if (nbyte < sizeof(eventfd_t))
     return __set_errno (EINVAL);
 
-  eventfd_t *count_ptr = (eventfd_t *)file_desc->devicehandle->handle;
+  eventfd_t *count_ptr = (eventfd_t *)file_desc->devicehandle->handle.ptr;
   for (;;)
     {
       counter_lock ();
@@ -138,7 +138,7 @@ __eventfd_write (struct __unixlib_fd *file_desc, const void *data, int nbyte)
   if (nbyte < sizeof(eventfd_t))
     return __set_errno (EINVAL);
 
-  eventfd_t *count_ptr = (eventfd_t *)file_desc->devicehandle->handle;
+  eventfd_t *count_ptr = (eventfd_t *)file_desc->devicehandle->handle.ptr;
 
   eventfd_t *inc_ptr = (eventfd_t *)data;
   eventfd_t inc = *inc_ptr;
@@ -185,7 +185,7 @@ int
 __eventfd_select (struct __unixlib_fd *file_desc, int fd, fd_set *read,
 		  fd_set *write, fd_set *except)
 {
-  eventfd_t *count_ptr = (eventfd_t *)file_desc->devicehandle->handle;
+  eventfd_t *count_ptr = (eventfd_t *)file_desc->devicehandle->handle.ptr;
   counter_lock ();
   eventfd_t counter = *count_ptr;
   counter_unlock ();
@@ -218,10 +218,10 @@ int __eventfd_close (struct __unixlib_fd *file_desc)
   struct ul_global *gbl = &__ul_global;
   struct __sul_process *sulproc = gbl->sulproc;
 
-  if (file_desc->devicehandle->handle)
+  if (file_desc->devicehandle->handle.ptr)
     {
-      sulproc->sul_free (sulproc->pid, file_desc->devicehandle->handle);
-      file_desc->devicehandle->handle = NULL;
+      sulproc->sul_free (sulproc->pid, file_desc->devicehandle->handle.ptr);
+      file_desc->devicehandle->handle.ptr = NULL;
     }
 
   return 0;

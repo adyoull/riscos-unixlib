@@ -11,6 +11,8 @@
 #define	__INTERNAL_SYS_SOCKET_H
 
 #include <swis.h>
+#include <errno.h>
+#include <internal/socket32.h>
 
 __BEGIN_DECLS
 
@@ -187,7 +189,21 @@ static __inline__ ssize_t __attribute__ ((always_inline))
 _recvmsg (int __fd, struct msghdr *__msg, int __flags)
 {
   register int fd __asm ("r0") = __fd;
+#ifdef __LP64__
+  int n = __msg->msg_iovlen;
+  if (n < 0 || n > __IOV_LIMIT)
+    {
+      errno = EMSGSIZE;
+      return -1;
+    }
+  struct __iovec32 *v = __builtin_alloca ((n ? n : 1) * sizeof *v);
+  __iov_to_32 (v, __msg->msg_iov, n);
+  struct __msghdr32 m;
+  __msghdr_to_32 (&m, __msg, v);
+  register struct __msghdr32 *msg __asm ("r1") = &m;
+#else
   register struct msghdr *msg __asm ("r1") = __msg;
+#endif
   register int flags __asm ("r2") = __flags;
   register ssize_t rtrn __asm ("r0");
   const _kernel_oserror *err;
@@ -198,6 +214,14 @@ _recvmsg (int __fd, struct msghdr *__msg, int __flags)
                     : "r" (fd), "r" (msg), "r" (flags),
                       [SWI_XSocket_Recvmsg_1] "i" (Socket_Recvmsg_1 | (1<<17))
                     : "r14", "cc", "memory");
+#ifdef __LP64__
+  if (err == NULL)
+    {
+      __msg->msg_namelen = m.namelen;
+      __msg->msg_controllen = m.controllen;
+      __msg->msg_flags = m.flags;
+    }
+#endif
   return __net_error (rtrn, err);
 }
 
@@ -272,7 +296,21 @@ static __inline__ ssize_t __attribute__ ((always_inline))
 _sendmsg (int __fd, __const struct msghdr *__msg, int __flags)
 {
   register int fd __asm ("r0") = __fd;
+#ifdef __LP64__
+  int n = __msg->msg_iovlen;
+  if (n < 0 || n > __IOV_LIMIT)
+    {
+      errno = EMSGSIZE;
+      return -1;
+    }
+  struct __iovec32 *v = __builtin_alloca ((n ? n : 1) * sizeof *v);
+  __iov_to_32 (v, __msg->msg_iov, n);
+  struct __msghdr32 m;
+  __msghdr_to_32 (&m, __msg, v);
+  register struct __msghdr32 *msg __asm ("r1") = &m;
+#else
   register __const struct msghdr *msg __asm ("r1") = __msg;
+#endif
   register int flags __asm ("r2") = __flags;
   register ssize_t rtrn __asm ("r0");
   const _kernel_oserror *err;
@@ -347,7 +385,7 @@ _shutdown (int __fd, int __how)
 }
 
 static __inline__ int __attribute__ ((always_inline))
-_sioctl (int __sd, unsigned long __request, void *__arg)
+__sioctl_raw (int __sd, unsigned long __request, void *__arg)
 {
   register int sd __asm ("r0") = __sd;
   register unsigned long request __asm ("r1") = __request;
@@ -361,6 +399,23 @@ _sioctl (int __sd, unsigned long __request, void *__arg)
                       [SWI_XSocket_Ioctl] "i" (Socket_Ioctl | (1<<17))
                     : "r14", "cc", "memory");
   return __net_error (0, err);
+}
+
+static __inline__ int __attribute__ ((always_inline))
+_sioctl (int __sd, unsigned long __request, void *__arg)
+{
+#ifdef __LP64__
+  if ((uint32_t) __request == (uint32_t) _IOWR ('i', 96, struct __ifconf64))
+    {
+      struct __ifconf64 *ifc = (struct __ifconf64 *) __arg;
+      struct __ifconf32 c = { ifc->len, (uint32_t) (uintptr_t) ifc->buf };
+      int r = __sioctl_raw (__sd, (uint32_t) _IOWR ('i', 96, struct __ifconf32), &c);
+      if (r == 0)
+	ifc->len = c.len;
+      return r;
+    }
+#endif
+  return __sioctl_raw (__sd, __request, __arg);
 }
 
 static __inline__ int __attribute__ ((always_inline))
@@ -421,7 +476,18 @@ static __inline__ ssize_t __attribute__ ((always_inline))
 _sreadv (int __sd, const struct iovec *__vector, int __count)
 {
   register int sd __asm ("r0") = __sd;
+#ifdef __LP64__
+  if (__count < 0 || __count > __IOV_LIMIT)
+    {
+      errno = EINVAL;
+      return -1;
+    }
+  struct __iovec32 *v = __builtin_alloca ((__count ? __count : 1) * sizeof *v);
+  __iov_to_32 (v, __vector, __count);
+  register struct __iovec32 *vector __asm ("r1") = v;
+#else
   register const struct iovec *vector __asm ("r1") = __vector;
+#endif
   register int count __asm ("r2") = __count;
   register ssize_t rtrn __asm ("r0");
   const _kernel_oserror *err;
@@ -439,7 +505,18 @@ static __inline__ ssize_t __attribute__ ((always_inline))
 _swritev (int __sd, const struct iovec *__vector, int __count)
 {
   register int sd __asm ("r0") = __sd;
+#ifdef __LP64__
+  if (__count < 0 || __count > __IOV_LIMIT)
+    {
+      errno = EINVAL;
+      return -1;
+    }
+  struct __iovec32 *v = __builtin_alloca ((__count ? __count : 1) * sizeof *v);
+  __iov_to_32 (v, __vector, __count);
+  register struct __iovec32 *vector __asm ("r1") = v;
+#else
   register const struct iovec *vector __asm ("r1") = __vector;
+#endif
   register int count __asm ("r2") = __count;
   register ssize_t rtrn __asm ("r0");
   const _kernel_oserror *err;

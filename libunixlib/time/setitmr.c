@@ -3,6 +3,7 @@
  */
 
 #include <stddef.h>
+#include <internal/riscos-address.h>
 #include <errno.h>
 #include <swis.h>
 #include <sys/time.h>
@@ -49,8 +50,8 @@ remove_ticker (ticker address, const struct timeval *old)
 {
   int regs[10];
 
-  regs[0] = (int) address;
-  regs[1] = (int) old;
+  regs[0] = __RA (address);
+  regs[1] = __RA (old);
   __os_swi (OS_RemoveTickerEvent, regs);
 }
 
@@ -61,8 +62,8 @@ add_ticker (const struct timeval *tv, ticker address,
   int regs[10];
 
   regs[0] = (int) (tv->tv_sec * 100) + (tv->tv_usec + 9999) / 10000;
-  regs[1] = (int) address;
-  regs[2] = (int) newtime;
+  regs[1] = __RA (address);
+  regs[2] = __RA (newtime);
   return __os_swi (OS_CallAfter, regs) ? -1 : 0;
 }
 

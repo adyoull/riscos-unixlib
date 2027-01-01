@@ -7,6 +7,7 @@
 #define __UL_RAW_RUNNING_THREAD 1
 
 #include <stdlib.h>
+#include <internal/riscos-address.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -191,7 +192,7 @@ __pthread_prof_write (void)
 	}
     }
   fprintf (f, "ref %08x\ntotal %u dropped %u\n",
-	   (unsigned) &__pthread_context_switch, prof_total, prof_dropped);
+	   __RA (&__pthread_context_switch), prof_total, prof_dropped);
   for (int i = 0; i < PROF_SIZE; i++)
     if (t[i].count)
       fprintf (f, "%08x %08x %u %u %08x %08x %08x\n", t[i].pc, t[i].lr,
@@ -279,9 +280,9 @@ prof_sample (struct prof_entry *t, const struct __pthread_saved_context *context
      the end of the stack pointer's page, which is certainly there.  */
   unsigned up[3] = { 0, 0, 0 };
   {
-    const unsigned *sp = (const unsigned *) ((unsigned) context->r[13] & ~3u);
-    const unsigned *end = (const unsigned *) (((unsigned) sp + 4096) & ~4095u);
-    unsigned here = (unsigned) &__pthread_context_switch;
+    const unsigned *sp = (const unsigned *) __RP (context->r[13] & ~3u);
+    const unsigned *end = (const unsigned *) __RP ((__RA (sp) + 4096) & ~4095u);
+    unsigned here = __RA (&__pthread_context_switch);
     int found = 0;
     if (end - sp > 96)
       end = sp + 96;
@@ -401,7 +402,7 @@ ctx_mismatch (pthread_t t)
     "r11", "r12", "sp", "lr", "pc", "cpsr" };
   ctx_len = 0;
   ctx_put ("UnixLib (UnixLib$CtxCheck): the saved registers of thread ");
-  ctx_hex ((unsigned int) t);
+  ctx_hex (__RA (t));
   ctx_put (" changed while it was switched out.\n");
   for (int i = 0; i < 17; i++)
     {
@@ -414,7 +415,7 @@ ctx_mismatch (pthread_t t)
       ctx_put (" (word ");
       ctx_dec ((unsigned int) i);
       ctx_put (" at ");
-      ctx_hex ((unsigned int) (i < 16 ? (void *) &c->r[i] : (void *) &c->spsr));
+      ctx_hex (__RA (i < 16 ? (void *) &c->r[i] : (void *) &c->spsr));
       ctx_put ("): saved ");
       ctx_hex (was);
       ctx_put (", now ");
@@ -445,7 +446,7 @@ ctx_mismatch (pthread_t t)
     }
   /* Don't run on with registers that can't be trusted: the thread goes
      to __ul_ctx_check_stop, in ARM state, on its own stack.  */
-  c->r[15] = (int) __ul_ctx_check_stop;
+  c->r[15] = __RA (__ul_ctx_check_stop);
   c->spsr &= ~0x20;
 }
 
@@ -474,7 +475,7 @@ __ul_ctx_check_stop (void)
       ctx_put (" (at ");
       ctx_hex (__ul_ctx_dbg[6]);
       ctx_put (", thread ");
-      ctx_hex ((unsigned int) __pthread_running_thread);
+      ctx_hex (__RA (__pthread_running_thread));
       ctx_put (").\n  ");
       ctx_put (i < 17 ? names[i] : "?");
       ctx_put (" (word ");
@@ -554,9 +555,9 @@ __pthread_context_switch (void)
 	  __ul_ctx_dbg[3] = i;
 	  __ul_ctx_dbg[4] = __ul_ctx_dbg[7 + i];
 	  __ul_ctx_dbg[5] = v;
-	  __ul_ctx_dbg[6] = (unsigned int) c;
+	  __ul_ctx_dbg[6] = __RA (c);
 	  __ul_ctx_dbg[2] = 3;
-	  c->r[15] = (int) __ul_ctx_check_stop;
+	  c->r[15] = __RA (__ul_ctx_check_stop);
 	  c->spsr &= ~0x20;
 	  break;
 	}
@@ -575,9 +576,9 @@ __pthread_context_switch (void)
 	  __ul_ctx_dbg[3] = 16;
 	  __ul_ctx_dbg[4] = 0x10;
 	  __ul_ctx_dbg[5] = (unsigned int) c->spsr;
-	  __ul_ctx_dbg[6] = (unsigned int) c;
+	  __ul_ctx_dbg[6] = __RA (c);
 	  __ul_ctx_dbg[2] = 4;
-	  c->r[15] = (int) __ul_ctx_check_stop;
+	  c->r[15] = __RA (__ul_ctx_check_stop);
 	  c->spsr = 0x10;
 	}
     }
@@ -747,7 +748,7 @@ __pthread_context_switch (void)
       && __pthread_running_thread->canceltype == PTHREAD_CANCEL_ASYNCHRONOUS)
     {
       /* Asynchronously cancel the thread.  */
-      __pthread_running_thread->saved_context->r[15] = (int)pthread_testcancel;
+      __pthread_running_thread->saved_context->r[15] = __RA (pthread_testcancel);
     }
 
   /* (P128) The copy _context.s compares with just before the restore.  */

@@ -3,6 +3,7 @@
  */
 
 #include <errno.h>
+#include <internal/riscos-address.h>
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -46,7 +47,7 @@ add_filetype (char *buffer, char *out, char *out_end, int filetype, int unixify_
 
 	  /* We have a filename extension at 'fn_extension'.  */
 	  regs[0] = MMM_TYPE_DOT_EXTN; /* Input extension */
-	  regs[1] = (int)fn_extension;
+	  regs[1] = __RA (fn_extension);
 	  regs[2] = MMM_TYPE_RISCOS; /* Output extension */
 
 	  /* When there is no MimeMap error and the filetype returned

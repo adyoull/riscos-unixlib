@@ -6,6 +6,7 @@
 /*#define PTHREAD_DEBUG*/
 
 #include <stdlib.h>
+#include <internal/riscos-address.h>
 #include <errno.h>
 #include <pthread.h>
 #include <malloc.h>
@@ -248,22 +249,22 @@ create_core0 (pthread_t *threadin, const pthread_attr_t *attr,
   /* Initialise stack frame registers, ready for the first context switch.  */
 
   /* Set stack-pointer register.  */
-  thread->saved_context->r[13] = (int)((char *)thread->stack
+  thread->saved_context->r[13] = __RA ((char *) thread->stack
 				       + thread->stack_size);
 
 #if __UNIXLIB_CHUNKED_STACK
   /* Set stack-limit register.  */
-  thread->saved_context->r[10] = (int)((char *)thread->stack
+  thread->saved_context->r[10] = __RA ((char *) thread->stack
 				       + 512
 				       + sizeof (struct __stack_chunk));
   /* Set stack-pointer register.  */
-  thread->saved_context->r[13] = (int)((char *)thread->stack
+  thread->saved_context->r[13] = __RA ((char *) thread->stack
 				       + thread->stack_size);
 #else
 #  if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   if (thread->mmap_stack != NULL)
     /* 2026 (P16): the top of the mmap stack; it's all mapped already.  */
-    thread->saved_context->r[13] = (int) ((char *) thread->mmap_stack
+    thread->saved_context->r[13] = __RA ((char *) thread->mmap_stack
 					  + thread->mmap_len);
   else
 #  endif
@@ -285,12 +286,12 @@ create_core0 (pthread_t *threadin, const pthread_attr_t *attr,
      pointer of zero means that this is the top-level stack frame.  */
   thread->saved_context->r[11] = 0;
 
-  thread->saved_context->r[0] = (int)thread; /* set R0 */
+  thread->saved_context->r[0] = __RA (thread); /* set R0 */
 
   /* Set the program counter to point to the __pthread_create routine.
      The first context switch to the new thread will then automatically
      call the real startup function of the thread.  */
-  thread->saved_context->r[15] = (int)__pthread_create;
+  thread->saved_context->r[15] = __RA (__pthread_create);
 
   /* Set the program status register to USR32 mode and interrupts enabled.  */
   thread->saved_context->spsr = 0x00000010;

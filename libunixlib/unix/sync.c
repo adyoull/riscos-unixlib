@@ -49,7 +49,7 @@ fsync (int fd)
 
   /* Ensure data has been written to the file.  */
   const _kernel_oserror *err;
-  if ((err = SWI_OS_Args_Flush ((int) file_desc->devicehandle->handle)) != NULL)
+  if ((err = SWI_OS_Args_Flush (file_desc->devicehandle->handle.os)) != NULL)
     return __ul_seterr (err, EOPSYS);
 
   return 0;

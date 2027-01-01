@@ -29,6 +29,6 @@ shutdown (int s, int how)
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _shutdown ((int)getfd (s)->devicehandle->handle, how);
+  return _shutdown (getfd (s)->devicehandle->handle.os, how);
 #endif
 }

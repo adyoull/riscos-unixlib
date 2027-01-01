@@ -29,6 +29,6 @@ recv (int s, void *msg, size_t len, int flags)
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _recv ((int)(getfd (s)->devicehandle->handle), msg, len, flags);
+  return _recv (getfd (s)->devicehandle->handle.os, msg, len, flags);
 #endif
 }

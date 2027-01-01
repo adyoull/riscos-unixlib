@@ -12,6 +12,7 @@
 */
 
 #include <sys/mman.h>
+#include <internal/riscos-address.h>
 #include <sys/types.h>
 #include <swis.h>
 #include <unistd.h>
@@ -112,9 +113,9 @@ __unixlib_write_coredump (const char *dir)
 	{
 	  coredump_dir[dirlen + sizeof (".da_")-1] = '0' + i;
 	  if (roerr == NULL)
-	    roerr = SWI_OS_File_SaveBlockLoadExec (coredump_dir, (int) mmaps[i].addr,
-						   (int) mmaps[i].addr, (int) mmaps[i].addr,
-						   (int) mmaps[i].addr + mmaps[i].len);
+	    roerr = SWI_OS_File_SaveBlockLoadExec (coredump_dir, __RA (mmaps[i].addr),
+						   __RA (mmaps[i].addr), __RA (mmaps[i].addr),
+						   __RA (mmaps[i].addr) + mmaps[i].len);
 	}
     }
 
@@ -153,11 +154,11 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
 
   /* We don't support MAP_FIXED.  */
   if (flags & MAP_FIXED)
-    return (void *) __set_errno (((size_t)addr & (gbl->pagesize - 1)) ? EINVAL : ENOSYS);
+    return (__set_errno (((size_t)addr & (gbl->pagesize - 1)) ? EINVAL : ENOSYS), (void *) -1);
 
   /* We don't support MAP_COPY.  */
   if (flags & MAP_COPY)
-    return (void *) __set_errno (ENOSYS);
+    return (__set_errno (ENOSYS), (void *) -1);
 
   /* We don't support MAP_PRIVATE. However, we will just use MAP_SHARED instead
      rather than changing all the user code calling us.  */
@@ -165,7 +166,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
   /* We only support PROT_READ or PROT_WRITE.  */
   if (((prot & PROT_EXEC) == PROT_EXEC)
       || ((prot & (PROT_READ | PROT_WRITE)) == 0))
-    return (void *) __set_errno (ENOSYS);
+    return (__set_errno (ENOSYS), (void *) -1);
 
   /* Find spare mmap_info index.  */
   int i;
@@ -177,7 +178,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
 
   /* Maximum number of mmap sections reached.  */
   if (i == MAX_MMAPS)
-    return (void *) __set_errno (ENOMEM);
+    return (__set_errno (ENOMEM), (void *) -1);
 
   size_t mapped_size = page_align (gbl, len);
 
@@ -196,7 +197,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
   char namebuf[128];
 
   if (&__dynamic_da_name)
-    regs[8] = (int) __dynamic_da_name;
+    regs[8] = __RA (__dynamic_da_name);
   else
     {
       size_t name_len = strlen (program_invocation_short_name);
@@ -204,7 +205,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
 	name_len -= sizeof (namebuf) - sizeof (" MMap");
       memcpy (namebuf, program_invocation_short_name, name_len);
       memcpy (namebuf + name_len, " MMap", sizeof (" MMap"));
-      regs[8] = (int)namebuf;
+      regs[8] = __RA (namebuf);
     }
 
   /* Check whether we're mapping a file or just memory */
@@ -221,7 +222,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
     {
       /* Non-zero offset only makes sense for mmap onto files.  */
       if (offset != 0)
-	return (void *) __set_errno (EINVAL);
+	return (__set_errno (EINVAL), (void *) -1);
 
       if (prot & PROT_READ)
 	{
@@ -239,10 +240,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
     }
 
   if (__os_swi (OS_DynamicArea, regs))
-    return (void *) __set_errno (ENOMEM);
+    return (__set_errno (ENOMEM), (void *) -1);
 
   mmaps[i].number = regs[1];
-  mmaps[i].addr	  = (void *)regs[3];
+  mmaps[i].addr	  = (void *)(uintptr_t)(unsigned int)regs[3];	/* (an address above 2GB must not sign-extend with -m64) */
   mmaps[i].len	  = mapped_size;
   mmaps[i].prot	  = prot;
   mmaps[i].flags  = flags;
@@ -268,7 +269,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
 	  int save_errno = errno;
 	  munmap (mmaps[i].addr, mapped_size);
 	  lseek (fd, oldpos, SEEK_SET);
-	  return (void *) __set_errno (save_errno);
+	  return (__set_errno (save_errno), (void *) -1);
 	}
       else if (size == 0)
 	break;
@@ -426,17 +427,17 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
 
   /* If we couldn't find the mmap mapping, then return an error.  */
   if (i == MAX_MMAPS)
-    return (void *) __set_errno (EINVAL);
+    return (__set_errno (EINVAL), (void *) -1);
 
   /* For simplicity don't allow remapping of mapped files.  */
   if (mmaps[i].fd != -1)
-    return (void *) __set_errno (ENOSYS);
+    return (__set_errno (ENOSYS), (void *) -1);
 
   old_len = page_align (gbl, old_len);
 
   /* Check correct length was passed.  */
   if (old_len != mmaps[i].len)
-    return (void *) __set_errno (EINVAL);
+    return (__set_errno (EINVAL), (void *) -1);
 
   new_len = page_align (gbl, new_len);
   int regs[10];
@@ -459,7 +460,7 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
 	  return addr;
 	}
       if ((may_move & MREMAP_MAYMOVE) == 0)
-	return (void *) __ul_seterr (err, EOPSYS); /* XXX Should we return ENOMEM ? */
+	return (__ul_seterr (err, EOPSYS), (void *) -1); /* XXX Should we return ENOMEM ? */
 
       /* Create a new mmap section to replace this section and copy over the
 	 data.  */

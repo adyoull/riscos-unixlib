@@ -41,7 +41,7 @@ readv (int fd, const struct iovec *vector, int count)
   if (device == DEV_SOCKET)
     {
       __u->usage.ru_oublock++;
-      return _sreadv ((int)file_desc->devicehandle->handle, vector, count);
+      return _sreadv (file_desc->devicehandle->handle.os, vector, count);
     }
 
   /* Read each buffer, recording how many bytes were read.  */

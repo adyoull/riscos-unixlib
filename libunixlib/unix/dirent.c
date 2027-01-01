@@ -3,6 +3,7 @@
    Copyright (c) 2026 Andrew Youll.  */
 
 #include <dirent.h>
+#include <internal/riscos-address.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -169,7 +170,7 @@ is_suffix_dir (const char *ro_name)
 	  if (r->obj_type != 1 || strchr (r->obj_name, '/'))
 	    return 0;
 	  seen++;
-	  p = (const char *) (((unsigned) (r->obj_name + strlen (r->obj_name)
+	  p = (const char *) (((__UINTPTR_TYPE__) (r->obj_name + strlen (r->obj_name)
 					    + 1) + 3) & ~3u);
 	}
     }
@@ -391,8 +392,8 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
               do
                 {
                   regs[0] = 10;
-                  regs[1] = (int) stream->dd_name_can;
-                  regs[2] = (int) stream->dir_cache;
+                  regs[1] = __RA (stream->dd_name_can);
+                  regs[2] = __RA (stream->dir_cache);
                   /* Max entries possible given zero termination of names.  */
                   regs[3] = CACHE_SIZE / (sizeof(__os_gbpb_10) + 1);
                   regs[5] = CACHE_SIZE;
@@ -545,7 +546,7 @@ readdir_r (DIR *stream, struct dirent *entry, struct dirent **result)
                               /* We have a filename extension at
 				 'fn_extension'.  */
                               regs[0] = MMM_TYPE_DOT_EXTN; /* Input extension */
-                              regs[1] = (int)fn_extension;
+                              regs[1] = __RA (fn_extension);
                               regs[2] = MMM_TYPE_RISCOS; /* Output extension */
 
                               /* When there is no MimeMap error and the

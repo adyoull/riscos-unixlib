@@ -116,8 +116,10 @@ struct ifaddr
 
 struct ifmap
   {
-    unsigned long int mem_start;
-    unsigned long int mem_end;
+    /* 32 bits, not long: struct ifreq must be the Internet module's 32 bytes
+       with 64-bit pointers too (the ioctl numbers include the size).  */
+    unsigned int mem_start;
+    unsigned int mem_end;
     unsigned short int base_addr;
     unsigned char irq;
     unsigned char dma;

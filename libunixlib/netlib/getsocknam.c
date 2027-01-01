@@ -29,6 +29,6 @@ getsockname (int s, struct sockaddr *name, socklen_t *namelen)
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _getsockname ((int)getfd (s)->devicehandle->handle, name, namelen);
+  return _getsockname (getfd (s)->devicehandle->handle.os, name, namelen);
 #endif
 }

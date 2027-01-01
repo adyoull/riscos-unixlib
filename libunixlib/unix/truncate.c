@@ -37,7 +37,7 @@ ftruncate (int fd, off_t length)
   struct __unixlib_fd *file_desc = getfd (fd);
   if (file_desc->devicehandle->type != DEV_RISCOS)
     return __set_errno (EOPNOTSUPP);
-  int fh_ro = (int) file_desc->devicehandle->handle;
+  int fh_ro = file_desc->devicehandle->handle.os;
 #else
   const FILE *fp = &__iob[fd];
   int fh_ro = fp->__file;
