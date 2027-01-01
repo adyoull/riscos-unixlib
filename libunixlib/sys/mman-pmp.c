@@ -21,7 +21,8 @@
      the page is mapped out but stays claimed, so any access faults and
      mprotect back maps the same page, contents and all, in again.  A
      page never committed has no memory behind it.  Read-only takes the
-     closest privilege that can't be written (it may be executable).
+     closest privilege that can't be written (it may be executable);
+     writable memory can be executed as well (P198: see pmp_access).
 
    The PRM's rules (OS_DynamicArea 0, 21, 22, 23, 24; OS_Memory 18) are
    followed: the area is a PMP (flag bit 20; "requires specific pages",
@@ -166,33 +167,58 @@ static struct
 
 /* The access privilege for PROT_* bits (OS_Memory 18).  Privileged
    modes get the same access as user mode, so a SWI given a buffer in a
-   mapping can use it as the program can, and no further.  */
+   mapping can use it as the program can, and no further.
+
+   2026 (P198, GitHub issue 9, from David Sharp): writable memory can be
+   executed too, as a program's slot and the dynamic areas its heap is in
+   can.  malloc takes blocks of 64 KB and over from here when its heap is
+   full (P54), so code a JIT put in a malloc block ran or not according to
+   how full the heap was.  Worse, a jump to a page that can be written but
+   not executed doesn't fault on RISC OS 5: it is tried again for ever and
+   the program hangs (tests/riscos/exectest.c, on a Pi 4; a read-only page
+   faults as it should).  So no such page is made where there is an access
+   with both.
+   POSIX lets an implementation allow more than PROT_* asks for, but not
+   writing (nor anything with PROT_NONE).  One access for all writable
+   pages also means that a cached page needs no SWI to become part of a
+   read/write/execute mapping, or of a malloc block.  Without PROT_WRITE
+   the access is as asked.  */
 static int
 pmp_access (int prot)
 {
   prot &= PROT_READ | PROT_WRITE | PROT_EXEC;
   if (pmp_ap[prot] >= 0)
     return pmp_ap[prot];
-  unsigned want = 0;
-  if (prot & PROT_EXEC)
-    want |= 1 | 8;
+  int asked = prot;
   if (prot & PROT_WRITE)
-    want |= 2 | 16;
-  if (prot & PROT_READ)
-    want |= 4 | 32;
-  /* Writable or executable implies readable on ARM.  */
-  if (want & (3 | 24))
-    want |= 4 | 32;
-  int ap;
-  /* Exactly that; else nothing that may be written that shouldn't be
-     (other extra access allowed); else the user's access as asked.  */
-  unsigned nowrite = (prot & PROT_WRITE) ? 0 : (2 | 16);
-  if (_swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want, 0x3F, &ap)
-      && _swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want, want | nowrite, &ap)
-      && _swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want & 7, want & 7, &ap))
-    return -1;
-  pmp_ap[prot] = ap;
-  return ap;
+    prot |= PROT_READ | PROT_EXEC;
+  for (;;)
+    {
+      unsigned want = 0;
+      if (prot & PROT_EXEC)
+	want |= 1 | 8;
+      if (prot & PROT_WRITE)
+	want |= 2 | 16;
+      if (prot & PROT_READ)
+	want |= 4 | 32;
+      /* Writable or executable implies readable on ARM.  */
+      if (want & (3 | 24))
+	want |= 4 | 32;
+      int ap;
+      /* Exactly that; else nothing that may be written that shouldn't be
+	 (other extra access allowed); else the user's access as asked.  */
+      unsigned nowrite = (prot & PROT_WRITE) ? 0 : (2 | 16);
+      if (!_swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want, 0x3F, &ap)
+	  || !_swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want,
+		     want | nowrite, &ap)
+	  || !_swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want & 7,
+		     want & 7, &ap))
+	return pmp_ap[asked] = ap;
+      /* (P198) No such access on this machine: as asked, then.  */
+      if (prot == asked)
+	return -1;
+      prot = asked;
+    }
 }
 
 /* The area's handler.  A PMP needs one (PRM, OS_DynamicArea 0); nothing
@@ -555,14 +581,16 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot, int zero)
     return 0;
   int ap_fill = pmp_access (prot | PROT_READ | PROT_WRITE);
   int ap = pmp_access (prot);
-  /* (P112) The access cached (and kept) pages have: plain read/write,
-     whatever the mapping that left them had (only read/write pages are
-     cached, P54), and whatever ap_fill is.  */
+  /* (P112) The access cached (and kept) pages have: a read/write
+     mapping's, whatever the mapping that left them had (only read/write
+     pages are cached, P54), and whatever ap_fill is.  (P198) Since then
+     that is execute access too, the same as ap_fill.  */
   int ap_rw = pmp_access (PROT_READ | PROT_WRITE);
   if (ap_fill < 0 || ap < 0 || ap_rw < 0)
     {
       snprintf (__pmp_mmap_error, sizeof (__pmp_mmap_error),
-		"no access privilege for prot %d", ap < 0 ? prot : prot | 3);
+		"no access privilege for prot %d", ap < 0 ? prot
+		: prot | PROT_READ | PROT_WRITE);
       return 0;
     }
 
@@ -633,8 +661,8 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot, int zero)
 	    }
 	  if (ok)
 	    {
-	      /* (P112) The pages taken ahead are cached, so plain
-		 read/write, not the run's access (with PROT_EXEC, say).  */
+	      /* (P112) The pages taken ahead are cached, so a read/write
+		 mapping's access, whatever the run's is.  */
 	      for (unsigned k = 0; k < run + extra; k++)
 		{
 		  list[k][0] = first + i + k;
@@ -708,7 +736,8 @@ pmp_commit (struct pmp *a, unsigned first, unsigned n, int prot, int zero)
 	    memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
 	  /* (P112, from Strada, 11 Dec: a prefetch abort in JIT code)  The
 	     test was ap == ap_fill, which holds for PROT_READ|PROT_WRITE|
-	     PROT_EXEC too: cached pages kept read/write, not executable.
+	     PROT_EXEC too: cached pages kept read/write, not executable (as
+	     read/write pages were, before P198).
 	     Rarely met before P110, which made cached pages common where
 	     JSC maps its executable memory.  */
 	  int ok = ap == ap_rw || pmp_list (a, 22, list, run);

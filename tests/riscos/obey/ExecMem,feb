@@ -1,0 +1,10 @@
+| Code run from malloc blocks, maps, stacks and static data, and a jump to
+| memory that can't be executed (P198, P199; GitHub issue 9). Load MWC first
+| if the machine has it: it rescues a jump that hangs. Must print PASS; then
+| the last run must end with a report that has a "Code address" line.
+| With 5.0.3.22 and before it hangs 8 times or more, 3 seconds each.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 16000K
+Run <UST$Dir>.exectest
+Run <UST$Dir>.exectest fatal

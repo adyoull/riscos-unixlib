@@ -130,10 +130,12 @@ main (void)
   result ("  another thread ran meanwhile (count)", spins > 1000, "%.0f",
 	  (double) spins);
 
-  /* 2. Wake-up by a post after 100 ms, deadline 2 s.  */
+  /* 2. Wake-up by a post after 100 ms, deadline 2 s.  Timed from before
+     the thread is made: this one may lose the processor for a while after
+     that.  */
+  t0 = ms_now ();
   pthread_create (&t, NULL, post_after_100ms, NULL);
   d = deadline_ms (2000);
-  t0 = ms_now ();
   r = sem_timedwait (&s1, &d);
   el = ms_now () - t0;
   pthread_join (t, NULL);

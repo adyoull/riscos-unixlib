@@ -669,15 +669,25 @@ static void
 fault_where (int signo, const unsigned int *r)
 {
   unsigned int addr;
+  const char *what = "Data address";
   if (exc_signo == signo)
     addr = exc_addr;
+  else if (signo == SIGSEGV && __ul_cback_saved != NULL
+	   && __ul_global.pthread_callevery_rma->callback_a1 == SIGSEGV)
+    {
+      /* 2026 (P199, GitHub issue 9): a prefetch abort (__h_sigsegv0): the
+	 address is the one jumped to, 4 before the saved pc.  The
+	 instruction after it was decoded as if it were a load.  */
+      addr = r[15] - 4;
+      what = "Code address";
+    }
   else if (!(r[16] & 0x20)
 	   && __valid_address ((void *) r[15], (void *) (r[15] + 4)))
     addr = exc_data_address (r, *(const unsigned int *) r[15]);
   else
     return;
   char buf[200];
-  fprintf (stderr, "Data address &%08X: ", addr);
+  fprintf (stderr, "%s &%08X: ", what, addr);
   if (__pmp_describe ((const void *) addr, buf, sizeof (buf)))
     {
       fprintf (stderr, "%s\n\n", buf);

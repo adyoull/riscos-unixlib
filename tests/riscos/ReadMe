@@ -284,6 +284,11 @@ Select      (5.0.3.22, P192 and P193) select and poll with 60 sockets: only the
             one written to is ready, on the main thread and (with MWC) on
             another core; duplicated sockets; and after a vfork child has
             closed its own. Needs the Internet module. Must print PASS.
+ExecMem     (5.0.3.23, P198 and P199, GitHub issue 9) Code run from malloc
+            blocks, maps, stacks and static data, and a jump to memory that
+            can't be executed. Must print PASS, then a report with a "Code
+            address" line. Older versions hang for 3 seconds at a time
+            (rescued by another core, with MWC; for good without it).
 SigSusp     (5.0.3.17, P180, found by Multicore) sigsuspend isn't left
             waiting by a signal that came just before the wait.
 StartFlt    (5.0.3.18, P182, from riscos-ffmpeg) With MWC: threads that

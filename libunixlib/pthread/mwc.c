@@ -164,7 +164,8 @@ __ul_mwc_new_stack (pthread_t thread)
     return 0;
 
   if (_swix (ARMEABISupport_MMapOp, _INR(0,6) | _OUT(0),
-	     ARMEABISUPPORT_MMAPOP_MAP, 0, len, PROT_READ | PROT_WRITE,
+	     ARMEABISUPPORT_MMAPOP_MAP, 0, len,
+	     PROT_READ | PROT_WRITE | PROT_EXEC,	/* (P198) */
 	     MAP_PRIVATE | MAP_ANON, -1, 0, &p) != NULL
       || p == NULL)
     return 0;

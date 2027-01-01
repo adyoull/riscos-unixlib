@@ -371,6 +371,16 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
   return __mmap_offset32 (addr, len, prot, flags, fd, (unsigned long) offset);
 }
 
+/* 2026 (P198, GitHub issue 9): writable mappings from ARMEABISupport are
+   executable too, as in UnixLib's own area (pmp_access, mman-pmp.c, which
+   says why).  On the Pi 4 tested, its MAP gave execute access with
+   PROT_WRITE and its PROTECT didn't.  */
+static inline int
+map_prot (int prot)
+{
+  return (prot & PROT_WRITE) ? prot | PROT_READ | PROT_EXEC : prot;
+}
+
 /* 2026: give a mapping that was made writable to be filled the
    protection asked for.  Through MAP with the mapping's own address, not
    PROTECT: ARMEABISupport records the new protection only then (for a
@@ -437,11 +447,12 @@ mmap_offset32_1 (void *addr, size_t len, int prot, int flags, int fd,
      PROT_WRITE can't be written from USR mode: JavaScriptCore's
      PROT_NONE guard pages aborted in the memset (Web Browser, Pi 4,
      native RISC OS 5.31).  */
+  prot = map_prot (prot);		/* (P198) */
   int fill = (flags & MAP_ANON) != 0;
   if (!fill && fd != -1)
     fill = !BADF (fd)
 	   || __armeabi_fd_type (fd) == ARMEABISUPPORT_FD_TYPE_SHARED_FILE;
-  int fill_prot = fill ? (prot | PROT_READ | PROT_WRITE) : prot;
+  int fill_prot = fill ? map_prot (prot | PROT_WRITE) : prot;
 
   void *result;
   _kernel_oserror *err;
@@ -621,7 +632,7 @@ mprotect_1 (void * addr __attribute__ ((__unused__)),
   err = _swix(ARMEABISupport_MMapOp, _INR(0,3), ARMEABISUPPORT_MMAPOP_PROTECT,
 						addr,
 						len,
-						prot);
+						map_prot (prot));
 
   return err ? __ul_seterr (err, __errno_from_armeabisupport(err->errnum)) : 0;
 }

@@ -411,17 +411,20 @@ def test(elf, syms, v):
     fails_with(m, m.call("t_close", -1), EBADF if v == 108 else EBADF, tag + ": close(-1)")
     # Anonymous memory is mapped writable, zeroed, then given the
     # protection asked for (PROT_NONE guard pages aborted in the memset).
-    # UnixLib's PROT_READ is 4, PROT_WRITE 2.
+    # UnixLib's PROT_READ is 4, PROT_WRITE 2, PROT_EXEC 1 (asked for with
+    # PROT_WRITE, P198).
     m = M()
     m.calls = []
     p = m.call("t_mmap_anon_prot", 0) & 0xFFFFFFFF
     maps = [c[1:] for c in m.calls if c[0] == MMapOp]
-    check(p != 0 and len(maps) == 2 and maps[0][1] == 0 and maps[0][3] == 6
+    check(p != 0 and len(maps) == 2 and maps[0][1] == 0 and maps[0][3] == 7
           and maps[1][0] == 0 and maps[1][1] == p and maps[1][2] == 8192
           and maps[1][3] == 0,
-          "%s: mmap PROT_NONE anon: MAP with RW, then MAP at it with NONE (%s)" % (tag, maps))
+          "%s: mmap PROT_NONE anon: MAP with RWX, then MAP at it with NONE (%s)" % (tag, maps))
     m.calls = []
     m.call("t_mmap_anon_prot", 6)        # PROT_READ | PROT_WRITE
+    check([c[4] for c in m.calls if c[0] == MMapOp] == [7],
+          tag + ": mmap read/write anon: execute access too (P198)")
     check([c[1] for c in m.calls if c[0] == MMapOp] == [0],
           tag + ": mmap RW anon: no PROTECT")
     fails_with(m, m.call("t_mprotect_bad"), EINVAL, tag + ": mprotect of an unaligned address")
