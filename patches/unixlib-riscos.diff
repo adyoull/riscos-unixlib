@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..b6ae06b 100644
+index e887b17..0b241a0 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -1,5 +1,6 @@
@@ -320,7 +320,7 @@ index e887b17..b6ae06b 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 24:5:19 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 24:6:19 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
@@ -849,7 +849,7 @@ index d27945a..6c04afa 100644
        if (link_count >= SYMLINK_MAX_LINKS)
  	{
 diff --git a/gcc4/recipe/files/gcc/libunixlib/configure.ac b/gcc4/recipe/files/gcc/libunixlib/configure.ac
-index 53fe31c..bb651a5 100644
+index 53fe31c..93dfe57 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/configure.ac
 +++ b/gcc4/recipe/files/gcc/libunixlib/configure.ac
 @@ -1,3 +1,4 @@
@@ -862,7 +862,7 @@ index 53fe31c..bb651a5 100644
  
  AC_PREREQ(2.64)
 -AC_INIT([RISC OS UnixLib C Runtime Library], 5.0, [http://gccsdk.riscos.info/], [libunixlib])
-+AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.22, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
++AC_INIT([RISC OS UnixLib C Runtime Library], 5.0.3.23, [https://github.com/adyoull/riscos-unixlib/issues], [libunixlib])
  AC_CONFIG_SRCDIR([assert/assert.c])
  AC_CONFIG_HEADER(config.h)
  
@@ -918,12 +918,12 @@ index cb84d4a..c897dd4 100644
  by Peter Naulls to license all past and present contributions to UnixLib
  (where possible) under the revised BSD license.  The license is included
 diff --git a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
-index 7775d56..04f7f80 100644
+index 7775d56..a5641c6 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 +++ b/gcc4/recipe/files/gcc/libunixlib/doc/UnixLib/Help
 @@ -1,4 +1,4 @@
 -                                UnixLib 5.0
-+                               UnixLib 5.0.3.22
++                               UnixLib 5.0.3.23
                                  ~~~~~~~~~~~
  
  This document provides a VERY short introduction to UnixLib, and only covers
@@ -10929,10 +10929,10 @@ index b83909d..ca40f3e 100644
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
 new file mode 100644
-index 0000000..6106cdf
+index 0000000..8e112c2
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/mwc.c
-@@ -0,0 +1,283 @@
+@@ -0,0 +1,284 @@
 +/* 2026 (P14): asking for threads on other cores (MWC).
 +   Copyright (c) 2026 UnixLib Developers.
 +   Copyright (c) 2026 Andrew Youll.
@@ -11099,7 +11099,8 @@ index 0000000..6106cdf
 +    return 0;
 +
 +  if (_swix (ARMEABISupport_MMapOp, _INR(0,6) | _OUT(0),
-+	     ARMEABISUPPORT_MMAPOP_MAP, 0, len, PROT_READ | PROT_WRITE,
++	     ARMEABISUPPORT_MMAPOP_MAP, 0, len,
++	     PROT_READ | PROT_WRITE | PROT_EXEC,	/* (P198) */
 +	     MAP_PRIVATE | MAP_ANON, -1, 0, &p) != NULL
 +      || p == NULL)
 +    return 0;
@@ -17592,7 +17593,7 @@ index 2109ed1..2488e92 100644
  @ The fp at the time when __h_cback_common is executed.  This value
  @ will be used during write_backtrace() to know when we can dump the CPSR
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/post.c b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
-index cb0fc62..33ec710 100644
+index cb0fc62..2ae570e 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/post.c
 @@ -1,6 +1,7 @@
@@ -17935,7 +17936,7 @@ index cb0fc62..33ec710 100644
  	fputc('\n', stderr);
  #else
        /* Retrieve PC counter.
-@@ -431,6 +659,56 @@ __write_backtrace_thread (const unsigned int *fp)
+@@ -431,6 +659,66 @@ __write_backtrace_thread (const unsigned int *fp)
  }
  
  
@@ -17949,15 +17950,25 @@ index cb0fc62..33ec710 100644
 +fault_where (int signo, const unsigned int *r)
 +{
 +  unsigned int addr;
++  const char *what = "Data address";
 +  if (exc_signo == signo)
 +    addr = exc_addr;
++  else if (signo == SIGSEGV && __ul_cback_saved != NULL
++	   && __ul_global.pthread_callevery_rma->callback_a1 == SIGSEGV)
++    {
++      /* 2026 (P199, GitHub issue 9): a prefetch abort (__h_sigsegv0): the
++	 address is the one jumped to, 4 before the saved pc.  The
++	 instruction after it was decoded as if it were a load.  */
++      addr = r[15] - 4;
++      what = "Code address";
++    }
 +  else if (!(r[16] & 0x20)
 +	   && __valid_address ((void *) r[15], (void *) (r[15] + 4)))
 +    addr = exc_data_address (r, *(const unsigned int *) r[15]);
 +  else
 +    return;
 +  char buf[200];
-+  fprintf (stderr, "Data address &%08X: ", addr);
++  fprintf (stderr, "%s &%08X: ", what, addr);
 +  if (__pmp_describe ((const void *) addr, buf, sizeof (buf)))
 +    {
 +      fprintf (stderr, "%s\n\n", buf);
@@ -17992,7 +18003,7 @@ index cb0fc62..33ec710 100644
  void
  __write_backtrace (int signo)
  {
-@@ -458,6 +736,33 @@ __write_backtrace (int signo)
+@@ -458,6 +746,33 @@ __write_backtrace (int signo)
  	  fprintf(stderr, abort_msg[0], abort_error_code);
        }
    }
@@ -18026,7 +18037,7 @@ index cb0fc62..33ec710 100644
  #endif
  
  #ifndef __SOFTFP__
-@@ -521,15 +826,37 @@ __write_backtrace (int signo)
+@@ -521,15 +836,37 @@ __write_backtrace (int signo)
      }
  }
  
@@ -18069,7 +18080,7 @@ index cb0fc62..33ec710 100644
  static void
  post_signal (struct unixlib_sigstate *ss, int signo)
  {
-@@ -656,8 +983,10 @@ post_signal:
+@@ -656,8 +993,10 @@ post_signal:
        act = term;
      }
  
@@ -18082,7 +18093,7 @@ index cb0fc62..33ec710 100644
        || (signo != SIGKILL && __u->stopped))
      {
        sigaddset (&ss->pending, signo);
-@@ -706,11 +1035,56 @@ death:
+@@ -706,11 +1045,56 @@ death:
  	    __os_swi (Wimp_CommandWindow, regs);
  	  }
  
@@ -18140,7 +18151,7 @@ index cb0fc62..33ec710 100644
  	if (act == term)
  	  write_termination (signo);
  	else if (act == core)
-@@ -723,12 +1097,13 @@ death:
+@@ -723,12 +1107,13 @@ death:
  	  }
  
  	/* Die, returning information about how we died.  */
@@ -18155,7 +18166,7 @@ index cb0fc62..33ec710 100644
        /* Call a handler for this signal.  */
        {
  #ifdef DEBUG
-@@ -744,29 +1119,80 @@ death:
+@@ -744,29 +1129,80 @@ death:
  	int flags = ss->actions[signo].sa_flags;
  	/* Re-instate the default signal handler.  We do this before executing
  	   the signal handler because a new handler might be setup whilst
@@ -18249,7 +18260,7 @@ index cb0fc62..33ec710 100644
  	  {
  	    /* We got a fault setting up the stack frame for the handler.
  	       Nothing to do but die.  */
-@@ -782,13 +1208,38 @@ death:
+@@ -782,13 +1218,38 @@ death:
  
  	/* If the signal handler changed the PC of the saved registers, then
  	   restore all registers and pass control to the new location. */
@@ -18294,7 +18305,7 @@ index cb0fc62..33ec710 100644
  	  }
  	break;
        }
-@@ -827,8 +1278,31 @@ post_pending:
+@@ -827,8 +1288,31 @@ post_pending:
  void
  __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
  {
@@ -18326,7 +18337,7 @@ index cb0fc62..33ec710 100644
  #ifdef DEBUG
    __os_nl ();
    if (signo == 0)
-@@ -876,6 +1350,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -876,6 +1360,31 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
        ss->currently_handling = 1;
        post_signal (ss, signo);
      }
@@ -18358,7 +18369,7 @@ index cb0fc62..33ec710 100644
    else
      {
        /* We could be looping on a segfault.  Something bad may have
-@@ -896,6 +1395,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
+@@ -896,6 +1405,10 @@ __unixlib_raise_signal (struct unixlib_sigstate *ss, int signo)
    debug_printf ("-- __ul_raise_signal: returning\n");
  #endif
  
@@ -18369,7 +18380,7 @@ index cb0fc62..33ec710 100644
    return;
  
  error:
-@@ -903,5 +1406,5 @@ error:
+@@ -903,5 +1416,5 @@ error:
    __os_print (err);
    __os_print ("  Exiting.");
    __os_nl ();
@@ -26812,7 +26823,7 @@ index cdee4d5..33732ad 100644
 +  exec_end (0);
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
-index 14d4f3e..c9cad31 100644
+index 14d4f3e..53111ad 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-armeabi.c
 @@ -1,34 +1,294 @@
@@ -27122,7 +27133,7 @@ index 14d4f3e..c9cad31 100644
  }
  
  /* Map addresses starting near ADDR and extending for LEN bytes.  from
-@@ -100,6 +362,35 @@ __munmap_all (void)
+@@ -100,6 +362,45 @@ __munmap_all (void)
     deallocates any previous mapping for the affected region.  */
  void *
  mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
@@ -27133,6 +27144,16 @@ index 14d4f3e..c9cad31 100644
 +    return (void *) __set_errno (EINVAL);
 +  FDOP_CALLER ();
 +  return __mmap_offset32 (addr, len, prot, flags, fd, (unsigned long) offset);
++}
++
++/* 2026 (P198, GitHub issue 9): writable mappings from ARMEABISupport are
++   executable too, as in UnixLib's own area (pmp_access, mman-pmp.c, which
++   says why).  On the Pi 4 tested, its MAP gave execute access with
++   PROT_WRITE and its PROTECT didn't.  */
++static inline int
++map_prot (int prot)
++{
++  return (prot & PROT_WRITE) ? prot | PROT_READ | PROT_EXEC : prot;
 +}
 +
 +/* 2026: give a mapping that was made writable to be filled the
@@ -27158,7 +27179,7 @@ index 14d4f3e..c9cad31 100644
  {
    struct ul_global *gbl = &__ul_global;
  
-@@ -111,37 +402,98 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -111,37 +412,99 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
    if (flags & MAP_COPY)
      return (void *) __set_errno (ENOSYS);
  
@@ -27197,11 +27218,12 @@ index 14d4f3e..c9cad31 100644
 +     PROT_WRITE can't be written from USR mode: JavaScriptCore's
 +     PROT_NONE guard pages aborted in the memset (Web Browser, Pi 4,
 +     native RISC OS 5.31).  */
++  prot = map_prot (prot);		/* (P198) */
 +  int fill = (flags & MAP_ANON) != 0;
 +  if (!fill && fd != -1)
 +    fill = !BADF (fd)
 +	   || __armeabi_fd_type (fd) == ARMEABISUPPORT_FD_TYPE_SHARED_FILE;
-+  int fill_prot = fill ? (prot | PROT_READ | PROT_WRITE) : prot;
++  int fill_prot = fill ? map_prot (prot | PROT_WRITE) : prot;
 +
    void *result;
    _kernel_oserror *err;
@@ -27264,7 +27286,7 @@ index 14d4f3e..c9cad31 100644
  
    while (count < mapped_size)
      {
-@@ -150,8 +502,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -150,8 +513,10 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
        if (size < 0)
  	{
  	  int save_errno = errno;
@@ -27276,7 +27298,7 @@ index 14d4f3e..c9cad31 100644
  	  return (void *) __set_errno (save_errno);
  	}
        else if (size == 0)
-@@ -159,7 +513,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -159,7 +524,7 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
  
        count += size;
      }
@@ -27285,7 +27307,7 @@ index 14d4f3e..c9cad31 100644
  
    /* Ref: http://linux.die.net/man/2/mmap
     * "For a file that is not a multiple of the page size, the remaining memory
-@@ -169,16 +523,24 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
+@@ -169,16 +534,24 @@ mmap (void * addr, size_t len, int prot, int flags, int fd, off_t offset)
    if (mapped_size - len > 0)
      memset (result + len, 0, mapped_size - len);
  
@@ -27313,7 +27335,7 @@ index 14d4f3e..c9cad31 100644
    _kernel_oserror *err;
    void *mmap_addr;
    size_t size;
-@@ -200,21 +562,34 @@ munmap (void * addr, size_t len)
+@@ -200,21 +573,34 @@ munmap (void * addr, size_t len)
      {
        /* The start of a previously allocated block was passed in, is it a file
         * mapping?  */
@@ -27353,7 +27375,7 @@ index 14d4f3e..c9cad31 100644
    err = _swix(ARMEABISupport_MMapOp, _INR(0,2), ARMEABISUPPORT_MMAPOP_UNMAP,
  						addr,
  						len);
-@@ -225,15 +600,22 @@ munmap (void * addr, size_t len)
+@@ -225,21 +611,28 @@ munmap (void * addr, size_t len)
  /* Change the memory protection of the region starting at ADDR and
     extending LEN bytes to PROT.  Returns 0 if successful, -1 for errors
     (and sets errno).  */
@@ -27379,7 +27401,14 @@ index 14d4f3e..c9cad31 100644
  
    _kernel_oserror *err;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,3), ARMEABISUPPORT_MMAPOP_PROTECT,
-@@ -250,7 +632,7 @@ mprotect (void * addr __attribute__ ((__unused__)),
+ 						addr,
+ 						len,
+-						prot);
++						map_prot (prot));
+ 
+   return err ? __ul_seterr (err, __errno_from_armeabisupport(err->errnum)) : 0;
+ }
+@@ -250,7 +643,7 @@ mprotect (void * addr __attribute__ ((__unused__)),
     file it maps.  Filesystem operations on a file being mapped are
     unpredictable before this is done.  */
  int
@@ -27388,7 +27417,7 @@ index 14d4f3e..c9cad31 100644
  {
    const struct ul_global *gbl = &__ul_global;
  
-@@ -262,9 +644,18 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -262,9 +655,18 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
    off_t offset;
    int prot, flags, fd;
  
@@ -27407,7 +27436,7 @@ index 14d4f3e..c9cad31 100644
    err = _swix(ARMEABISupport_MMapOp, _INR(0,1)|_OUTR(0,5),
  				     ARMEABISUPPORT_MMAPOP_GET_INFO,
  				     addr,
-@@ -282,9 +673,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -282,9 +684,7 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
    if (addr + len > mmap_addr + size)
      return __set_errno (ENOMEM);
  
@@ -27418,7 +27447,7 @@ index 14d4f3e..c9cad31 100644
      return __set_errno (EINVAL);
  
    /* If no length specified, flush the whole mapping.  */
-@@ -294,24 +683,49 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
+@@ -294,24 +694,49 @@ msync (void * addr, size_t len, int syncflags __attribute__ ((__unused__)))
        addr = mmap_addr;
      }
  
@@ -27473,7 +27502,7 @@ index 14d4f3e..c9cad31 100644
    int fd;
    _kernel_oserror *err;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,1)|_OUT(4),
-@@ -334,9 +748,36 @@ madvise (void * addr, size_t len, int advice)
+@@ -334,9 +759,36 @@ madvise (void * addr, size_t len, int advice)
     from ADDR.  The return value is the actual mapping address chosen or
     (void *) -1 for errors (in which case `errno' is set).  */
  
@@ -27512,7 +27541,7 @@ index 14d4f3e..c9cad31 100644
    _kernel_oserror *err;
    void *result;
    err = _swix(ARMEABISupport_MMapOp, _INR(0,4)|_OUT(0), ARMEABISUPPORT_MMAPOP_MREMAP,
-@@ -349,6 +790,49 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
+@@ -349,6 +801,49 @@ mremap (void * addr, size_t old_len, size_t new_len, int may_move)
    return err ? (void *)__ul_seterr (err, __errno_from_armeabisupport(err->errnum)) : result;
  }
  
@@ -27562,7 +27591,7 @@ index 14d4f3e..c9cad31 100644
  int shm_open(const char *name, int oflag, mode_t mode)
  {
    _kernel_oserror *err;
-@@ -359,7 +843,10 @@ int shm_open(const char *name, int oflag, mode_t mode)
+@@ -359,7 +854,10 @@ int shm_open(const char *name, int oflag, mode_t mode)
  						       mode,
  						       &fd);
  
@@ -27574,7 +27603,7 @@ index 14d4f3e..c9cad31 100644
  }
  
  int shm_unlink(const char *name)
-@@ -403,6 +890,9 @@ int __errno_from_armeabisupport (int errnum)
+@@ -403,6 +901,9 @@ int __errno_from_armeabisupport (int errnum)
    case ARMEABISUPPORT_ERROR_ENOMEM:
      error = ENOMEM;
      break;
@@ -27584,7 +27613,7 @@ index 14d4f3e..c9cad31 100644
    default:
      error = EOPSYS;
      break;
-@@ -410,3 +900,564 @@ int __errno_from_armeabisupport (int errnum)
+@@ -410,3 +911,564 @@ int __errno_from_armeabisupport (int errnum)
  
    return error;
  }
@@ -28151,10 +28180,10 @@ index 14d4f3e..c9cad31 100644
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
 new file mode 100644
-index 0000000..2670e5d
+index 0000000..fac108f
 --- /dev/null
 +++ b/gcc4/recipe/files/gcc/libunixlib/sys/mman-pmp.c
-@@ -0,0 +1,1531 @@
+@@ -0,0 +1,1560 @@
 +/* Anonymous memory mappings in UnixLib's own dynamic area.
 +   Copyright (c) 2026 UnixLib Developers.
 +   Copyright (c) 2026 Andrew Youll.
@@ -28178,7 +28207,8 @@ index 0000000..2670e5d
 +     the page is mapped out but stays claimed, so any access faults and
 +     mprotect back maps the same page, contents and all, in again.  A
 +     page never committed has no memory behind it.  Read-only takes the
-+     closest privilege that can't be written (it may be executable).
++     closest privilege that can't be written (it may be executable);
++     writable memory can be executed as well (P198: see pmp_access).
 +
 +   The PRM's rules (OS_DynamicArea 0, 21, 22, 23, 24; OS_Memory 18) are
 +   followed: the area is a PMP (flag bit 20; "requires specific pages",
@@ -28323,33 +28353,58 @@ index 0000000..2670e5d
 +
 +/* The access privilege for PROT_* bits (OS_Memory 18).  Privileged
 +   modes get the same access as user mode, so a SWI given a buffer in a
-+   mapping can use it as the program can, and no further.  */
++   mapping can use it as the program can, and no further.
++
++   2026 (P198, GitHub issue 9, from David Sharp): writable memory can be
++   executed too, as a program's slot and the dynamic areas its heap is in
++   can.  malloc takes blocks of 64 KB and over from here when its heap is
++   full (P54), so code a JIT put in a malloc block ran or not according to
++   how full the heap was.  Worse, a jump to a page that can be written but
++   not executed doesn't fault on RISC OS 5: it is tried again for ever and
++   the program hangs (tests/riscos/exectest.c, on a Pi 4; a read-only page
++   faults as it should).  So no such page is made where there is an access
++   with both.
++   POSIX lets an implementation allow more than PROT_* asks for, but not
++   writing (nor anything with PROT_NONE).  One access for all writable
++   pages also means that a cached page needs no SWI to become part of a
++   read/write/execute mapping, or of a malloc block.  Without PROT_WRITE
++   the access is as asked.  */
 +static int
 +pmp_access (int prot)
 +{
 +  prot &= PROT_READ | PROT_WRITE | PROT_EXEC;
 +  if (pmp_ap[prot] >= 0)
 +    return pmp_ap[prot];
-+  unsigned want = 0;
-+  if (prot & PROT_EXEC)
-+    want |= 1 | 8;
++  int asked = prot;
 +  if (prot & PROT_WRITE)
-+    want |= 2 | 16;
-+  if (prot & PROT_READ)
-+    want |= 4 | 32;
-+  /* Writable or executable implies readable on ARM.  */
-+  if (want & (3 | 24))
-+    want |= 4 | 32;
-+  int ap;
-+  /* Exactly that; else nothing that may be written that shouldn't be
-+     (other extra access allowed); else the user's access as asked.  */
-+  unsigned nowrite = (prot & PROT_WRITE) ? 0 : (2 | 16);
-+  if (_swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want, 0x3F, &ap)
-+      && _swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want, want | nowrite, &ap)
-+      && _swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want & 7, want & 7, &ap))
-+    return -1;
-+  pmp_ap[prot] = ap;
-+  return ap;
++    prot |= PROT_READ | PROT_EXEC;
++  for (;;)
++    {
++      unsigned want = 0;
++      if (prot & PROT_EXEC)
++	want |= 1 | 8;
++      if (prot & PROT_WRITE)
++	want |= 2 | 16;
++      if (prot & PROT_READ)
++	want |= 4 | 32;
++      /* Writable or executable implies readable on ARM.  */
++      if (want & (3 | 24))
++	want |= 4 | 32;
++      int ap;
++      /* Exactly that; else nothing that may be written that shouldn't be
++	 (other extra access allowed); else the user's access as asked.  */
++      unsigned nowrite = (prot & PROT_WRITE) ? 0 : (2 | 16);
++      if (!_swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want, 0x3F, &ap)
++	  || !_swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want,
++		     want | nowrite, &ap)
++	  || !_swix (OS_Memory, _INR (0, 2) | _OUT (0), 18, want & 7,
++		     want & 7, &ap))
++	return pmp_ap[asked] = ap;
++      /* (P198) No such access on this machine: as asked, then.  */
++      if (prot == asked)
++	return -1;
++      prot = asked;
++    }
 +}
 +
 +/* The area's handler.  A PMP needs one (PRM, OS_DynamicArea 0); nothing
@@ -28712,14 +28767,16 @@ index 0000000..2670e5d
 +    return 0;
 +  int ap_fill = pmp_access (prot | PROT_READ | PROT_WRITE);
 +  int ap = pmp_access (prot);
-+  /* (P112) The access cached (and kept) pages have: plain read/write,
-+     whatever the mapping that left them had (only read/write pages are
-+     cached, P54), and whatever ap_fill is.  */
++  /* (P112) The access cached (and kept) pages have: a read/write
++     mapping's, whatever the mapping that left them had (only read/write
++     pages are cached, P54), and whatever ap_fill is.  (P198) Since then
++     that is execute access too, the same as ap_fill.  */
 +  int ap_rw = pmp_access (PROT_READ | PROT_WRITE);
 +  if (ap_fill < 0 || ap < 0 || ap_rw < 0)
 +    {
 +      snprintf (__pmp_mmap_error, sizeof (__pmp_mmap_error),
-+		"no access privilege for prot %d", ap < 0 ? prot : prot | 3);
++		"no access privilege for prot %d", ap < 0 ? prot
++		: prot | PROT_READ | PROT_WRITE);
 +      return 0;
 +    }
 +
@@ -28790,8 +28847,8 @@ index 0000000..2670e5d
 +	    }
 +	  if (ok)
 +	    {
-+	      /* (P112) The pages taken ahead are cached, so plain
-+		 read/write, not the run's access (with PROT_EXEC, say).  */
++	      /* (P112) The pages taken ahead are cached, so a read/write
++		 mapping's access, whatever the run's is.  */
 +	      for (unsigned k = 0; k < run + extra; k++)
 +		{
 +		  list[k][0] = first + i + k;
@@ -28865,7 +28922,8 @@ index 0000000..2670e5d
 +	    memset (a->base + (size_t) (first + i) * PAGE, 0, run * PAGE);
 +	  /* (P112, from Strada, 11 Dec: a prefetch abort in JIT code)  The
 +	     test was ap == ap_fill, which holds for PROT_READ|PROT_WRITE|
-+	     PROT_EXEC too: cached pages kept read/write, not executable.
++	     PROT_EXEC too: cached pages kept read/write, not executable (as
++	     read/write pages were, before P198).
 +	     Rarely met before P110, which made cached pages common where
 +	     JSC maps its executable memory.  */
 +	  int ok = ap == ap_rw || pmp_list (a, 22, list, run);

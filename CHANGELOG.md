@@ -5,6 +5,22 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.23-rc1 (2027-01-01, pre-release, tag v5.0.3.23-rc1)
+
+5.0.3.22 with two changes. libtool `-version-info` 24:6:19 (no new functions; the shared library is still `libunixlib.so.5`).
+
+- **Code in a `malloc` block could hang the program** (P198; GitHub issue 9, reported by David Sharp). It affects programs that make code as they run, such as JITs and emulators, in 5.0.3.13 and later. A large block was executable only if it came from the heap; once the heap was full it came from UnixLib's mmap pages, which weren't.
+  - **All memory a program can write, from `malloc` or `mmap`, can now be executed,** as the heap always could.
+  - **The hang itself is RISC OS's:** it tries a jump to memory that can be written but not executed again for ever, without telling the program. UnixLib no longer makes such memory.
+  - **Programs still need to sync the caches** (`__clear_cache`) before running code they have written. Calling `mprotect` with `PROT_EXEC` still works, and is right for other systems.
+- **The report of a fatal jump names the address jumped to** (P199), not the one 4 bytes after it.
+- **New test:** `ExecMem`.
+
+**Tested (RISC OS 5.31):**
+- **On the Pi 4 (MWC 1.35):** all 34 checks of `ExecMem`; the same test built with 5.0.3.22 hangs at every block from the mmap pages. The mmap, heap, thread, fault and join tests and the regression sets RA and RB pass, but for one wake-up time in `Sem`, which was the test's own (it started its clock late; corrected, and 12 more runs pass).
+- **On the ARMX6 (MWC 1.34):** the parts of `ExecMem` that don't jump to memory that can't be executed, the mmap and heap tests, RA and RB. `Clock` failed one check once (448 of 100,000 readings early) and passed the next 4 runs, as 5.0.3.22 does; it was seen before this version too.
+- **Not run:** the jumps to memory that can't be executed on the ARMX6; RISC OS on Linux; any program, ioquake3 included.
+
 ## 5.0.3.22 (2026-12-30, tag v5.0.3.22)
 
 The same library code as 5.0.3.22-rc2. libtool `-version-info` 24:5:19 (no new functions; the shared library is still `libunixlib.so.5`). No public header has changed since 5.0.3.21.

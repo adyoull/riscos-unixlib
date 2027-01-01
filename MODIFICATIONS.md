@@ -4403,6 +4403,30 @@ The leak did **not** happen on these two machines: with 5.0.3.20 ARMEABISupport 
 
 **Verification (P194 to P197).** Multicore, in QEMU with RISC OS on Linux: 5.0.3.22-rc1 froze within 4 quits in 7 boots of 8, or broke at the first or second; with their patch 36 and 22 quits were clean. `ExitMWC` (`exitmwctest`, after their MWCL10) with this version, on the Pi 4 and the ARMX6: 60 quits each, all clean, and `exec` worked each time. On RISC OS on Linux in QEMU: 116 quits, all clean, where 5.0.3.22-rc1 froze at the third.
 
+### P198. Writable memory from `mmap` and `malloc` can be executed (`sys/mman-pmp.c`, `sys/mman-armeabi.c`, `pthread/mwc.c`) - commit `67066ed`
+**Problem.** GitHub issue 9 (David Sharp): ioquake3's ARM JIT puts its code in a `malloc` block. Once the heap is full, `malloc` takes a block of 64 KB or more from UnixLib's own mmap pages (P54). Those were read/write without execute access, where the heap itself (dynamic areas) and the program's slot can be executed. So the same code ran or not according to how full the heap was. Where it didn't run there was no SIGSEGV either: the program hung.
+
+**Cause of the hang** (found with `exectest`, Pi 4). A jump to a page that can be **written but not executed** never reaches the program's abort handler: RISC OS tries the instruction again for ever. The pc stays at the page, the handler is called 0 times, and the jump goes through once another core gives the page execute access. UnixLib isn't called, so it can't raise a signal. A jump to a read-only or a `PROT_NONE` page calls the handler at once, and gives SIGSEGV. P112's hang (11 December) was the same.
+
+**Change.** Memory asked for with `PROT_WRITE` gets execute access too, so such a page is never made:
+- in UnixLib's own area (`pmp_access`), for `malloc`, `mmap`, `mprotect` and thread stacks. If a machine had no access with both, it would be as asked, as before;
+- in mappings left to ARMEABISupport (`map_prot`). Its `MAP` gave execute access with `PROT_WRITE` already; its `PROTECT` didn't, so `mprotect` back to read/write hung the same way;
+- for a stack from ARMEABISupport (`mwc.c`).
+
+Memory without `PROT_WRITE` is as before. POSIX allows more access than asked for, except writing, and any with `PROT_NONE`.
+
+**Looked at and not done** (two reviewers):
+- *Only `malloc`'s blocks executable.* Every other read/write map could still hang, and the page cache would need two kinds of page, or a SWI for each block.
+- *No change, and advice to call `mprotect`.* Older programs rely on executable `malloc` memory, and a hang says nothing about why.
+- *Keeping pages of read/write/execute maps in the cache on `munmap`* (they go back to RISC OS, 2 SWIs a batch). Possible now; separate work.
+
+**Performance.** No more SWIs for anything, and one fewer for each batch of cached pages that becomes a read/write/execute map. `mapahead`'s counts are unchanged (60 and 4).
+
+**Verification.** `tests/riscos/exectest.c` (`ExecMem`), 34 checks: code in `malloc`, `calloc` and `realloc` blocks of 1 KB to 8 MB, from the heap and the mmap pages, new and reused; in maps and after `mprotect`; in static data and on the main, a thread's and a worker's stack; and jumps to pages that can't be executed. All pass on the Pi 4. On the ARMX6 the 29 that don't jump to memory that can't be executed pass; the others weren't run there. Built with 5.0.3.22, every block from the mmap pages hangs on the Pi 4.
+
+### P199. A fatal jump's report names the address jumped to (`signal/post.c`) - commit `67066ed`
+P130's line took the address 4 after the one jumped to and decoded what was there as if it were a load: it could name the wrong page, or any address. It now says "Code address", with the address itself.
+
 ### Copyright lines
 The files changed or added in this fork have "Copyright (c) 2026 Andrew Youll." after the copyright lines they had. Comments only: all 958 objects are identical without debug information.
 
