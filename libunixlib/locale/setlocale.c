@@ -265,7 +265,7 @@ __setlocale_l (locale_t locobj, int category, const char *locale)
 
       /* Set all name pointers to the argument name.  */
       for (category = 0; category < LC_ALL; ++category)
-	newnames[category] = (char *)(int) locale;
+	newnames[category] = (char *) locale;
 
       /* Encode the locale string, as we will be returning this
 	 later.  Remember, setlocale returns the locale settings
@@ -277,7 +277,7 @@ __setlocale_l (locale_t locobj, int category, const char *locale)
       if (strchr (locale, ';') != NULL)
 	{
 	  /* This is a composite name, split it up.  */
-	  char *np = (char *)(int) locale;
+	  char *np = (char *) locale;
 	  char *cp;
 	  int cnt;
 

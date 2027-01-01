@@ -104,7 +104,7 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
              not interested in. */
           char *dollar;
 
-          *call = found = (char *)regs[3];
+          *call = found = (char *) (__UINTPTR_TYPE__) (unsigned int) regs[3];
           if (!found) return NULL;
 
           namelen = strlen (found) + 1;
@@ -166,7 +166,7 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
 	  free (buf);
 	  buflen = buflen << 1;
 	}
-      while (* (int *) regs[0] == 0x1E4);
+      while (* (int *) (__UINTPTR_TYPE__) (unsigned int) regs[0] == 0x1E4);
       /* Buffer overflow error is (as per usual for Acorn) ill defined.
          It appears that on buffer overflow R[2] == R[2] entry (ie
          *X*OS_ReadVarVal has just written the last possible character that

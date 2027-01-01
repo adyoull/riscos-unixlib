@@ -94,7 +94,7 @@ uname (struct utsname *name)
     regs[3] = 0;
 
   /* Release level of the operating system.  */
-  extract_module_version (name->release, sizeof (name->release), (const void *) regs[3]);
+  extract_module_version (name->release, sizeof (name->release), (const void *) (__UINTPTR_TYPE__) (unsigned int) regs[3]);
 
   /* Version level within the release of the operating system.
      - First try to figure out the RISC OS "part number".
@@ -107,7 +107,7 @@ uname (struct utsname *name)
     {
       /* Is in the form : "##########-###" potentionally followed by
          a dash and a comment.  We're not interested in the latter.  */
-      strncpy (name->version, (const char *) regs[0], 12);
+      strncpy (name->version, (const char *) (__UINTPTR_TYPE__) (unsigned int) regs[0], 12);
       name->version[12] = '\0';
     }
   else
@@ -119,7 +119,7 @@ uname (struct utsname *name)
       if (__os_swi (OS_Module, regs) != NULL)
         regs[3] = 0;
 
-      extract_module_version (name->version, sizeof (name->version), (const void *) regs[3]);
+      extract_module_version (name->version, sizeof (name->version), (const void *) (__UINTPTR_TYPE__) (unsigned int) regs[3]);
     }
 
   return 0;

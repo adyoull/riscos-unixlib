@@ -65,9 +65,9 @@ tzset (void)
 	 regs[1] contains a pointer to the name of the daylight saving time.
 	 We copy these strings to be safe if their location should change. */
 #ifndef __TARGET_SCL__
-      strncpy (__tzname[0], (const char *) regs.r[0], 7);
+      strncpy (__tzname[0], (const char *) (__UINTPTR_TYPE__) (unsigned int) regs.r[0], 7);
       __tzname[0][7] = '\0';
-      strncpy (__tzname[1], (const char *) regs.r[1], 7);
+      strncpy (__tzname[1], (const char *) (__UINTPTR_TYPE__) (unsigned int) regs.r[1], 7);
       __tzname[1][7] = '\0';
 #endif
       nondstoffset = regs.r[2];

@@ -158,7 +158,7 @@ __sdirinit (void)
       *str = '\0';
 
       /* Save name and value.  */
-      str = strdup ((char *) regs[3] + sizeof ("UnixFS$"));
+      str = strdup ((char *) (__UINTPTR_TYPE__) (unsigned int) regs[3] + sizeof ("UnixFS$"));
       if (str == NULL)
 	break;
       __sdir[i].name = str;
