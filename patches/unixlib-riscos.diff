@@ -1,5 +1,5 @@
 diff --git a/gcc4/recipe/files/gcc/libunixlib/Makefile.am b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
-index e887b17..0b241a0 100644
+index e887b17..693d43f 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 +++ b/gcc4/recipe/files/gcc/libunixlib/Makefile.am
 @@ -1,5 +1,6 @@
@@ -320,7 +320,7 @@ index e887b17..0b241a0 100644
 +unixlib_asm_objs = $(patsubst %.s,%.lo,$(notdir $(filter %.s,$(libunixlib_la_SOURCES))))
 +$(unixlib_asm_objs) crt0.o gcrt0.o sul.o pthticker.o: $(unixlib_asm_deps)
 +
-+libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 24:6:19 -Wl,--version-script -Wl,$(top_srcdir)/vscript
++libunixlib_la_LDFLAGS = -Wc,-lgcc_s -Wc,-nostdlib -version-info 24:7:19 -Wl,--version-script -Wl,$(top_srcdir)/vscript
  
  libm_la_SOURCES = libm-support/libm.c
  
@@ -1474,7 +1474,7 @@ index 7ee2fad..85def61 100644
  
  /* Nonzero if stream is a valid stream.  */
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/asm_dec.s b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/asm_dec.s
-index 7f01c57..bc76be9 100644
+index 7f01c57..78d0fe7 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/asm_dec.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/asm_dec.s
 @@ -1,5 +1,6 @@
@@ -1503,7 +1503,7 @@ index 7f01c57..bc76be9 100644
  #endif
  
  	@ Entries in the __ul_memory table.  Must be kept in sync with
-@@ -389,6 +395,40 @@ PTHREAD_CALLEVERY_RMA_TICKER_STARTED:		.skip 4
+@@ -389,11 +395,59 @@ PTHREAD_CALLEVERY_RMA_TICKER_STARTED:		.skip 4
  PTHREAD_CALLEVERY_RMA_WORKSEMAPHORE:		.skip 4
  PTHREAD_CALLEVERY_RMA_CALLBACK_SEMAPHORE:	.skip 4
  PTHREAD_CALLEVERY_RMA_FILTER_NAME:		.skip 20
@@ -1544,6 +1544,25 @@ index 7f01c57..bc76be9 100644
  PTHREAD_CALLEVERY_STRUCT_SIZE:
  
  	.text
+ #endif
+ 
++	@ 2027 (P200, from Strada): before going back to USR mode where
++	@ other code of this program (another thread, a signal handler) or
++	@ of RISC OS has run since: whatever LDREX it left without a STREX
++	@ must not let the STREX of the code gone back to succeed, if the
++	@ word changed meanwhile.  ARMv8 clears it at every return from an
++	@ exception; ARMv7 doesn't.  CLREX came with ARMv6K: there is nothing
++	@ here in a build for anything older.
++	.macro	CLEAR_EXCLUSIVE
++#if (defined(__ARM_ARCH) && __ARM_ARCH >= 7) || defined(__ARM_ARCH_6K__) \
++    || defined(__ARM_ARCH_6Z__) || defined(__ARM_ARCH_6ZK__)
++	CLREX
++#endif
++	.endm
++
+ #define __CPUCAP_HAVE_SWP    0x1
+ #define __CPUCAP_HAVE_REX    0x2
+ #define __CPUCAP_HAVE_REXBHD 0x4
 diff --git a/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/at.h b/gcc4/recipe/files/gcc/libunixlib/incl-local/internal/at.h
 new file mode 100644
 index 0000000..106be44
@@ -7609,7 +7628,7 @@ index 9d432e6..f6c4a1d 100644
 +  return __set_errno (save_errno);
  }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s b/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
-index fada843..9205324 100644
+index fada843..fb2e838 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/_context.s
 @@ -1,6 +1,7 @@
@@ -8042,7 +8061,7 @@ index fada843..9205324 100644
  
  	LDR	a2, .L2		@=__ul_global
   PICEQ "LDR	a2, [v1, a2]"
-@@ -421,7 +329,43 @@ __pthread_callback:
+@@ -421,7 +329,44 @@ __pthread_callback:
  	LDR	r14, [r14]
  	LDR	r14, [r14, #__PTHREAD_CONTEXT_OFFSET]	@ __pthread_running_thread->saved_context
  
@@ -8079,6 +8098,7 @@ index fada843..9205324 100644
 +	STR	a1, [r14, #16*4]
 +68:
 +#endif
++	CLEAR_EXCLUSIVE		@ (P200) another thread's LDREX, perhaps
  	@ Restore thread's registers
 +	LDR	ip, [a2, #GBL_PVOPS]
 +	TEQ	ip, #0
@@ -8086,7 +8106,7 @@ index fada843..9205324 100644
  	LDR	a1, [r14, #16*4]	@ Get user PSR
  	MSR	SPSR_cxsf, a1		@ Put it into SPSR_SVC/IRQ (NOP on ARM2/3, shouldn't have any effect in 26bit mode)
  	LDMIA	r14, {r0-r14}^		@ Load USR mode regs
-@@ -430,6 +374,14 @@ __pthread_callback:
+@@ -430,6 +375,14 @@ __pthread_callback:
  
  	MOVS	pc, lr			@ Return (Valid for 26 and 32bit modes)
  
@@ -8101,7 +8121,7 @@ index fada843..9205324 100644
  
  	@ Called because we are fast exiting from the context switcher
  	@ because some other context switching operation is already going on,
-@@ -439,12 +391,36 @@ __pthread_callback:
+@@ -439,12 +392,37 @@ __pthread_callback:
  	@ On entry, a3 = __ul_global
  	@	    ip = ptr to fast access RMA block
  skip_contextswitch:
@@ -8132,13 +8152,14 @@ index fada843..9205324 100644
  
  	@ Exiting from the CallBack handler requires us to reload all registers from the
  	@ register save area which is at the beginning of the fast access RMA block
++	CLEAR_EXCLUSIVE		@ (P200)
 +	LDR	ip, [a3, #GBL_PVOPS]
 +	TEQ	ip, #0
 +	BNE	pv_return_to_usr
  	LDR	a1, [r14, #16*4]	@ Get user PSR
  	MSR	SPSR_cxsf, a1		@ Put it into SPSR_SVC/IRQ (NOP on ARM2/3, shouldn't have any effect in 26bit mode)
  	LDMIA	r14, {r0-r14}^		@ Load USR mode regs
-@@ -455,6 +431,11 @@ skip_contextswitch:
+@@ -455,6 +433,11 @@ skip_contextswitch:
  .L2:
  	WORD	__ul_global
  	WORD	__pthread_running_thread
@@ -8150,7 +8171,7 @@ index fada843..9205324 100644
  	DECLARE_FUNCTION __pthread_callback
  
  @ entry:
-@@ -506,11 +487,4 @@ __pthread_init_save_area:
+@@ -506,11 +489,4 @@ __pthread_init_save_area:
  	DECLARE_FUNCTION __pthread_init_save_area
  
  
@@ -8926,7 +8947,7 @@ index dc80526..077929c 100644
  
    cond->waiting = NULL;
 diff --git a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
-index 4343190..e8b0f23 100644
+index 4343190..9bc4be1 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 +++ b/gcc4/recipe/files/gcc/libunixlib/pthread/context.c
 @@ -1,8 +1,15 @@
@@ -9016,7 +9037,7 @@ index 4343190..e8b0f23 100644
  
    /* Free the node if it is detached.  If it is not detached, then we
       cannot do anything until another thread joins with it.  */
-@@ -74,8 +112,383 @@ __pthread_cleanup_idle (pthread_t node)
+@@ -74,8 +112,410 @@ __pthread_cleanup_idle (pthread_t node)
  #endif
  }
  
@@ -9072,7 +9093,32 @@ index 4343190..e8b0f23 100644
 +  __pthread_prof_ring.enabled = 0;
 +  FILE *f = fopen (prof_name, "w");
 +  if (f == NULL)
-+    return;
++    {
++      /* 2027 (P201, from Strada): another name, then (a file of this one is
++	 there and can't be written, perhaps from an earlier program with this
++	 pid).  If that fails too, say so, if stderr is still there (not after
++	 exit's stdio clean-up), and keep the profile for another call, unless
++	 this is the exit.  It was dropped with nothing said, and a second
++	 call did nothing.  */
++      const int err = errno;
++      const size_t len = strlen (prof_name);
++      strcpy (prof_name + len, "-2");
++      f = fopen (prof_name, "w");
++      if (f == NULL)
++	{
++	  prof_name[len] = '\0';
++	  if (stderr != NULL)
++	    fprintf (stderr, "UnixLib$Profile: can't write \"%s\": %s"
++		     " (errno %d)\n", prof_name, strerror (err), err);
++	  if (!__ul_exit_begun)
++	    {
++	      prof_table = t;
++	      __pthread_prof_ring.enabled = 1;
++	    }
++	  errno = err;
++	  return;
++	}
++    }
 +  fprintf (f, "ref %08x\ntotal %u dropped %u\n",
 +	   (unsigned) &__pthread_context_switch, prof_total, prof_dropped);
 +  for (int i = 0; i < PROF_SIZE; i++)
@@ -9106,9 +9152,9 @@ index 4343190..e8b0f23 100644
 +}
 +
 +static void
-+prof_add (unsigned pc, unsigned lr, const unsigned up[3], unsigned weight)
++prof_add (struct prof_entry *t, unsigned pc, unsigned lr,
++	  const unsigned up[3], unsigned weight)
 +{
-+  struct prof_entry *t = prof_table;
 +  unsigned h = (pc * 2654435761u) ^ (lr * 40503u) ^ (up[0] * 2246822519u)
 +	       ^ (up[1] * 3266489917u) ^ (up[2] * 668265263u);
 +  for (int probe = 0; probe < 32; probe++)
@@ -9131,8 +9177,10 @@ index 4343190..e8b0f23 100644
 +  prof_dropped += weight;
 +}
 +
++/* T: prof_table, read once by the caller (P201: a thread on another core may
++   set it to NULL meanwhile, to write the file).  */
 +static void
-+prof_sample (const struct __pthread_saved_context *context)
++prof_sample (struct prof_entry *t, const struct __pthread_saved_context *context)
 +{
 +  unsigned now, pc = (unsigned) context->r[15] & ~1u,
 +	   lr = (unsigned) context->r[14] & ~1u;
@@ -9148,7 +9196,7 @@ index 4343190..e8b0f23 100644
 +      outside = 256;
 +    }
 +  for (; prof_ring_tail != head; prof_ring_tail++)
-+    prof_add (__pthread_prof_ring.pc[prof_ring_tail & 255] & ~1u, 0, none, 1);
++    prof_add (t, __pthread_prof_ring.pc[prof_ring_tail & 255] & ~1u, 0, none, 1);
 +  unsigned weight = now - prof_last;
 +  prof_last = now;
 +  prof_total += outside;
@@ -9174,7 +9222,7 @@ index 4343190..e8b0f23 100644
 +	  up[found++] = v;
 +      }
 +  }
-+  prof_add (pc, lr, up, weight);
++  prof_add (t, pc, lr, up, weight);
 +}
 +
  /* Round robin scheduler.
@@ -9400,13 +9448,14 @@ index 4343190..e8b0f23 100644
  void
  __pthread_context_switch (void)
  {
-@@ -89,8 +502,97 @@ __pthread_context_switch (void)
+@@ -89,8 +529,98 @@ __pthread_context_switch (void)
    __pthread_running_thread->thread_errno = errno;
  #endif
  
 +  /* 2026 (P58): the profile, if one is being made.  */
-+  if (prof_table != NULL && __pthread_running_thread->saved_context != NULL)
-+    prof_sample (__pthread_running_thread->saved_context);
++  struct prof_entry *prof = prof_table;
++  if (prof != NULL && __pthread_running_thread->saved_context != NULL)
++    prof_sample (prof, __pthread_running_thread->saved_context);
 +
 +  /* 2026 (P126): UnixLib$CtxCheck, read once.  */
 +  if (ctx_check < 0)
@@ -9498,7 +9547,7 @@ index 4343190..e8b0f23 100644
    /* Loop around the list looking for a thread that is running.  */
    int iter = 0;
    do
-@@ -113,7 +615,9 @@ __pthread_context_switch (void)
+@@ -113,7 +643,9 @@ __pthread_context_switch (void)
        next = __pthread_running_thread->next;
  
        /* Free up any idle threads that are found */
@@ -9509,7 +9558,7 @@ index 4343190..e8b0f23 100644
          {
            if (__pthread_thread_list->state == STATE_IDLE)
              {
-@@ -130,16 +634,34 @@ __pthread_context_switch (void)
+@@ -130,16 +662,34 @@ __pthread_context_switch (void)
            next = __pthread_running_thread->next;
          }
  
@@ -9546,7 +9595,7 @@ index 4343190..e8b0f23 100644
                __pthread_running_thread->state = STATE_RUNNING;
  
                /* Remove this thread from the list of threads waiting on the
-@@ -157,6 +679,9 @@ __pthread_context_switch (void)
+@@ -157,6 +707,9 @@ __pthread_context_switch (void)
                    if (thread->nextwait)
                      thread->nextwait = thread->nextwait->nextwait;
                  }
@@ -9556,7 +9605,7 @@ index 4343190..e8b0f23 100644
              }
          }
  #ifdef PTHREAD_DEBUG_CONTEXT
-@@ -165,13 +690,30 @@ __pthread_context_switch (void)
+@@ -165,13 +718,30 @@ __pthread_context_switch (void)
  #endif
  
      }
@@ -9588,7 +9637,7 @@ index 4343190..e8b0f23 100644
    if (__pthread_running_thread->cancelpending
        && __pthread_running_thread->cancelstate == PTHREAD_CANCEL_ENABLE
        && __pthread_running_thread->canceltype == PTHREAD_CANCEL_ASYNCHRONOUS)
-@@ -180,6 +722,13 @@ __pthread_context_switch (void)
+@@ -180,6 +750,13 @@ __pthread_context_switch (void)
        __pthread_running_thread->saved_context->r[15] = (int)pthread_testcancel;
      }
  
@@ -16797,7 +16846,7 @@ index 0000000..042ef98
 +  return PRIO_ON (policy) ? 15 : RT_ON (policy) ? 99 : 0;
 +}
 diff --git a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
-index 2109ed1..2488e92 100644
+index 2109ed1..02a9a33 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 +++ b/gcc4/recipe/files/gcc/libunixlib/signal/_signal.s
 @@ -1,5 +1,6 @@
@@ -16928,9 +16977,12 @@ index 2109ed1..2488e92 100644
  	MOV	a2, v1
  	MOV	a1, #0
  	BL	__unixlib_raise_signal
-@@ -64,8 +159,16 @@ __raise:
+@@ -63,9 +158,19 @@ __raise:
+ 	SUB	a1, a1, #1
  	STR	a1, [a2, #GBL_EXECUTING_SIGNALHANDLER]
  
++	CLEAR_EXCLUSIVE		@ (P200) the signal handler's LDREX, perhaps
++
  	@ Restores all USR registers from the SP_SVC stack.
 -	LDMIA	sp, {a1, a2, a3, a4, v1, v2, v3, v4, v5, v6, sl, fp, ip, sp, lr}^
 -	MOV	a1, a1
@@ -16947,7 +16999,7 @@ index 2109ed1..2488e92 100644
  	ADD	sp, sp, #15*4
  	LDMIA	sp!, {pc}
  .L0:
-@@ -119,16 +222,15 @@ __h_sigill:
+@@ -119,16 +224,15 @@ __h_sigill:
  	LDMFD	sp!, {r7, r8}
  
  	STMIA	lr!, {a1-ip}		@ store non-banked registers
@@ -16967,7 +17019,7 @@ index 2109ed1..2488e92 100644
  
  	B	__h_cback_common
  .L2:
-@@ -196,16 +298,15 @@ __h_sigsegv0:
+@@ -196,16 +300,15 @@ __h_sigsegv0:
  	LDMFD	sp!, {r7, r8}
  
  	STMIA	lr!, {a1-ip}		@ store non-banked registers
@@ -16987,7 +17039,7 @@ index 2109ed1..2488e92 100644
  
  	B	__h_cback_common
  .L4:
-@@ -260,21 +361,21 @@ __h_sigsegv1:
+@@ -260,21 +363,21 @@ __h_sigsegv1:
  	MOV	lr, r8
  
  	MOV	r8, #SIGSEGV
@@ -17013,7 +17065,7 @@ index 2109ed1..2488e92 100644
  
  	B	__h_cback_common
  .L5:
-@@ -340,6 +441,10 @@ __h_error:
+@@ -340,6 +443,10 @@ __h_error:
  
  	@ Change to SVC26/SVC32 mode so we don't get any
  	@ callbacks while we are setting up the stack
@@ -17024,7 +17076,7 @@ index 2109ed1..2488e92 100644
  	SWI	XOS_EnterOS
  
  	LDR	a1, .L6	@=__ul_global
-@@ -348,8 +453,41 @@ __h_error:
+@@ -348,8 +455,41 @@ __h_error:
  	TEQ	a1, #0
  	BLNE	__pthread_disable_ints
  
@@ -17067,7 +17119,7 @@ index 2109ed1..2488e92 100644
  
  #ifdef __ARM_EABI__
  	STMFD	sp!, {v1, v3}
-@@ -411,6 +549,20 @@ __h_error:
+@@ -411,6 +551,20 @@ __h_error:
  unrecoverable_error:
  	@ Bit 31-was set, therefore it was a hardware error.
  
@@ -17088,7 +17140,7 @@ index 2109ed1..2488e92 100644
  #if !defined(__SOFTFP__)
  	@ Test the type of hardware error.  We currently aren't doing
  	@ much other than saying it was a Floating Point Exception
-@@ -516,6 +668,10 @@ non_fp_exception:
+@@ -516,6 +670,10 @@ non_fp_exception:
  #ifndef __SOFTFP__
  .L18:
  	WORD	__ul_fp_registers
@@ -17099,7 +17151,7 @@ index 2109ed1..2488e92 100644
  #endif
  	DECLARE_FUNCTION __h_error
  
-@@ -631,15 +787,17 @@ __h_sigsys:
+@@ -631,15 +789,17 @@ __h_sigsys:
  	MOV	lr, ip			@ lr = callback register block
  
  	STMIA	lr!, {a1-ip}		@ store non-banked registers
@@ -17118,7 +17170,7 @@ index 2109ed1..2488e92 100644
  	DECLARE_FUNCTION __h_sigsys
  
  @-----------------------------------------------------------------------
-@@ -684,6 +842,32 @@ __h_cback:
+@@ -684,6 +844,32 @@ __h_cback:
  
  	MOV	lr, ip
   PICEQ "LDR	r11, [ip, #PTHREAD_CALLEVERY_RMA_GOT_PTR]"
@@ -17151,7 +17203,7 @@ index 2109ed1..2488e92 100644
  	LDR	a3, .L9			@=__ul_memory
   PICEQ "LDR	a3, [r11, a3]"
  	LDR	a2, [a3, #MEM_ROBASE]
-@@ -692,14 +876,39 @@ __h_cback:
+@@ -692,14 +878,39 @@ __h_cback:
  
  	@ When using shared libraries, the PC can be higher than the
  	@ application limit.
@@ -17194,7 +17246,7 @@ index 2109ed1..2488e92 100644
  	LDR	a3, .L9+4		@ __ul_global
   PICEQ "LDR	a3, [r11, a3]"
  	LDR	a1, [a3, #GBL_PTH_SYSTEM_RUNNING]
-@@ -708,6 +917,68 @@ __h_cback:
+@@ -708,6 +919,69 @@ __h_cback:
  	B	__h_cback_common
  
  return_quickly:
@@ -17255,6 +17307,7 @@ index 2109ed1..2488e92 100644
 +	STR	a1, [ip, #16*4]
 +75:
 +#endif
++	CLEAR_EXCLUSIVE		@ (P200)
 +	LDR	a3, .L9+4		@=__ul_global
 + PICEQ "LDR	a3, [r11, a3]"
 +	LDR	a1, [a3, #GBL_PVOPS]
@@ -17263,7 +17316,7 @@ index 2109ed1..2488e92 100644
  	MOV	lr, ip
  	LDR	a1, [lr, #16*4]
  	MSR	SPSR_cxsf, a1
-@@ -715,15 +986,45 @@ return_quickly:
+@@ -715,15 +989,45 @@ return_quickly:
  	MOV	a1, a1
  	LDR	lr, [lr, #15*4]
  	MOVS	pc, lr
@@ -17309,7 +17362,7 @@ index 2109ed1..2488e92 100644
  
  	LDR	a3, .L9+4		@=__ul_global
   PICEQ "LDR	a3, [v6, a3]"
-@@ -735,7 +1036,8 @@ __h_cback_common:
+@@ -735,7 +1039,8 @@ __h_cback_common:
  	BL	__setup_signalhandler_stack
  
  	@ Back to USR mode now we have a stack, but with IRQs disabled.
@@ -17319,7 +17372,7 @@ index 2109ed1..2488e92 100644
  
  	@ The USR mode registers r0-r15 and CPSR are extracted from the
  	@ callback register block while IRQs are disabled. The registers
-@@ -747,6 +1049,14 @@ __h_cback_common:
+@@ -747,6 +1052,14 @@ __h_cback_common:
  	STMFD	sp!, {a2, a3, a4, v1, v2, v3, v4, v5}
  	LDR	a2, [a1, #8*4]		@ Copy CPSR
  	STMFD	sp!, {a2}
@@ -17334,7 +17387,7 @@ index 2109ed1..2488e92 100644
  
  	@ Check for an escape condition
  	LDR	a1, [ip, #PTHREAD_CALLEVERY_CALLBACK_FLAG]
-@@ -778,11 +1088,17 @@ __h_cback_common:
+@@ -778,11 +1091,17 @@ __h_cback_common:
  
  	MOV	a1, #0
  	LDR	a2, [ip, #PTHREAD_CALLEVERY_CALLBACK_A1]
@@ -17352,8 +17405,11 @@ index 2109ed1..2488e92 100644
  
  	LDR	a3, .L9+4	@=__ul_global
   PICEQ "LDR	a3, [v6, a3]"
-@@ -807,13 +1123,102 @@ __h_cback_common:
+@@ -805,15 +1124,106 @@ __h_cback_common:
+ 				@ is atomic with returning to USR mode,
+ 				@ otherwise USR sp could be overwitten by
  				@ another callback
++	CLEAR_EXCLUSIVE		@ (P200) the signal handler's LDREX, perhaps
  	MOV	lr, a1
  	LDR	a1, [lr], #4	@ Get user PSR
 +	LDR	ip, [a3, #GBL_PVOPS]	@ a3 = __ul_global still
@@ -17434,6 +17490,7 @@ index 2109ed1..2488e92 100644
 +	B	__pthread_callback
 +1:
 +#endif
++	CLEAR_EXCLUSIVE		@ (P200) the signal handler's LDREX, perhaps
 +	LDR	a1, [v1, #16*4]
 +	MOV	lr, v1
 +	LDR	ip, [a3, #GBL_PVOPS]
@@ -17455,7 +17512,7 @@ index 2109ed1..2488e92 100644
  
  	@ Setup a USR mode stack for the signal handler and pthread
  	@ context switcher. Should be called in USR, SVC or IRQ mode.
-@@ -840,6 +1245,9 @@ __setup_signalhandler_stack:
+@@ -840,6 +1250,9 @@ __setup_signalhandler_stack:
  	MOVNE	pc, lr
  
  	ADD	a1, a3, #GBL_SIGNALHANDLER_SP
@@ -17465,7 +17522,7 @@ index 2109ed1..2488e92 100644
  	TEQ	pc, pc
  	MOVNE	a2, pc
  	MRSEQ	a2, CPSR
-@@ -848,6 +1256,34 @@ __setup_signalhandler_stack:
+@@ -848,6 +1261,34 @@ __setup_signalhandler_stack:
  	LDMIANE	a1, {sp}^	@ Not USR mode, set USR sp
  	LDREQ	sp, [a1, #0]	@ USR mode
  	MOV	pc, lr
@@ -17500,7 +17557,7 @@ index 2109ed1..2488e92 100644
  .L11:
  	WORD	__ul_global
  	DECLARE_FUNCTION __setup_signalhandler_stack
-@@ -863,10 +1299,25 @@ __h_exit:
+@@ -863,10 +1304,25 @@ __h_exit:
  	@ can not be trusted as we come here when OS_Exit is called
  	@ and this can be from anywhere (including the <Alt><Break>
  	@ TaskManager implementation).
@@ -17530,7 +17587,7 @@ index 2109ed1..2488e92 100644
  	DECLARE_FUNCTION __h_exit
  
  @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-@@ -908,8 +1359,7 @@ __h_sigalrm:
+@@ -908,8 +1364,7 @@ __h_sigalrm:
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
  	@ Calculate delay in csecs between successive calls
@@ -17540,7 +17597,7 @@ index 2109ed1..2488e92 100644
  	ADD	a1, a1, #1
  	@ Function to call
  	ADR	a2, __h_sigalrm_init
-@@ -939,6 +1389,7 @@ __h_sigalrm_init:
+@@ -939,6 +1394,7 @@ __h_sigalrm_init:
  
  #if PIC
  	.data
@@ -17548,7 +17605,7 @@ index 2109ed1..2488e92 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -977,8 +1428,7 @@ __h_sigvtalrm:
+@@ -977,8 +1433,7 @@ __h_sigvtalrm:
  	TEQEQ	a2, #0
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
@@ -17558,7 +17615,7 @@ index 2109ed1..2488e92 100644
  	ADD	a1, a1, #1
  	ADR	a2, __h_sigvtalrm_init
  	MOV	a3, ip
-@@ -1006,6 +1456,7 @@ __h_sigvtalrm_init:
+@@ -1006,6 +1461,7 @@ __h_sigvtalrm_init:
  
  #if PIC
  	.data
@@ -17566,7 +17623,7 @@ index 2109ed1..2488e92 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -1045,8 +1496,7 @@ __h_sigprof:
+@@ -1045,8 +1501,7 @@ __h_sigprof:
  	TEQEQ	a2, #0
   PICEQ "LDMFDEQ	sp!, {a1, a2, a3, v4, pc}"
   PICNE "LDMFDEQ	sp!, {a1, a2, a3, pc}"
@@ -17576,7 +17633,7 @@ index 2109ed1..2488e92 100644
  	ADD	a1, a1, #1
  	ADR	a2, __h_sigprof_init
  	MOV	a3, ip
-@@ -1074,6 +1524,7 @@ __h_sigprof_init:
+@@ -1074,6 +1529,7 @@ __h_sigprof_init:
  
  #if PIC
  	.data
@@ -17584,7 +17641,7 @@ index 2109ed1..2488e92 100644
  #endif
  
  	@ Set to one to prevent multiple CallEverys being set up.
-@@ -1083,6 +1534,7 @@ __h_sigprof_sema:
+@@ -1083,6 +1539,7 @@ __h_sigprof_sema:
  	DECLARE_OBJECT __h_sigprof_sema
  
  	.data
@@ -21340,6 +21397,36 @@ index 7bb9f46..24900fb 100644
  				nassigned++;
  			}
  			nread += p - buf;
+diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/ul_fopen.c b/gcc4/recipe/files/gcc/libunixlib/stdio/ul_fopen.c
+index 53eeb05..fa9b512 100644
+--- a/gcc4/recipe/files/gcc/libunixlib/stdio/ul_fopen.c
++++ b/gcc4/recipe/files/gcc/libunixlib/stdio/ul_fopen.c
+@@ -1,5 +1,6 @@
+ /* UnixLib fopen(), fopen64() implementation.
+-   Copyright 2001-2013 UnixLib Developers.  */
++   Copyright 2001-2013 UnixLib Developers.
++   Copyright (c) 2027 Andrew Youll.  */
+ 
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -67,9 +68,15 @@ fopen (const char *filename, const char *mode)
+ 
+   /* When fd is not valid, we can just quit and leave the stream
+      invalidated.  This stream will be picked up and reused the next time
+-     __newstream is called.  */
++     __newstream is called.  2027 (P202): it is marked as in use by
++     __newstream, so it never was: each fopen that failed left one behind,
++     for every later fopen and fflush (NULL) to go past, and closing all
++     streams closed descriptor 0 for each.  */
+   if (fd < 0)
+-    return NULL;
++    {
++      __invalidate (stream);
++      return NULL;
++    }
+ 
+   return __stream_init (fd, stream);
+ }
 diff --git a/gcc4/recipe/files/gcc/libunixlib/stdio/vasprintf.c b/gcc4/recipe/files/gcc/libunixlib/stdio/vasprintf.c
 index 750c6fa..edc2a18 100644
 --- a/gcc4/recipe/files/gcc/libunixlib/stdio/vasprintf.c

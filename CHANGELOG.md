@@ -5,6 +5,20 @@ Versions are UnixLib version numbers, continuing from GCCSDK's UnixLib 5.0
 repo were numbered 0.1.x: 0.1.0, and 0.1.1-rc1, the pre-release of 5.0.1.
 How to release: docs/MAINTAINING.md.
 
+## 5.0.3.23-rc2 (2027-01-01, pre-release, tag v5.0.3.23-rc2)
+
+5.0.3.23-rc1 with three more changes. libtool `-version-info` 24:7:19 (no new functions; the shared library is still `libunixlib.so.5`).
+
+- **An atomic operation could lose another's change on ARMv7 processors** (P200; the ARMX6, not the Pi 3 or 4), if a signal handler, or in theory a thread switch, came in the middle of it. That could mean a wrong count, or a lock with two owners. Reported by Strada for the thread switch; the test shows it for a handler of a fault.
+- **An `fopen` that failed lost a little memory, and made every later `fopen` slower** (P202). In every version so far, and in GCCSDK's. It matters to programs that look for files in many places.
+- **`UnixLib$Profile` says so when it can't write its file,** and tries a second name (P201).
+- **New tests:** `ExMon` and `FOpenFail`.
+
+**Tested (RISC OS 5.31):**
+- **On the ARMX6 (MWC 1.34):** `ExMon`: with rc1, 1,000 of 1,000 changes lost with a fault's handler, now none. Nothing was lost across a thread switch or SIGALRM with either. `FOpenFail`: 861 KB lost by 9,000 failed `fopen`s with rc1, now nothing, and they take 2.5 s instead of 4.8. The thread and join tests, RA and RB pass.
+- **On the Pi 4 (MWC 1.35):** the three new tests of 5.0.3.23, the thread, fault and join tests, RA and RB pass, but for one line of `MWCModes`, once: a `pthread_join` returned just before the crash of the thread it waited for was raised. That can happen with every version, by reading; 25 more runs with rc1 and 25 with this one were right.
+- **Not run:** RISC OS on Linux; any program. Strada has been linked with rc1 and its own version of the `CLREX` change, and not run yet.
+
 ## 5.0.3.23-rc1 (2027-01-01, pre-release, tag v5.0.3.23-rc1)
 
 5.0.3.22 with two changes. libtool `-version-info` 24:6:19 (no new functions; the shared library is still `libunixlib.so.5`).

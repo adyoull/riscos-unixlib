@@ -4427,6 +4427,25 @@ Memory without `PROT_WRITE` is as before. POSIX allows more access than asked fo
 ### P199. A fatal jump's report names the address jumped to (`signal/post.c`) - commit `67066ed`
 P130's line took the address 4 after the one jumped to and decoded what was there as if it were a load: it could name the wrong page, or any address. It now says "Code address", with the address itself.
 
+### P200. Going back to interrupted code clears the exclusive monitor (`signal/_signal.s`, `pthread/_context.s`, `internal/asm_dec.s`) - commit `2a288bc`
+**Problem.** From Strada (1 January 2027), by reading `_context.s`. An atomic operation is an `LDREX`, a change and an `STREX`, which must fail if the word changed in between. A thread switch or a signal can come between the two. If the code that ran meanwhile changed the word, and ended with an `LDREX` and no `STREX` (every compare-and-swap that fails does), the processor's monitor was left set, and the first `STREX` succeeded: the other change was lost. ARMv8 processors (Pi 3, Pi 4) clear the monitor at every return from an exception; ARMv7 ones (the ARMX6) don't.
+
+**Change.** `CLREX` before every return to interrupted code: the thread switch (Strada's change), and also, which the report didn't have, the returns from a signal handler (`__h_cback_common`, `__signal_resume`, and `__raise`, which the interval timers use; the last found by a reviewer) and the quick ways out. One instruction each. It's in builds for ARMv6K and later, where `CLREX` exists; ours are ARMv7. On other cores MWC does the same itself. An interrupt that leads to no callback is RISC OS's own to deal with.
+
+**Verification.** `tests/riscos/exmontest.c` (`ExMon`). On the ARMX6, 5.0.3.23-rc1 lost the change in **1,000 of 1,000** rounds with a SIGSEGV handler; now 0. With a thread switch or SIGALRM nothing was lost with rc1 either: something on that way, in RISC OS or UnixLib, happened to clear the monitor. So no failure of the thread switch is shown; the `CLREX` there makes it certain. On the Pi 4 both versions pass.
+
+### P201. `UnixLib$Profile`: a file that can't be written (`pthread/context.c`) - commit `2a288bc`
+**Problem.** From Strada: one of three tasks never made its file, with errno 13. The profile was dropped at the first failed `fopen`, with nothing said, and a second call of `__pthread_prof_write` did nothing. Why that `fopen` failed isn't known: two live tasks can't have the same pid (it is the address of the task's own block), and EACCES there means that a file of that name exists without write permission.
+
+**Change.** If the file can't be opened, "<prefix><pid>-2" is tried. If that fails too, a line on stderr says why, and the profile is kept for another call. And the sampler reads the table's address once, as a thread on another core may be writing the file.
+
+### P202. An `fopen` that failed left its stream behind (`stdio/ul_fopen.c`) - commit `2a288bc`
+**Problem.** Found by a reviewer of P201; it is in GCCSDK's original. `__newstream` marks a stream as in use, and `fopen` returned without unmarking it when the file couldn't be opened, though its comment says the stream will be used again. So each failed `fopen` lost a stream (96 bytes), each later `fopen` and `fflush (NULL)` went past them all, and closing all the streams closed descriptor 0 once for each. Programs that look for a file in many places do this a lot.
+
+**Change.** The stream is given back.
+
+**Verification.** `tests/riscos/fopentest.c` (`FOpenFail`), 9,000 `fopen`s of a file that isn't there, in three lots, ARMX6: 1,100, 1,570 and 2,150 ms and 861 KB lost before; 840, 830 and 840 ms and nothing lost now.
+
 ### Copyright lines
 The files changed or added in this fork have "Copyright (c) 2026 Andrew Youll." after the copyright lines they had. Comments only: all 958 objects are identical without debug information.
 
