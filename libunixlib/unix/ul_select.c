@@ -84,7 +84,7 @@ __convert_fd_set (int nfds, const fd_set *iset, fd_set *oset, int *max_fd)
 	if (file_desc->devicehandle
 	    && file_desc->devicehandle->type == DEV_SOCKET)
 	  {
-	    int sock_fd = (int) (file_desc->devicehandle->handle);
+	    int sock_fd = file_desc->devicehandle->handle.os;
 
 	    FD_SET (sock_fd, oset);
 
@@ -112,7 +112,7 @@ __return_fd_set (int nfds, fd_set *iset, const fd_set *oset)
 	if (file_desc->devicehandle
 	    && file_desc->devicehandle->type == DEV_SOCKET)
 	  {
-	    int sock_fd = (int) (file_desc->devicehandle->handle);
+	    int sock_fd = file_desc->devicehandle->handle.os;
 
 	    if (!FD_ISSET (sock_fd, oset))
 	      FD_CLR (fd, iset);

@@ -5,6 +5,7 @@
 #define _BSD_SOURCE
 
 #include <signal.h>
+#include <internal/riscos-address.h>
 #include <string.h>
 #include <ctype.h>
 #include <errno.h>
@@ -153,8 +154,8 @@ __tty_console_gwinsz (struct winsize *win)
     }
   else
     {
-      regs[0] = (int) vars;
-      regs[1] = (int) values;
+      regs[0] = __RA (vars);
+      regs[1] = __RA (values);
       __os_swi (OS_ReadVduVariables, regs);
       win->ws_col = values[1] - values[0] + 1;
       win->ws_row = values[3] - values[2] + 1;
@@ -177,8 +178,8 @@ __tty_console_swinsz (struct winsize *win)
 
       PTHREAD_UNSAFE
 
-      regs[0] = (int) vars;
-      regs[1] = (int) values;
+      regs[0] = __RA (vars);
+      regs[1] = __RA (values);
       __os_swi (OS_ReadVduVariables, regs);
       __os_vdu (28);
       __os_vdu (values[0]);
@@ -330,7 +331,7 @@ __tty_423_sterm (struct termios *term)
   __os_swi (OS_SerialOp, regs);
 }
 
-void *
+__unixlib_handle_t
 __ttyopen (struct __unixlib_fd *file_desc, const char *file, int mode)
 {
   struct __sul_process *sulproc = __ul_global.sulproc;
@@ -346,10 +347,10 @@ __ttyopen (struct __unixlib_fd *file_desc, const char *file, int mode)
   else if (file[sizeof("/dev/")-1] == 't')
     type = sulproc->tty_type; /* /dev/tty */
   else
-    return (void *) -1;
+    return __handle_os (-1);
 
   if (type >= MAXTTY)
-    return (void *) -1;
+    return __handle_os (-1);
 
   sulproc->tty_type = type;
 
@@ -360,7 +361,7 @@ __ttyopen (struct __unixlib_fd *file_desc, const char *file, int mode)
 
       tty = sulproc->sul_malloc (sulproc->pid, sizeof(struct tty));
       if (tty == NULL)
-        return (void *) __set_errno (ENOMEM);
+        return __handle_os (__set_errno (ENOMEM));
 
       if (type == TTY_CON)
         sulproc->console = tty;
@@ -441,17 +442,17 @@ __ttyopen (struct __unixlib_fd *file_desc, const char *file, int mode)
   else
     __atomic_modify (&(tty->refcount), 1);
 
-  return tty;
+  return __handle_ptr (tty);
 }
 
 int
 __ttyclose (struct __unixlib_fd *file_desc)
 {
-  struct tty *tty = file_desc->devicehandle->handle;
+  struct tty *tty = file_desc->devicehandle->handle.ptr;
   struct __sul_process *sulproc = __ul_global.sulproc;
 
   if (__atomic_modify (&(tty->refcount), -1) == 0)
-    sulproc->sul_free(sulproc->pid, file_desc->devicehandle->handle);
+    sulproc->sul_free(sulproc->pid, file_desc->devicehandle->handle.ptr);
 
   return 0;
 }
@@ -459,7 +460,7 @@ __ttyclose (struct __unixlib_fd *file_desc)
 int
 __ttyread (struct __unixlib_fd *file_desc, void *buf, int nbyte)
 {
-  struct tty *tty = file_desc->devicehandle->handle;
+  struct tty *tty = file_desc->devicehandle->handle.ptr;
 
   return (tty->t->c_lflag & ICANON)
 	   ? __ttyicanon (file_desc, buf, nbyte, tty)
@@ -759,7 +760,7 @@ __ttyiraw (const struct __unixlib_fd *file_desc, void *buf, int nbyte,
 int
 __ttywrite (struct __unixlib_fd *file_desc, const void *buf, int nbyte)
 {
-  struct tty *tty = file_desc->devicehandle->handle;
+  struct tty *tty = file_desc->devicehandle->handle.ptr;
   int i = 0;
   const char *s = buf;
   const tcflag_t oflag = tty->t->c_oflag;
@@ -951,7 +952,7 @@ __ttynl (struct tty *tty, tcflag_t oflag)
 int
 __ttyioctl (struct __unixlib_fd *file_desc, unsigned long request, void *arg)
 {
-  struct tty *tty = file_desc->devicehandle->handle;
+  struct tty *tty = file_desc->devicehandle->handle.ptr;
 
   if (!arg)
     return __set_errno (EINVAL);
@@ -1212,7 +1213,7 @@ int
 __ttyselect (struct __unixlib_fd *file_desc, int fd,
 	     fd_set *fdread, fd_set *fdwrite, fd_set *fdexcept)
 {
-  struct tty *tty = file_desc->devicehandle->handle;
+  struct tty *tty = file_desc->devicehandle->handle.ptr;
 
   if (fdread)
     {

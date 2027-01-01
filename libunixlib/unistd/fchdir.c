@@ -27,7 +27,7 @@ fchdir (int fd)
       || (file_desc->dflag & FILE_ISDIR) == 0)
     return __set_errno (ENOTDIR);
 
-  const char *name = ((const DIR *)(file_desc->devicehandle->handle))->dd_name_can;
+  const char *name = ((const DIR *)(file_desc->devicehandle->handle.ptr))->dd_name_can;
 
   return chdir (name);
 }

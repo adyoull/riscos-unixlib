@@ -5,6 +5,7 @@
  */
 
 #include <errno.h>
+#include <internal/riscos-address.h>
 #include <iconv.h>
 #ifndef __TARGET_SCL__
 #  include <pthread.h>
@@ -123,18 +124,18 @@ iconv_open (const char *tocode, const char *fromcode)
     {
       err = SWI_OS_CLI ("RMEnsure Iconv 0.04 RMload System:Modules.Iconv");
       if (err)
-	return (iconv_t) __ul_seterr (err, EOPSYS);
+	return (__ul_seterr (err, EOPSYS), (iconv_t) -1);
 
       err = SWI_OS_CLI ("RMEnsure Iconv 0.04 Error 16_10F iconv support requires the Iconv module 0.04 or newer");
       if (err)
-	return (iconv_t) __ul_seterr (err, EOPSYS);
+	return (__ul_seterr (err, EOPSYS), (iconv_t) -1);
 
       iconv_mod_checked_ok = true;
     }
 
   iconv_t result;
   if ((err = SWI_Iconv_Open (tocode, fromcode, &result)) != NULL)
-    return (iconv_t) iconv_error (err);
+    return (iconv_error (err), (iconv_t) -1);
 
   return result;
 }

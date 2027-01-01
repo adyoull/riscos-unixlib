@@ -29,6 +29,6 @@ getpeername (int s, struct sockaddr *name, socklen_t *namelen)
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _getpeername ((int)getfd (s)->devicehandle->handle, name, namelen);
+  return _getpeername (getfd (s)->devicehandle->handle.os, name, namelen);
 #endif
 }

@@ -3,6 +3,7 @@
    Copyright (c) 2026 Andrew Youll.  */
 
 #include <errno.h>
+#include <internal/riscos-address.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -37,7 +38,7 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
   _kernel_oserror *err;
   int regs[10];
   int namelen = 0;
-  int origcall = call ? (int)*call : 0;
+  int origcall = call ? (int) __RA (*call) : 0;
   char *found = NULL;
 
   /* Check illegal argument combination.  */
@@ -59,8 +60,8 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
       char *try_buf = malloc (FIRST_TRY);
       if (try_buf == NULL)
 	return NULL;
-      regs[0] = (int) name;
-      regs[1] = (int) try_buf;
+      regs[0] = __RA (name);
+      regs[1] = __RA (try_buf);
       /* One less than the size so it can be terminated below.  */
       regs[2] = FIRST_TRY - 1;
       regs[3] = 0;
@@ -89,7 +90,7 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
   if (buf == NULL)
     {
       /* Find size of buffer required.  */
-      regs[0] = (int) name;
+      regs[0] = __RA (name);
       regs[1] = 0;
       regs[2] = -1;
       regs[3] = origcall;
@@ -104,7 +105,7 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
              not interested in. */
           char *dollar;
 
-          *call = found = (char *) (__UINTPTR_TYPE__) (unsigned int) regs[3];
+          *call = found = (char *) __RP (regs[3]);
           if (!found) return NULL;
 
           namelen = strlen (found) + 1;
@@ -142,8 +143,8 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
 	{
 	  if ((buf = malloc (buflen)) == NULL)
 	    return NULL;
-	  regs[0] = (int) name;
-	  regs[1] = (int) buf + namelen;
+	  regs[0] = __RA (name);
+	  regs[1] = __RA (buf + namelen);
 	  /* One less than buf size so can zero terminate below.  */
 	  regs[2] = buflen - 1 - namelen;
 	  regs[3] = origcall;
@@ -166,7 +167,7 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
 	  free (buf);
 	  buflen = buflen << 1;
 	}
-      while (* (int *) (__UINTPTR_TYPE__) (unsigned int) regs[0] == 0x1E4);
+      while (* (int *) __RP (regs[0]) == 0x1E4);
       /* Buffer overflow error is (as per usual for Acorn) ill defined.
          It appears that on buffer overflow R[2] == R[2] entry (ie
          *X*OS_ReadVarVal has just written the last possible character that
@@ -187,8 +188,8 @@ __getenv_from_os (const char *name, char *buf, size_t buflen, char **call)
     }
   else
     {
-      regs[0] = (int) name;
-      regs[1] = (int) buf;
+      regs[0] = __RA (name);
+      regs[1] = __RA (buf);
       /* One less than buf size so can zero terminate below.  */
       regs[2] = buflen - 1;
       regs[3] = 0;

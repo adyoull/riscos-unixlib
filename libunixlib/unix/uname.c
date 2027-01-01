@@ -4,6 +4,7 @@
  */
 
 #include <errno.h>
+#include <internal/riscos-address.h>
 #include <string.h>
 #include <sys/utsname.h>
 #include <sys/param.h>
@@ -89,7 +90,7 @@ uname (struct utsname *name)
      extracting the version from the help string for the UtilityModule.
      This has a module version number the same as the OS version.  */
   regs[0] = 18;
-  regs[1] = (int)"UtilityModule";
+  regs[1] = __RA ("UtilityModule");
   if (__os_swi (OS_Module, regs) != NULL)
     regs[3] = 0;
 
@@ -107,7 +108,7 @@ uname (struct utsname *name)
     {
       /* Is in the form : "##########-###" potentionally followed by
          a dash and a comment.  We're not interested in the latter.  */
-      strncpy (name->version, (const char *) (__UINTPTR_TYPE__) (unsigned int) regs[0], 12);
+      strncpy (name->version, (const char *) __RP (regs[0]), 12);
       name->version[12] = '\0';
     }
   else
@@ -115,7 +116,7 @@ uname (struct utsname *name)
       /* Get the module number of ROMPatches (if it exists).
          OS_Module will return this value in regs[1].  */
       regs[0] = 18;
-      regs[1] = (int)"ROMPatches";
+      regs[1] = __RA ("ROMPatches");
       if (__os_swi (OS_Module, regs) != NULL)
         regs[3] = 0;
 

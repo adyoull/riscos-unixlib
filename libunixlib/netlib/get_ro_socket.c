@@ -17,7 +17,7 @@ __get_ro_socket (int sockfd)
     return __set_errno (EBADF);
   return sockfd - __FD_SOCKET_OFFSET;
 #else
-  return (int)getfd (sockfd)->devicehandle->handle;
+  return getfd (sockfd)->devicehandle->handle.os;
 #endif
 }
 

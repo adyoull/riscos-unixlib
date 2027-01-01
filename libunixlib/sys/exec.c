@@ -3,6 +3,7 @@
    Copyright (c) 2026 Andrew Youll.  */
 
 #include <ctype.h>
+#include <internal/riscos-address.h>
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -136,8 +137,8 @@ exec_end (int unused)
     }
 
   sulproc->sul_exec (sulproc->pid, exec_cli,
-		     (void *) __ul_memory.stack_limit,
-		     (void *) __ul_memory.stack);
+		     __RP (__ul_memory.stack_limit),
+		     __RP (__ul_memory.stack));
 
   /* This is never reached.  */
   for (;;)
@@ -464,11 +465,11 @@ execve (const char *execname, char *const argv[], char *const envp[])
       int fh_in = (!BADF (0)
 		   && (getfd (0)->devicehandle->type == DEV_RISCOS
 		       || getfd (0)->devicehandle->type == DEV_PIPE)) ?
-		    (int) getfd (0)->devicehandle->handle : -1;
+		    getfd (0)->devicehandle->handle.os : -1;
       int fh_out = (!BADF (1)
 		    && (getfd (1)->devicehandle->type == DEV_RISCOS
 		        || getfd (1)->devicehandle->type == DEV_PIPE)) ?
-		     (int) getfd (1)->devicehandle->handle : -1;
+		     getfd (1)->devicehandle->handle.os : -1;
       free ((void *)gbl->ul_out_pathname);
       gbl->ul_out_pathname = (fh_out != -1) ? __canonicalise_handle (fh_out) : NULL;
       /* 2026 (P80): and which handle it was, for __fork_post.  */
@@ -485,7 +486,7 @@ execve (const char *execname, char *const argv[], char *const envp[])
           /* Read the current (read) file pointer and seek then to the end.
              When returning in vfork(), we'll reset the file pointer back to
              its read position again.  */
-          int handle = (int) getfd (1)->devicehandle->handle;
+          int handle = getfd (1)->devicehandle->handle.os;
 
 	  if ((err = SWI_OS_Args_GetFilePtr (handle,
 					     &gbl->rewindpipeoffset)) != NULL)

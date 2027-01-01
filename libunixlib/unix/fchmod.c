@@ -30,7 +30,7 @@ fchmod (int fd, mode_t mode)
 
   char name[_POSIX_NAME_MAX];
   const _kernel_oserror *err;
-  if ((err = SWI_OS_Args_Canonicalise ((int) file_desc->devicehandle->handle,
+  if ((err = SWI_OS_Args_Canonicalise (file_desc->devicehandle->handle.os,
 				       name, sizeof (name), NULL)) != NULL)
     return __ul_seterr (err, EBADF);
 

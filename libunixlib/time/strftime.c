@@ -18,6 +18,7 @@
  */
 
 #include <errno.h>
+#include <internal/riscos-address.h>
 #include <locale.h>
 #include <stdio.h>
 #include <swis.h>
@@ -354,10 +355,10 @@ territory_convert (const char *format, const char *timep,
   char buffer[64];
 
   regs[0] = __locale_global.locale_territory[LC_TIME];
-  regs[1] = (int)timep;
-  regs[2] = (int)buffer;
+  regs[1] = __RA (timep);
+  regs[2] = __RA (buffer);
   regs[3] = sizeof (buffer) - 1;
-  regs[4] = (int)format;
+  regs[4] = __RA (format);
   __os_swi (Territory_ConvertDateAndTime, regs);
   return add (buffer, pt, ptlim);
 }
@@ -369,8 +370,8 @@ territory_standard (int swinum, const char *timep, char *pt, const char *ptlim)
   char buffer[64];
 
   regs[0] = __locale_global.locale_territory[LC_TIME];
-  regs[1] = (int)timep;
-  regs[2] = (int)buffer;
+  regs[1] = __RA (timep);
+  regs[2] = __RA (buffer);
   regs[3] = sizeof (buffer) - 1;
   __os_swi (swinum, regs);
   return add (buffer, pt, ptlim);

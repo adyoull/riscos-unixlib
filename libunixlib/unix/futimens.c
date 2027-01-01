@@ -31,9 +31,9 @@ futimens (int fd, const struct timespec times[2])
     return __set_errno (ENOSYS);
   char *name;
   if (file_desc->dflag & FILE_ISDIR)
-    name = strdup (((const DIR *) file_desc->devicehandle->handle)->dd_name_can);
+    name = strdup (((const DIR *) file_desc->devicehandle->handle.ptr)->dd_name_can);
   else
-    name = __canonicalise_handle ((int) file_desc->devicehandle->handle);
+    name = __canonicalise_handle (file_desc->devicehandle->handle.os);
   if (name == NULL)
     return -1;
   int r = __ul_utimens (name, times);

@@ -46,7 +46,7 @@ pthread_exit (void *status)
 
   /* If we aren't running the thread system then just exit */
   if (! gbl->pthread_system_running)
-    exit ((int)status);
+    exit ((int) (__INTPTR_TYPE__) status);
 
 #if defined(__ARM_EABI__) && !defined(__TARGET_SCL__)
   /* 2026 (P17): a thread on another core ends there (MWC_ThreadExit).  */
@@ -159,5 +159,5 @@ pthread_exit (void *status)
   debug_printf ("-- pthread_exit: Last thread exited, calling exit()\n");
 #endif
 
-  exit ((int)status);
+  exit ((int) (__INTPTR_TYPE__) status);
 }

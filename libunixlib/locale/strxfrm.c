@@ -3,6 +3,7 @@
  */
 
 #include <locale.h>
+#include <internal/riscos-address.h>
 #include <string.h>
 #include <swis.h>
 
@@ -20,8 +21,8 @@ strxfrm_l (char *to, const char *from, size_t size, locale_t l)
   int regs[10];
 
   regs[0] = l->locale_territory[LC_COLLATE];
-  regs[1] = (int)to;
-  regs[2] = (int)from;
+  regs[1] = __RA (to);
+  regs[2] = __RA (from);
   regs[3] = size;
 
   __os_swi (Territory_TransformString, regs);

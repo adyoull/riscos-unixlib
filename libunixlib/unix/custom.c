@@ -23,13 +23,13 @@
 #include <internal/swiparams.h>
 
 
-void *
+__unixlib_handle_t
 __customopen (struct __unixlib_fd *file_desc, const char *file, int mode)
 {
   struct dev *cdev = malloc (sizeof(struct dev));
 
   if (!cdev)
-    return NULL;
+    return __handle_ptr (NULL);
 
   cdev->open   = __nullopen;
   cdev->close  = __nullclose;
@@ -41,21 +41,21 @@ __customopen (struct __unixlib_fd *file_desc, const char *file, int mode)
   cdev->stat   = __nullstat;
   cdev->fstat  = __nullfstat;
 
-  return cdev;
+  return __handle_ptr (cdev);
 }
 
 
 int
 __customclose (struct __unixlib_fd *file_desc)
 {
-  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle;
+  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle.ptr;
 
   int ret = cdev->close (file_desc);
   if (ret)
     return ret;
 
-  free (file_desc->devicehandle->handle);
-  file_desc->devicehandle->handle = NULL;
+  free (file_desc->devicehandle->handle.ptr);
+  file_desc->devicehandle->handle.ptr = NULL;
 
   return 0;
 }
@@ -64,7 +64,7 @@ __customclose (struct __unixlib_fd *file_desc)
 int
 __customread (struct __unixlib_fd *file_desc, void *data, int nbyte)
 {
-  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle;
+  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle.ptr;
 
   return cdev->read (file_desc, data, nbyte);
 }
@@ -73,7 +73,7 @@ __customread (struct __unixlib_fd *file_desc, void *data, int nbyte)
 int
 __customwrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
 {
-  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle;
+  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle.ptr;
 
   return cdev->write (file_desc, data, nbyte);
 }
@@ -82,7 +82,7 @@ __customwrite (struct __unixlib_fd *file_desc, const void *data, int nbyte)
 __off_t
 __customlseek (struct __unixlib_fd *file_desc, __off_t lpos, int whence)
 {
-  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle;
+  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle.ptr;
 
   return cdev->lseek (file_desc, lpos, whence);
 }
@@ -91,7 +91,7 @@ __customlseek (struct __unixlib_fd *file_desc, __off_t lpos, int whence)
 int
  __customioctl (struct __unixlib_fd *file_desc, unsigned long request, void *arg)
 {
-  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle;
+  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle.ptr;
 
   return cdev->ioctl (file_desc, request, arg);
 }
@@ -101,7 +101,7 @@ int
 __customselect (struct __unixlib_fd *file_desc, int fd,
                 __fd_set *cread, __fd_set *cwrite, __fd_set *except)
 {
-  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle;
+  const struct dev *cdev = (const struct dev *)file_desc->devicehandle->handle.ptr;
 
   return cdev->select (file_desc, fd, cread, cwrite, except);
 }
@@ -114,7 +114,7 @@ __set_customselect (int fd, int (*cselect) (void *, int, __fd_set *,
   if (BADF (fd))
     return __set_errno (EBADF);
 
-  struct dev *cdev = (struct dev *)getfd (fd)->devicehandle->handle;
+  struct dev *cdev = (struct dev *)getfd (fd)->devicehandle->handle.ptr;
   cdev->select = (int (*)(struct __unixlib_fd *, int, fd_set *, fd_set *,
 		   fd_set *)) cselect;
   return 0;

@@ -50,7 +50,7 @@ __open_fh (int fd, int fh, int oflag, int mode)
   file_desc->devicehandle->refcount = 1;
   free (rofs);
 
-  file_desc->devicehandle->handle = (void *) fh;
+  file_desc->devicehandle->handle.os = fh;
 
   return fd;
 }
@@ -80,7 +80,7 @@ __open_fn (int fd, const char *file, int oflag, int mode)
   /* Perform the device specific open operation.  */
   file_desc->devicehandle->handle = dev_funcall (file_desc->devicehandle->type,
 						 open, (file_desc, file, mode));
-  if (file_desc->devicehandle->handle == (void *) -1)
+  if (file_desc->devicehandle->handle.os == -1)
     {
       sulproc->sul_free (sulproc->pid, file_desc->devicehandle);
       file_desc->devicehandle = NULL;

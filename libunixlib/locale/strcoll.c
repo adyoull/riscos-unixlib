@@ -3,6 +3,7 @@
  */
 
 #include <locale.h>
+#include <internal/riscos-address.h>
 #include <string.h>
 #include <swis.h>
 
@@ -20,8 +21,8 @@ strcoll_l (const char *s1, const char *s2, locale_t l)
   int regs[10];
 
   regs[0] = l->locale_territory[LC_COLLATE];
-  regs[1] = (int)s1;
-  regs[2] = (int)s2;
+  regs[1] = __RA (s1);
+  regs[2] = __RA (s2);
   regs[3] = 0;
 
   __os_swi (Territory_Collate, regs);

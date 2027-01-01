@@ -390,8 +390,8 @@ __fork_post (pid_t pid, int isfork)
 		      if (fd->devicehandle
 			  && (fd->devicehandle->type == DEV_RISCOS
 			      || fd->devicehandle->type == DEV_PIPE)
-			  && (int) fd->devicehandle->handle == closed)
-			fd->devicehandle->handle = (void *) prev_fh_out;
+			  && fd->devicehandle->handle.os == closed)
+			fd->devicehandle->handle.os = prev_fh_out;
 		    }
 		  __fs_past_end_forget (prev_fh_out);
 		  __off_t extent;

@@ -32,7 +32,7 @@ fdopendir (int fd)
       return NULL;
     }
   /* The directory's RISC OS name, as open () kept it.  */
-  const DIR *d = (const DIR *) file_desc->devicehandle->handle;
+  const DIR *d = (const DIR *) file_desc->devicehandle->handle.ptr;
   DIR *stream = opendir (d->dd_name_can);
   if (stream != NULL)
     stream->fd = fd;

@@ -100,13 +100,13 @@ fcntl (int fd, int cmd, ...)
 	     if ((file_desc->fflag ^ newfflag) & O_NONBLOCK)
 	       {
 		 int arg = (newfflag & O_NONBLOCK) ? 1 : 0;
-		 _sioctl((int)file_desc->devicehandle->handle, FIONBIO, &arg);
+		 _sioctl(file_desc->devicehandle->handle.os, FIONBIO, &arg);
 	       }
 
 	     if ((file_desc->fflag ^ newfflag) & O_ASYNC)
 	       {
 		 int arg = (newfflag & O_ASYNC) ? 1 : 0;
-		 _sioctl((int)file_desc->devicehandle->handle, FIOASYNC, &arg);
+		 _sioctl(file_desc->devicehandle->handle.os, FIOASYNC, &arg);
 	       }
 	  }
 

@@ -3,6 +3,7 @@
  */
 
 #include <ctype.h>
+#include <internal/riscos-address.h>
 #include <swis.h>
 #include <locale.h>
 
@@ -50,7 +51,7 @@ __build_ctype_tables (locale_t locobj, int territory)
       regs[0] = territory;
       regs[1] = code;
       __os_swi (Territory_CharacterPropertyTable, regs);
-      const unsigned int *table = (const unsigned int *) (__UINTPTR_TYPE__) (unsigned int) regs[0];
+      const unsigned int *table = (const unsigned int *) __RP (regs[0]);
       int y = (territory == -1) ? 4 : 8; /* See C/POSIX comment below.  */
       int pos = 0;
       for (int x = 0; x < y; x++)
@@ -69,10 +70,10 @@ __build_ctype_tables (locale_t locobj, int territory)
   /* Create the lower-case and upper-case tables.  */
   regs[0] = territory;
   __os_swi (Territory_LowerCaseTable, regs);
-  const char *p = (const char *) (__UINTPTR_TYPE__) (unsigned int) regs[0];
+  const char *p = (const char *) __RP (regs[0]);
   regs[0] = territory;
   __os_swi (Territory_UpperCaseTable, regs);
-  const char *q = (const char *) (__UINTPTR_TYPE__) (unsigned int) regs[0];
+  const char *q = (const char *) __RP (regs[0]);
   /* In the C/POSIX locale, top-bit set characters aren't supported.
      The isgraph(), isalpha() etc. functions will return false.
      toupper() and tolower() will return the character unchanged.  */

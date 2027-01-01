@@ -30,6 +30,6 @@ recvfrom (int s, void *msg, size_t len, int flags,
   if (__socket_valid (s) == -1)
     return -1;
 
-  return _recvfrom ((int)getfd (s)->devicehandle->handle, msg, len, flags, from, fromlen);
+  return _recvfrom (getfd (s)->devicehandle->handle.os, msg, len, flags, from, fromlen);
 #endif
 }

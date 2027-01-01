@@ -96,9 +96,9 @@ fstatvfs64 (int fd, struct statvfs64 *buf)
     return __set_errno (ENOSYS);
   char *name;
   if (file_desc->dflag & FILE_ISDIR)
-    name = strdup (((DIR *) file_desc->devicehandle->handle)->dd_name_can);
+    name = strdup (((DIR *) file_desc->devicehandle->handle.ptr)->dd_name_can);
   else
-    name = __canonicalise_handle ((int) file_desc->devicehandle->handle);
+    name = __canonicalise_handle (file_desc->devicehandle->handle.os);
   if (name == NULL)
     return __set_errno (EBADF);
   int r = from_riscos_name (name, buf);

@@ -25,6 +25,7 @@
  ***************************************************************************/
 
 #include <stddef.h>
+#include <internal/riscos-address.h>
 #include <swis.h>
 
 #include <internal/os.h>
@@ -74,8 +75,8 @@ __stackalloc_incr_wimpslot (unsigned int incr)
 #endif
 
   struct __sul_process *sulproc = gbl->sulproc;
-  new_wimpslot = (unsigned int) sulproc->sul_wimpslot (sulproc->pid,
-						       (void *) new_wimpslot);
+  new_wimpslot = __RA (sulproc->sul_wimpslot (sulproc->pid,
+						       __RP (new_wimpslot)));
   if (new_wimpslot == 0)
     {
 #ifdef DEBUG

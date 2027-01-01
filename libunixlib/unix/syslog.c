@@ -32,6 +32,7 @@
  */
 
 #include <sys/types.h>
+#include <internal/riscos-address.h>
 #include <sys/socket.h>
 #include <sys/syslog.h>
 #include <swis.h>
@@ -160,8 +161,8 @@ vsyslog (int pri, const char *fmt, va_list ap)
      The mapping between Unix and RISC OS SysLog priorities is a bit
      arbitrary.  */
   static const int unx2ro[8] = { 20, 30, 40, 60, 80, 100, 150, 200 };
-  regs[0] = (int) LogTag;
-  regs[1] = (int) msg;
+  regs[0] = __RA (LogTag);
+  regs[1] = __RA (msg);
   regs[2] = unx2ro[LOG_PRI (pri)];
   __os_swi (SysLog_LogMessage, regs);
 

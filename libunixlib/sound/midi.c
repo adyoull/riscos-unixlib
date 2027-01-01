@@ -97,7 +97,7 @@ hw_panic (void)
     }
 }
 
-void *
+__unixlib_handle_t
 __midiopen (struct __unixlib_fd *fd, const char *file, int mode)
 {
   const char *want = getenv ("UnixLib$MIDI");
@@ -109,13 +109,13 @@ __midiopen (struct __unixlib_fd *fd, const char *file, int mode)
   (void) fd;
   (void) file;
   if ((mode & O_ACCMODE) == O_RDONLY)
-    return (void *) __set_errno (ENODEV);	/* no MIDI in */
+    return __handle_os (__set_errno (ENODEV));	/* no MIDI in */
 
   /* One connection per program, shared by its descriptors.  */
   if (midi_kind != MIDI_NONE)
     {
       midi_opens++;
-      return (void *) 1;
+      return __handle_os (1);
     }
 
   if (!only_hw && find_synth ())
@@ -127,19 +127,19 @@ __midiopen (struct __unixlib_fd *fd, const char *file, int mode)
 	  midi_kind = MIDI_SYNTH;
 	  midi_opens = 1;
 	  midi_owner_pid = getpid ();
-	  return (void *) 1;
+	  return __handle_os (1);
 	}
       if (only_synth)
-	return (void *) __ul_seterr (err, EOPSYS);
+	return __handle_os (__ul_seterr (err, EOPSYS));
     }
   if (!only_synth && find_hw ())
     {
       midi_kind = MIDI_HW;
       midi_opens = 1;
       midi_owner_pid = getpid ();
-      return (void *) 1;
+      return __handle_os (1);
     }
-  return (void *) __set_errno (ENODEV);
+  return __handle_os (__set_errno (ENODEV));
 }
 
 static void

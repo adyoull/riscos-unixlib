@@ -24,12 +24,38 @@ __BEGIN_DECLS
 /* Beware of backwards compatibility when altering these structures.
    They are referenced by SUL and other processes */
 
+/* What a device keeps for an open file: a RISC OS file handle or a socket
+   handle (a number), or a pointer to something of its own (a directory
+   stream, a terminal...).  */
+typedef union __unixlib_handle
+{
+  int os;
+  void *ptr;
+} __unixlib_handle_t;
+
+static __inline__ __unixlib_handle_t
+__handle_os (int __os)
+{
+  __unixlib_handle_t __h = { 0 };
+  __h.ptr = 0;
+  __h.os = __os;
+  return __h;
+}
+
+static __inline__ __unixlib_handle_t
+__handle_ptr (void *__ptr)
+{
+  __unixlib_handle_t __h = { 0 };
+  __h.ptr = __ptr;
+  return __h;
+}
+
 /* Multiple __unixlib_fd structures may point to one of these */
 struct __unixlib_fd_handle
 {
   unsigned int refcount;
   unsigned int type; /* Device type (tty, socket etc. ), see DEV_* */
-  void *handle; /* device specific field (i.e. socket, file handle) */
+  __unixlib_handle_t handle; /* device specific field */
 };
 
 /* File descriptor structure definition. */

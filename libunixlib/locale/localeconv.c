@@ -4,6 +4,7 @@
  */
 
 #include <locale.h>
+#include <internal/riscos-address.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,7 +33,7 @@ read_byte_list (int reason_code, char **grouping, int territory)
   char temp[128], *temp1;
   int regs[10];
 
-  byte_list = (char *) (__UINTPTR_TYPE__) (unsigned int) read_symbol (reason_code, territory);
+  byte_list = (char *) __RP (read_symbol (reason_code, territory));
   /* Build a grouping string.  */
   temp[0] = '\0';
   temp1 = temp;
@@ -46,7 +47,7 @@ read_byte_list (int reason_code, char **grouping, int territory)
 
       regs[0] = *byte_list++;
       *temp1++ = ';';
-      regs[1] = (int)temp1;
+      regs[1] = __RA (temp1);
       regs[2] = (int)(&temp[sizeof (temp) - 4] - temp1);
       __os_swi (OS_BinaryToDecimal, regs);
       temp1 += regs[2];
@@ -123,9 +124,9 @@ __localeconv_l (locale_t locobj)
   else
     {
       free (locobj->lc.decimal_point);
-      locobj->lc.decimal_point = strdup ((char *) (__UINTPTR_TYPE__) (unsigned int) read_symbol (0, numeric));
+      locobj->lc.decimal_point = strdup ((char *) __RP (read_symbol (0, numeric)));
       free (locobj->lc.thousands_sep);
-      locobj->lc.thousands_sep = strdup ((char *) (__UINTPTR_TYPE__) (unsigned int) read_symbol (1, numeric));
+      locobj->lc.thousands_sep = strdup ((char *) __RP (read_symbol (1, numeric)));
       read_byte_list (2, &locobj->lc.grouping, numeric);
     }
   if (monetary == -1)
@@ -158,18 +159,18 @@ __localeconv_l (locale_t locobj)
   else
     {
       free (locobj->lc.int_curr_symbol);
-      locobj->lc.int_curr_symbol = strdup ((char *) (__UINTPTR_TYPE__) (unsigned int) read_symbol (3, monetary));
+      locobj->lc.int_curr_symbol = strdup ((char *) __RP (read_symbol (3, monetary)));
       free (locobj->lc.currency_symbol);
-      locobj->lc.currency_symbol = strdup ((char *) (__UINTPTR_TYPE__) (unsigned int) read_symbol (4, monetary));
+      locobj->lc.currency_symbol = strdup ((char *) __RP (read_symbol (4, monetary)));
       free (locobj->lc.mon_decimal_point);
-      locobj->lc.mon_decimal_point = strdup ((char *) (__UINTPTR_TYPE__) (unsigned int) read_symbol (5, monetary));
+      locobj->lc.mon_decimal_point = strdup ((char *) __RP (read_symbol (5, monetary)));
       free (locobj->lc.mon_thousands_sep);
-      locobj->lc.mon_thousands_sep = strdup ((char *) (__UINTPTR_TYPE__) (unsigned int) read_symbol (6, monetary));
+      locobj->lc.mon_thousands_sep = strdup ((char *) __RP (read_symbol (6, monetary)));
       read_byte_list (7, &locobj->lc.mon_grouping, monetary);
       free (locobj->lc.positive_sign);
-      locobj->lc.positive_sign = strdup ((char *) (__UINTPTR_TYPE__) (unsigned int) read_symbol (8, monetary));
+      locobj->lc.positive_sign = strdup ((char *) __RP (read_symbol (8, monetary)));
       free (locobj->lc.negative_sign);
-      locobj->lc.negative_sign = strdup ((char *) (__UINTPTR_TYPE__) (unsigned int) read_symbol (9, monetary));
+      locobj->lc.negative_sign = strdup ((char *) __RP (read_symbol (9, monetary)));
       locobj->lc.int_frac_digits = (char)read_symbol (10, monetary);
       locobj->lc.frac_digits = (char)read_symbol (11, monetary);
       locobj->lc.p_cs_precedes = (char)read_symbol (12, monetary);
