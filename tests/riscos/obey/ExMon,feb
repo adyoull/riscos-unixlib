@@ -1,0 +1,8 @@
+| Atomic operations interrupted by a thread switch on one core, or by a signal
+| handler (P200). About 20 seconds; must print PASS. Run it outside the
+| desktop or from the Filer for the SIGALRM part (not in a task window).
+| An ARMX6 fails it with 5.0.3.23-rc1 and before; a Pi 3 or 4 doesn't.
+RMEnsure ARMEABISupport 0 RMLoad System:Modules.ARMEABISupport
+Set UST$Dir <Obey$Dir>
+WimpSlot -min 8000K
+Run <UST$Dir>.exmontest

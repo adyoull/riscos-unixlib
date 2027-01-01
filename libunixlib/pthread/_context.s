@@ -362,6 +362,7 @@ __pthread_callback:
 	STR	a1, [r14, #16*4]
 68:
 #endif
+	CLEAR_EXCLUSIVE		@ (P200) another thread's LDREX, perhaps
 	@ Restore thread's registers
 	LDR	ip, [a2, #GBL_PVOPS]
 	TEQ	ip, #0
@@ -418,6 +419,7 @@ skip_contextswitch:
 
 	@ Exiting from the CallBack handler requires us to reload all registers from the
 	@ register save area which is at the beginning of the fast access RMA block
+	CLEAR_EXCLUSIVE		@ (P200)
 	LDR	ip, [a3, #GBL_PVOPS]
 	TEQ	ip, #0
 	BNE	pv_return_to_usr

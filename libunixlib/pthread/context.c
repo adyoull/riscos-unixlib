@@ -164,7 +164,32 @@ __pthread_prof_write (void)
   __pthread_prof_ring.enabled = 0;
   FILE *f = fopen (prof_name, "w");
   if (f == NULL)
-    return;
+    {
+      /* 2027 (P201, from Strada): another name, then (a file of this one is
+	 there and can't be written, perhaps from an earlier program with this
+	 pid).  If that fails too, say so, if stderr is still there (not after
+	 exit's stdio clean-up), and keep the profile for another call, unless
+	 this is the exit.  It was dropped with nothing said, and a second
+	 call did nothing.  */
+      const int err = errno;
+      const size_t len = strlen (prof_name);
+      strcpy (prof_name + len, "-2");
+      f = fopen (prof_name, "w");
+      if (f == NULL)
+	{
+	  prof_name[len] = '\0';
+	  if (stderr != NULL)
+	    fprintf (stderr, "UnixLib$Profile: can't write \"%s\": %s"
+		     " (errno %d)\n", prof_name, strerror (err), err);
+	  if (!__ul_exit_begun)
+	    {
+	      prof_table = t;
+	      __pthread_prof_ring.enabled = 1;
+	    }
+	  errno = err;
+	  return;
+	}
+    }
   fprintf (f, "ref %08x\ntotal %u dropped %u\n",
 	   (unsigned) &__pthread_context_switch, prof_total, prof_dropped);
   for (int i = 0; i < PROF_SIZE; i++)
@@ -198,9 +223,9 @@ __pthread_prof_init (void)
 }
 
 static void
-prof_add (unsigned pc, unsigned lr, const unsigned up[3], unsigned weight)
+prof_add (struct prof_entry *t, unsigned pc, unsigned lr,
+	  const unsigned up[3], unsigned weight)
 {
-  struct prof_entry *t = prof_table;
   unsigned h = (pc * 2654435761u) ^ (lr * 40503u) ^ (up[0] * 2246822519u)
 	       ^ (up[1] * 3266489917u) ^ (up[2] * 668265263u);
   for (int probe = 0; probe < 32; probe++)
@@ -223,8 +248,10 @@ prof_add (unsigned pc, unsigned lr, const unsigned up[3], unsigned weight)
   prof_dropped += weight;
 }
 
+/* T: prof_table, read once by the caller (P201: a thread on another core may
+   set it to NULL meanwhile, to write the file).  */
 static void
-prof_sample (const struct __pthread_saved_context *context)
+prof_sample (struct prof_entry *t, const struct __pthread_saved_context *context)
 {
   unsigned now, pc = (unsigned) context->r[15] & ~1u,
 	   lr = (unsigned) context->r[14] & ~1u;
@@ -240,7 +267,7 @@ prof_sample (const struct __pthread_saved_context *context)
       outside = 256;
     }
   for (; prof_ring_tail != head; prof_ring_tail++)
-    prof_add (__pthread_prof_ring.pc[prof_ring_tail & 255] & ~1u, 0, none, 1);
+    prof_add (t, __pthread_prof_ring.pc[prof_ring_tail & 255] & ~1u, 0, none, 1);
   unsigned weight = now - prof_last;
   prof_last = now;
   prof_total += outside;
@@ -266,7 +293,7 @@ prof_sample (const struct __pthread_saved_context *context)
 	  up[found++] = v;
       }
   }
-  prof_add (pc, lr, up, weight);
+  prof_add (t, pc, lr, up, weight);
 }
 
 /* Round robin scheduler.
@@ -503,8 +530,9 @@ __pthread_context_switch (void)
 #endif
 
   /* 2026 (P58): the profile, if one is being made.  */
-  if (prof_table != NULL && __pthread_running_thread->saved_context != NULL)
-    prof_sample (__pthread_running_thread->saved_context);
+  struct prof_entry *prof = prof_table;
+  if (prof != NULL && __pthread_running_thread->saved_context != NULL)
+    prof_sample (prof, __pthread_running_thread->saved_context);
 
   /* 2026 (P126): UnixLib$CtxCheck, read once.  */
   if (ctx_check < 0)

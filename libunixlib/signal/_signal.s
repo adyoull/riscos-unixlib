@@ -158,6 +158,8 @@ __raise:
 	SUB	a1, a1, #1
 	STR	a1, [a2, #GBL_EXECUTING_SIGNALHANDLER]
 
+	CLEAR_EXCLUSIVE		@ (P200) the signal handler's LDREX, perhaps
+
 	@ Restores all USR registers from the SP_SVC stack.
 	LDR	a1, [a2, #GBL_PVOPS]
 	TEQ	a1, #0
@@ -974,6 +976,7 @@ return_quickly:
 	STR	a1, [ip, #16*4]
 75:
 #endif
+	CLEAR_EXCLUSIVE		@ (P200)
 	LDR	a3, .L9+4		@=__ul_global
  PICEQ "LDR	a3, [r11, a3]"
 	LDR	a1, [a3, #GBL_PVOPS]
@@ -1121,6 +1124,7 @@ __h_cback_common:
 				@ is atomic with returning to USR mode,
 				@ otherwise USR sp could be overwitten by
 				@ another callback
+	CLEAR_EXCLUSIVE		@ (P200) the signal handler's LDREX, perhaps
 	MOV	lr, a1
 	LDR	a1, [lr], #4	@ Get user PSR
 	LDR	ip, [a3, #GBL_PVOPS]	@ a3 = __ul_global still
@@ -1201,6 +1205,7 @@ __signal_resume:
 	B	__pthread_callback
 1:
 #endif
+	CLEAR_EXCLUSIVE		@ (P200) the signal handler's LDREX, perhaps
 	LDR	a1, [v1, #16*4]
 	MOV	lr, v1
 	LDR	ip, [a3, #GBL_PVOPS]

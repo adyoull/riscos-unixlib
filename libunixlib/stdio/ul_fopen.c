@@ -1,5 +1,6 @@
 /* UnixLib fopen(), fopen64() implementation.
-   Copyright 2001-2013 UnixLib Developers.  */
+   Copyright 2001-2013 UnixLib Developers.
+   Copyright (c) 2027 Andrew Youll.  */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -67,9 +68,15 @@ fopen (const char *filename, const char *mode)
 
   /* When fd is not valid, we can just quit and leave the stream
      invalidated.  This stream will be picked up and reused the next time
-     __newstream is called.  */
+     __newstream is called.  2027 (P202): it is marked as in use by
+     __newstream, so it never was: each fopen that failed left one behind,
+     for every later fopen and fflush (NULL) to go past, and closing all
+     streams closed descriptor 0 for each.  */
   if (fd < 0)
-    return NULL;
+    {
+      __invalidate (stream);
+      return NULL;
+    }
 
   return __stream_init (fd, stream);
 }

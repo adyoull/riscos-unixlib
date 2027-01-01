@@ -434,6 +434,20 @@ PTHREAD_CALLEVERY_STRUCT_SIZE:
 	.text
 #endif
 
+	@ 2027 (P200, from Strada): before going back to USR mode where
+	@ other code of this program (another thread, a signal handler) or
+	@ of RISC OS has run since: whatever LDREX it left without a STREX
+	@ must not let the STREX of the code gone back to succeed, if the
+	@ word changed meanwhile.  ARMv8 clears it at every return from an
+	@ exception; ARMv7 doesn't.  CLREX came with ARMv6K: there is nothing
+	@ here in a build for anything older.
+	.macro	CLEAR_EXCLUSIVE
+#if (defined(__ARM_ARCH) && __ARM_ARCH >= 7) || defined(__ARM_ARCH_6K__) \
+    || defined(__ARM_ARCH_6Z__) || defined(__ARM_ARCH_6ZK__)
+	CLREX
+#endif
+	.endm
+
 #define __CPUCAP_HAVE_SWP    0x1
 #define __CPUCAP_HAVE_REX    0x2
 #define __CPUCAP_HAVE_REXBHD 0x4

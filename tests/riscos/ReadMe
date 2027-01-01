@@ -289,6 +289,11 @@ ExecMem     (5.0.3.23, P198 and P199, GitHub issue 9) Code run from malloc
             can't be executed. Must print PASS, then a report with a "Code
             address" line. Older versions hang for 3 seconds at a time
             (rescued by another core, with MWC; for good without it).
+ExMon       (5.0.3.23, P200, from Strada) An atomic operation interrupted by
+            a thread switch, or a signal handler, must be tried again if
+            the word changed meanwhile. 20 seconds; must print PASS.
+FOpenFail   (5.0.3.23, P202) 9,000 fopens of a file that isn't there: no
+            memory lost, none slower than the first. Must print PASS.
 SigSusp     (5.0.3.17, P180, found by Multicore) sigsuspend isn't left
             waiting by a signal that came just before the wait.
 StartFlt    (5.0.3.18, P182, from riscos-ffmpeg) With MWC: threads that
